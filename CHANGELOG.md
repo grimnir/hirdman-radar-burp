@@ -44,7 +44,7 @@ All notable changes to this project are documented here. The format follows
   line when saving works again, instead of a full error every 30 seconds. The
   check of new hosts seen in traffic logs its failures the same way.
 - While a check runs, each domain is saved to the project at most every 5
-  minutes or after 200 changed hosts, instead of every 30 seconds, so a long
+  minutes or after 200 changes to it, instead of every 30 seconds, so a long
   check no longer rewrites a large domain over and over. A finished check and
   unloading the extension still save everything at once. If Burp crashes
   during a long check, up to the last 5 minutes of its results can be lost.

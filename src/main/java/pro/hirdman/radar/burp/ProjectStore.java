@@ -70,6 +70,13 @@ public final class ProjectStore {
     /** Unload is done: a load still running stops and saves nothing. */
     private volatile boolean closed;
     private @Nullable Thread loader;
+    /** Taken with {@link #closing}: once unload has begun, the load's {@code onLoaded} never starts. */
+    private final Object startLock = new Object();
+    /**
+     * After a failed load, the keys the project held then; a domain any of them may hold is not written. Null: the keys could
+     * not be listed either, so no domain is written.
+     */
+    private @Nullable Set<String> unreadKeys;
     /**
      * Old keys read by the move, each with the domain whose new block must be saved before the key goes; {@link #EVERY_DOMAIN}
      * for the key of 0.1.
@@ -123,9 +130,15 @@ public final class ProjectStore {
     public void loadInBackground(ResultStore live, Runnable onLoaded) {
         watch(live);
         Thread t = Threads.daemon("hirdman-radar-load").newThread(() -> {
-            loadNow();
-            if (!closing) {
-                onLoaded.run();
+            try {
+                loadNow();
+            } finally {
+                // Whatever happened, the plugin must not stay blocked; unless unload has begun.
+                synchronized (startLock) {
+                    if (!closing) {
+                        onLoaded.run();
+                    }
+                }
             }
         });
         synchronized (this) {
@@ -174,27 +187,58 @@ public final class ProjectStore {
             failures.accept("Hirdman Radar: saved results could not be loaded", e);
             failed = true;
         }
-        ResultStore live;
         synchronized (this) {
-            live = store;
+            ResultStore live = store;
             if (closed || live == null) {
                 return;
             }
+            if (!failed) {
+                try {
+                    // Marked before saving is allowed: an old key goes only once its domain's new block is written.
+                    if (!moved.isEmpty()) {
+                        dirty.addAll(loaded.domains());
+                    }
+                    live.restore(loaded.all());
+                } catch (RuntimeException e) {
+                    // A listener failed: the rows may be in only in part, so treat it as a failed load.
+                    failures.accept("Hirdman Radar: saved results could not be loaded", e);
+                    failed = true;
+                }
+            }
             if (failed) {
-                // Nothing was taken in, so no old key may go.
+                // No old key may go, and no block the load did not take in may be overwritten.
                 moved.clear();
+                unreadKeys = keysNow();
                 loadFailed = true;
-            } else {
-                live.restore(loaded.all());
             }
             loading = false;
-        }
-        if (!moved.isEmpty()) {
-            dirty.addAll(live.domains());
         }
         // Changes made while loading are saved now, with the saved rows under them.
         saveAll();
         listeners.forEach(Runnable::run);
+    }
+
+    private @Nullable Set<String> keysNow() {
+        try {
+            return Set.copyOf(data.stringKeys());
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    /** After a failed load, whether a saved block the load did not take in may hold the rows of {@code domain}. */
+    private boolean unread(String domain) {
+        if (!loadFailed) {
+            return false;
+        }
+        Set<String> keys = unreadKeys;
+        return keys == null || keys.contains(DOMAIN_PREFIX + domain) || keys.contains(OLD_DOMAIN_PREFIX + domain)
+                || keys.contains(OLD_KEY);
+    }
+
+    /** Domains waiting to be saved; for tests. */
+    Set<String> pending() {
+        return Set.copyOf(dirty);
     }
 
     /** Reads the saved blocks and moves those of 0.1 and 0.2; false when unload stopped it. */
@@ -301,6 +345,16 @@ public final class ProjectStore {
         saveAll();
     }
 
+    /**
+     * The first step of unload: a load that ends from now on starts no job or traffic check. When this returns, a start
+     * already begun has finished.
+     */
+    public void unloading() {
+        synchronized (startLock) {
+            closing = true;
+        }
+    }
+
     /** Extension unload: stops the timer and saves what is left. */
     public void close() {
         close(LOAD_WAIT);
@@ -311,9 +365,9 @@ public final class ProjectStore {
      * that did not finish stops at its next key, and nothing is saved: the rows it had not read would be overwritten.
      */
     public void close(Duration wait) {
+        unloading();
         Thread t;
         synchronized (this) {
-            closing = true;
             if (timer != null) {
                 timer.shutdownNow();
             }
@@ -362,7 +416,7 @@ public final class ProjectStore {
             writtenAt.put(domain, now);
             try {
                 String key = DOMAIN_PREFIX + domain;
-                if (loadFailed && data.getString(key) != null) {
+                if (unread(domain)) {
                     throw new IllegalStateException("the saved results of " + domain + " could not be loaded, so they are not "
                             + "overwritten");
                 }

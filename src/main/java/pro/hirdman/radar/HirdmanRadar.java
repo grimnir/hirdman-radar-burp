@@ -151,7 +151,8 @@ public final class HirdmanRadar implements BurpExtension {
 
         api.extension().registerUnloadingHandler(() -> {
             long end = System.nanoTime() + UNLOAD_BUDGET.toNanos();
-            runAll(log::logToError, traffic::close, tab::close, queue::shutdown,
+            // First: a load ending during unload must not start a job or the traffic check.
+            runAll(log::logToError, project::unloading, traffic::close, tab::close, queue::shutdown,
                     () -> burpThread.close(left(end, BURP_THREAD_WAIT)), () -> project.close(left(end, LOAD_WAIT)));
         });
     }

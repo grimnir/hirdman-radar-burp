@@ -57,6 +57,11 @@ class ProjectStoreTest {
     final CountDownLatch reading = new CountDownLatch(1);
     volatile String readerThread;
     RuntimeException keysFailure;
+    /** How many more times listing the keys fails; below zero, every time. */
+    int keysFailuresLeft = -1;
+    /** When set, reading this key fails. */
+    String failingRead;
+    final AtomicInteger reads = new AtomicInteger();
 
     final PersistedObject data = fake(PersistedObject.class, (m, a) -> switch (m) {
         case "getString" -> {
@@ -66,10 +71,15 @@ class ProjectStoreTest {
                 reading.countDown();
                 gate.await();
             }
+            reads.incrementAndGet();
+            if (a[0].equals(failingRead)) {
+                throw new IllegalStateException("Burp broke reading " + a[0]);
+            }
             yield strings.get((String) a[0]);
         }
         case "stringKeys" -> {
-            if (keysFailure != null) {
+            if (keysFailure != null && keysFailuresLeft != 0) {
+                keysFailuresLeft--;
                 throw keysFailure;
             }
             yield Set.copyOf(strings.keySet());
@@ -605,6 +615,7 @@ class ProjectStoreTest {
         strings.put(EXAMPLE, ResultsJson.write(saved().domain("example.com")));
         String kept = strings.get(EXAMPLE);
         keysFailure = new IllegalStateException("Burp broke");
+        keysFailuresLeft = 1;
         AtomicInteger heard = new AtomicInteger();
         project.addStateListener(heard::incrementAndGet);
         ResultStore live = new ResultStore();
@@ -623,6 +634,105 @@ class ProjectStoreTest {
         assertEquals(kept, strings.get(EXAMPLE));
         assertTrue(project.savingFails());
         assertEquals("Hirdman Radar: results could not be saved", errors.get(1));
+        int before = reads.get();
+        project.tick();
+        project.tick();
+        assertEquals(before, reads.get(), "a refused domain is not read again on every tick");
+    }
+
+    /** Loads into a new store with a load that fails; returns the store once the plugin is unblocked. */
+    ResultStore failedLoad() throws InterruptedException {
+        ResultStore live = new ResultStore();
+        CountDownLatch loaded = new CountDownLatch(1);
+        project.loadInBackground(live, loaded::countDown);
+        assertTrue(loaded.await(5, TimeUnit.SECONDS));
+        assertTrue(project.loadFailed());
+        return live;
+    }
+
+    @Test
+    void afterAFailedLoadADomainWithOnlyItsOldKeyIsNotWrittenEither() throws Exception {
+        // A fresh block beside the 0.2 key would lose to it on the next open, and the move would then delete the newer row.
+        String old = format2(saved(), "example.com");
+        strings.put(OLD_EXAMPLE, old);
+        failingRead = OLD_EXAMPLE;
+        ResultStore live = failedLoad();
+        check(live, "example.com", "a.example.com");
+        check(live, "new.net", "a.new.net");
+        project.tick();
+        assertEquals(List.of("hirdman.radar.v3.domain.new.net"), written);
+        assertEquals(old, strings.get(OLD_EXAMPLE));
+        assertTrue(project.savingFails(), "the tab says results are not being saved");
+    }
+
+    @Test
+    void afterAFailedLoadTheKeyOf01HoldsBackEveryDomain() throws Exception {
+        strings.put(LEGACY, format2(saved(), null));
+        failingRead = LEGACY;
+        ResultStore live = failedLoad();
+        check(live, "new.net", "a.new.net");
+        project.tick();
+        assertEquals(List.of(), written);
+        assertTrue(project.savingFails());
+    }
+
+    @Test
+    void afterAFailedLoadWithoutAListOfKeysNothingIsWritten() throws Exception {
+        keysFailure = new IllegalStateException("Burp broke");
+        ResultStore live = failedLoad();
+        check(live, "new.net", "a.new.net");
+        project.tick();
+        assertEquals(List.of(), written);
+        assertTrue(project.savingFails());
+    }
+
+    @Test
+    void aStoreListenerThatThrowsOnTheLoadedRowsDoesNotLeaveThePluginLoading() throws Exception {
+        strings.put(EXAMPLE, ResultsJson.write(saved().domain("example.com")));
+        String kept = strings.get(EXAMPLE);
+        ResultStore live = new ResultStore();
+        AtomicBoolean thrown = new AtomicBoolean();
+        live.addListener(() -> {
+            if (!thrown.getAndSet(true)) {
+                throw new IllegalStateException("table broke");
+            }
+        });
+        CountDownLatch loaded = new CountDownLatch(1);
+        project.loadInBackground(live, loaded::countDown);
+        assertTrue(loaded.await(5, TimeUnit.SECONDS), "jobs and traffic are unblocked");
+        assertFalse(project.loading());
+        assertTrue(project.loadFailed(), "the rows may be incomplete, so the saved ones are not overwritten");
+        assertEquals("Hirdman Radar: saved results could not be loaded", errors.get(0));
+        check(live, "example.com", "b.example.com");
+        project.tick();
+        assertEquals(kept, strings.get(EXAMPLE));
+    }
+
+    @Test
+    void aLoadThatFinishesOnceUnloadHasBegunStartsNothing() throws Exception {
+        strings.put(EXAMPLE, ResultsJson.write(saved().domain("example.com")));
+        ResultStore live = new ResultStore();
+        CountDownLatch loaded = loadHeldBack(live);
+        // The first unload step: from here on no job or traffic check may start.
+        project.unloading();
+        readGate.countDown();
+        assertTrue(waitForNoLoader());
+        assertEquals(1, loaded.getCount(), "no job starts during unload");
+        assertTrue(live.host("a.example.com").isPresent(), "the rows are in, for the final save");
+    }
+
+    @Test
+    void theMovedDomainsAreMarkedBeforeSavingIsAllowed() throws Exception {
+        // A tick between the end of the load and marking the moved domains would delete a 0.2 key before its new block exists.
+        strings.put(OLD_EXAMPLE, format2(saved(), "example.com"));
+        ResultStore live = new ResultStore();
+        AtomicBoolean dirtyWhenLoaded = new AtomicBoolean();
+        live.addListener(() -> dirtyWhenLoaded.set(project.pending().contains("example.com")));
+        CountDownLatch loaded = new CountDownLatch(1);
+        project.loadInBackground(live, loaded::countDown);
+        assertTrue(loaded.await(5, TimeUnit.SECONDS));
+        assertTrue(dirtyWhenLoaded.get(), "marked in the same step that takes the rows in");
+        assertEquals(List.of(EXAMPLE, "-" + OLD_EXAMPLE), written);
     }
 
     @Test
