@@ -75,7 +75,7 @@ class ResultsJsonTest {
     @Test
     void newerFormatLoadsEmpty() {
         List<String> errors = new ArrayList<>();
-        assertTrue(ResultsJson.read("{\"v\":3}", errors::add).all().isEmpty());
+        assertTrue(ResultsJson.read("{\"v\":4,\"hosts\":[]}", errors::add).all().isEmpty());
         assertEquals(List.of("Hirdman Radar: saved results are from a newer plugin, starting empty"), errors);
     }
 
@@ -125,14 +125,102 @@ class ResultsJsonTest {
     @Test
     void aRowWithAnOverlongTextIsSkipped() {
         String name = "n".repeat(ResultsJson.MAX_STRING + 1);
-        String json = "{\"v\":2,\"hosts\":[{\"host\":\"a.example.com\",\"domain\":\"example.com\",\"status\":\"CHECKED\","
-                + "\"findings\":[{\"kind\":\"k\",\"severity\":\"high\",\"name\":\"" + name + "\"}]},"
-                + "{\"host\":\"b.example.com\",\"domain\":\"example.com\",\"status\":\"CLEAN\"}],"
-                + "\"texts\":[\"" + name + "\"]}";
+        for (int v : new int[] {2, 3}) {
+            String json = "{\"v\":" + v + ",\"hosts\":[{\"host\":\"a.example.com\",\"domain\":\"example.com\","
+                    + "\"status\":\"CHECKED\",\"findings\":[{\"kind\":\"k\",\"severity\":\"high\",\"name\":\"" + name + "\"}]},"
+                    + "{\"host\":\"b.example.com\",\"domain\":\"example.com\",\"status\":\"CLEAN\","
+                    + "\"later\":\"" + name + "\"},"
+                    + "{\"host\":\"c.example.com\",\"domain\":\"example.com\",\"status\":\"CLEAN\"}],"
+                    + "\"texts\":[\"" + name + "\"]}";
+            List<String> errors = new ArrayList<>();
+            ResultStore s = ResultsJson.read(json, errors::add);
+            assertEquals(List.of("c.example.com"), s.all().stream().map(HostResult::host).toList(), "v" + v);
+            assertEquals(List.of("Hirdman Radar: skipped 2 saved rows that could not be read"), errors, "v" + v);
+        }
+    }
+
+    @Test
+    void writesFormat3WithAHeaderForTheDomain() {
+        String json = ResultsJson.write(sample().domain("other.org"));
+        assertTrue(json.startsWith("{\"v\":3,\"header\":{},\"texts\":[],\"hosts\":[{\"host\":\"x.other.org\""), json);
+    }
+
+    @Test
+    void format3SkipsFieldsItDoesNotKnow() {
+        String json = """
+                {"v":3,"header":{"card":{"owner":"x"},"history":[1,2]},"later":[{"a":1}],"texts":[],"hosts":[
+                  {"host":"a.example.com","domain":"example.com","status":"CHECKED","stealer":2,"priority":"high",
+                   "triage":{"state":"done","note":"n"},"findings":[{"kind":"stealer_logs","name":"N","extra":true}],
+                   "sources":[{"name":"S","count":1,"extra":"x"}],"previous":{"stealer":1,"checked_at":"2026-11-17T10:00:00Z",
+                   "extra":5}},
+                  {"host":"b.example.com","domain":"example.com","status":"CLEAN","root_db":{"records":3}}
+                ]}
+                """;
         List<String> errors = new ArrayList<>();
         ResultStore s = ResultsJson.read(json, errors::add);
-        assertEquals(List.of("b.example.com"), s.all().stream().map(HostResult::host).toList());
-        assertEquals(List.of("Hirdman Radar: skipped 1 saved rows that could not be read"), errors);
+        assertEquals(List.of("a.example.com", "b.example.com"), s.all().stream().map(HostResult::host).toList());
+        HostResult a = s.host("a.example.com").orElseThrow();
+        assertEquals(2, a.stealer());
+        assertEquals("N", a.findings().get(0).name());
+        assertEquals("S", a.sources().get(0).name());
+        assertEquals(1, a.previous().stealer());
+        assertTrue(errors.isEmpty(), errors.toString());
+    }
+
+    @Test
+    void format3ToleratesAHeaderOfAnotherShape() {
+        for (String header : List.of("5", "null", "[]", "\"x\"")) {
+            String json = "{\"v\":3,\"header\":" + header + ",\"hosts\":[{\"host\":\"a.example.com\",\"domain\":\"example.com\","
+                    + "\"status\":\"CLEAN\"}]}";
+            List<String> errors = new ArrayList<>();
+            assertEquals(1, ResultsJson.read(json, errors::add).all().size(), header);
+            assertTrue(errors.isEmpty(), header + " " + errors);
+        }
+    }
+
+    @Test
+    void format3ShowsARowWithAnUnknownStatusAsNotCheckedYet() {
+        String json = """
+                {"v":3,"hosts":[
+                  {"host":"a.example.com","domain":"example.com","status":"QUEUED","stealer":7,"db_records":3,
+                   "findings":[{"kind":"stealer_logs","name":"N"}],"checked_at":"2026-11-17T10:00:00Z",
+                   "previous":{"stealer":1,"checked_at":"2026-11-16T10:00:00Z"},"replayed":true},
+                  {"host":"b.example.com","domain":"example.com","status":"CLEAN"},
+                  {"host":"c.example.com","domain":"example.com","status":7}
+                ]}
+                """;
+        List<String> errors = new ArrayList<>();
+        ResultStore s = ResultsJson.read(json, errors::add);
+        assertEquals(List.of("a.example.com", "b.example.com", "c.example.com"),
+                s.all().stream().map(HostResult::host).toList());
+        HostResult a = s.host("a.example.com").orElseThrow();
+        assertEquals(HostStatus.FOUND, a.status());
+        assertEquals("Not checked yet", a.status().label());
+        assertEquals(0, a.stealer());
+        assertEquals(0, a.dbRecords());
+        assertTrue(a.findings().isEmpty());
+        assertNull(a.previous());
+        assertTrue(!a.replayed());
+        assertEquals(HostStatus.FOUND, s.host("c.example.com").orElseThrow().status());
+        assertEquals(HostStatus.CLEAN, s.host("b.example.com").orElseThrow().status());
+        assertTrue(errors.isEmpty(), errors.toString());
+    }
+
+    @Test
+    void format3StillSkipsARowWithoutAStatusOrAValidHost() {
+        String json = """
+                {"v":3,"hosts":[
+                  {"host":"a.example.com","domain":"example.com"},
+                  {"host":"b.example.com","domain":"example.com","status":{"name":"CLEAN"}},
+                  {"host":"<b>","domain":"example.com","status":"QUEUED"},
+                  {"host":"x.other.org","domain":"example.com","status":"QUEUED"},
+                  {"host":"ok.example.com","domain":"example.com","status":"QUEUED"}
+                ]}
+                """;
+        List<String> errors = new ArrayList<>();
+        ResultStore s = ResultsJson.read(json, errors::add);
+        assertEquals(List.of("ok.example.com"), s.all().stream().map(HostResult::host).toList());
+        assertEquals(List.of("Hirdman Radar: skipped 4 saved rows that could not be read"), errors);
     }
 
     @Test
@@ -162,7 +250,7 @@ class ResultsJsonTest {
             s.apply("example.com", new Check(false, host, 0, 0, 0, 0, 1, true, List.of(f)), ResultStoreTest.T1);
         }
         String json = ResultsJson.write(s);
-        assertTrue(json.contains("\"v\":2"), json);
+        assertTrue(json.contains("\"v\":3"), json);
         assertEquals(1, json.split(java.util.regex.Pattern.quote(background), -1).length - 1);
         assertEquals(1, json.split(java.util.regex.Pattern.quote(remediation), -1).length - 1);
         List<String> errors = new ArrayList<>();

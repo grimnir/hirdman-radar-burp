@@ -20,9 +20,13 @@ import pro.hirdman.radar.model.ResultsJson;
 
 class ProjectStoreTest {
 
+    /** The single key of 0.1. */
     static final String LEGACY = "hirdman.radar.results";
-    static final String EXAMPLE = ProjectStore.DOMAIN_PREFIX + "example.com";
-    static final String OTHER = ProjectStore.DOMAIN_PREFIX + "other.org";
+    /** The per-domain keys of 0.2. */
+    static final String OLD_EXAMPLE = "hirdman.radar.domain.example.com";
+    static final String OLD_OTHER = "hirdman.radar.domain.other.org";
+    static final String EXAMPLE = "hirdman.radar.v3.domain.example.com";
+    static final String OTHER = "hirdman.radar.v3.domain.other.org";
 
     final Map<String, String> strings = new TreeMap<>();
     final List<String> written = new CopyOnWriteArrayList<>();
@@ -36,13 +40,15 @@ class ProjectStoreTest {
         causes.add(cause);
     }
     RuntimeException writeFailure;
+    /** When set, only writes to this key fail. */
+    String failingKey;
     RuntimeException deleteFailure;
 
     final PersistedObject data = fake(PersistedObject.class, (m, a) -> switch (m) {
         case "getString" -> strings.get((String) a[0]);
         case "stringKeys" -> Set.copyOf(strings.keySet());
         case "setString" -> {
-            if (writeFailure != null) {
+            if (writeFailure != null && (failingKey == null || failingKey.equals(a[0]))) {
                 throw writeFailure;
             }
             written.add((String) a[0]);
@@ -55,6 +61,10 @@ class ProjectStoreTest {
             }
             written.add("-" + a[0]);
             strings.remove((String) a[0]);
+            yield null;
+        }
+        case "setBoolean", "deleteBoolean" -> {
+            written.add("boolean " + a[0]);
             yield null;
         }
         default -> Fakes.DEFAULT;
@@ -75,6 +85,129 @@ class ProjectStoreTest {
         check(s, "example.com", "a.example.com");
         check(s, "other.org", "x.other.org");
         return s;
+    }
+
+    /** A block as 0.2 saved it: format 2, no header. */
+    static String format2(ResultStore s, String domain) {
+        String v3 = ResultsJson.write(domain == null ? s.all() : s.domain(domain));
+        String v2 = v3.replace("{\"v\":3,\"header\":{},", "{\"v\":2,");
+        assertFalse(v2.equals(v3));
+        return v2;
+    }
+
+    @Test
+    void domainsAreSavedInTheFormatOf03UnderItsOwnPrefix() {
+        ResultStore s = project.load();
+        check(s, "example.com", "a.example.com");
+        project.tick();
+        assertEquals(List.of("hirdman.radar.v3.domain.example.com"), written);
+        assertTrue(strings.get(EXAMPLE).startsWith("{\"v\":3,"), strings.get(EXAMPLE));
+    }
+
+    @Test
+    void domainKeysOf02AreMovedOnceAndThenDeleted() {
+        ResultStore before = saved();
+        strings.put(OLD_EXAMPLE, format2(before, "example.com"));
+        strings.put(OLD_OTHER, format2(before, "other.org"));
+        ResultStore s = project.load();
+        assertEquals(Set.copyOf(before.all()), Set.copyOf(s.all()));
+        assertEquals(Set.of(EXAMPLE, OTHER), strings.keySet());
+        assertEquals(ResultsJson.write(before.domain("example.com")), strings.get(EXAMPLE));
+        assertEquals(ResultsJson.write(before.domain("other.org")), strings.get(OTHER));
+        assertEquals(List.of(), errors);
+        // Deleted only after both new blocks were written.
+        assertEquals(Set.of(EXAMPLE, OTHER), Set.copyOf(written.subList(0, 2)));
+        assertEquals(Set.of("-" + OLD_EXAMPLE, "-" + OLD_OTHER), Set.copyOf(written.subList(2, 4)));
+
+        written.clear();
+        ProjectStore again = new ProjectStore(data, errors::add, this::error);
+        assertEquals(Set.copyOf(before.all()), Set.copyOf(again.load().all()));
+        assertEquals(List.of(), written);
+        again.close();
+    }
+
+    @Test
+    void oldKeysStayUntilEveryMovedDomainIsWritten() {
+        ResultStore before = saved();
+        strings.put(OLD_EXAMPLE, format2(before, "example.com"));
+        strings.put(LEGACY, format2(before, "other.org"));
+        writeFailure = new IllegalStateException("disk full");
+        failingKey = OTHER;
+        project.load();
+        assertTrue(strings.containsKey(EXAMPLE));
+        assertTrue(strings.containsKey(OLD_EXAMPLE));
+        assertTrue(strings.containsKey(LEGACY));
+        assertEquals(List.of("Hirdman Radar: results could not be saved"), errors);
+        project.tick();
+        assertTrue(strings.containsKey(OLD_EXAMPLE));
+        assertTrue(strings.containsKey(LEGACY));
+        writeFailure = null;
+        project.tick();
+        assertEquals(Set.of(EXAMPLE, OTHER), strings.keySet());
+    }
+
+    @Test
+    void aBlockOf02ThatIsNotCleanIsKeptAsideUnderItsOldNameAndTheRestMoves() {
+        String odd = "{\"v\":2,\"hosts\":[{\"host\":\"a.example.com\",\"domain\":\"example.com\",\"status\":\"CLEAN\"},"
+                + "{\"host\":\"b.example.com\",\"domain\":\"example.com\",\"status\":\"PWNED\"}]}";
+        strings.put(OLD_EXAMPLE, odd);
+        ResultStore s = project.load();
+        assertEquals(List.of("a.example.com"), s.all().stream().map(r -> r.host()).toList());
+        assertEquals(odd, strings.get("hirdman.radar.unreadable.example.com"));
+        assertEquals(Set.of(EXAMPLE, "hirdman.radar.unreadable.example.com"), strings.keySet());
+        assertEquals(List.of("Hirdman Radar: skipped 1 saved rows that could not be read",
+                "Hirdman Radar: the saved results are kept unchanged in this project as hirdman.radar.unreadable.example.com"),
+                errors);
+    }
+
+    @Test
+    void anOldBlockOfAnyKindAndSizeIsMovedAsideWhole() {
+        String big = "{broken" + " ".repeat(ProjectStore.MAX_UNREADABLE_COPY);
+        strings.put(OLD_EXAMPLE, big);
+        strings.put(LEGACY, big);
+        assertTrue(project.load().all().isEmpty());
+        assertEquals(Map.of("hirdman.radar.unreadable.example.com", big, LEGACY + ".unreadable", big), strings);
+    }
+
+    @Test
+    void anOldBlockBurpWillNotCopyAsideStaysInPlace() {
+        String odd = "{\"v\":2,\"hosts\":[{\"host\":\"<b>\"}]}";
+        strings.put(OLD_EXAMPLE, odd);
+        writeFailure = new IllegalStateException("disk full");
+        failingKey = "hirdman.radar.unreadable.example.com";
+        project.load();
+        assertEquals(Map.of(OLD_EXAMPLE, odd), strings);
+        assertTrue(errors.contains("Hirdman Radar: unreadable saved results could not be kept aside as "
+                + "hirdman.radar.unreadable.example.com"), errors.toString());
+    }
+
+    @Test
+    void aSavedRowOf02ReadAfterTheNewBlockWins() {
+        // Only an older plugin writes the old keys, so a block there was written after this plugin saved.
+        ResultStore older = new ResultStore();
+        older.found("example.com", List.of("a.example.com", "b.example.com"));
+        strings.put(EXAMPLE, ResultsJson.write(older.domain("example.com")));
+        ResultStore newer = new ResultStore();
+        check(newer, "example.com", "a.example.com");
+        strings.put(OLD_EXAMPLE, format2(newer, "example.com"));
+        ResultStore s = project.load();
+        assertEquals(newer.host("a.example.com"), s.host("a.example.com"));
+        assertTrue(s.host("b.example.com").isPresent());
+        assertEquals(ResultsJson.write(s.domain("example.com")), strings.get(EXAMPLE));
+        assertFalse(strings.containsKey(OLD_EXAMPLE));
+    }
+
+    @Test
+    void theMoveLeavesOtherKeysAlone() {
+        strings.put(OLD_EXAMPLE, format2(saved(), "example.com"));
+        strings.put("hirdman.radar.unreadable.other.org", "set aside by 0.2");
+        strings.put(LEGACY + ".unreadable", "set aside by 0.1");
+        strings.put("hirdman.radar.off", "not ours");
+        project.load();
+        assertEquals("set aside by 0.2", strings.get("hirdman.radar.unreadable.other.org"));
+        assertEquals("set aside by 0.1", strings.get(LEGACY + ".unreadable"));
+        assertEquals("not ours", strings.get("hirdman.radar.off"));
+        assertEquals(List.of(EXAMPLE, "-" + OLD_EXAMPLE), written);
     }
 
     @Test
@@ -127,7 +260,7 @@ class ProjectStoreTest {
     @Test
     void theOldSingleKeyIsMovedToOneKeyPerDomain() {
         ResultStore before = saved();
-        strings.put(LEGACY, ResultsJson.write(before));
+        strings.put(LEGACY, format2(before, null));
         ResultStore s = project.load();
         assertEquals(before.all(), s.all());
         assertFalse(strings.containsKey(LEGACY));
@@ -138,7 +271,7 @@ class ProjectStoreTest {
 
     @Test
     void theOldKeyStaysWhenTheMoveFails() {
-        strings.put(LEGACY, ResultsJson.write(saved()));
+        strings.put(LEGACY, format2(saved(), null));
         writeFailure = new IllegalStateException("disk full");
         project.load();
         assertTrue(strings.containsKey(LEGACY));
@@ -150,10 +283,10 @@ class ProjectStoreTest {
 
     @Test
     void savedResultsThatCouldNotBeReadAreKeptAside() {
-        String newer = "{\"v\":3,\"hosts\":[]}";
+        String newer = "{\"v\":4,\"hosts\":[]}";
         strings.put(EXAMPLE, newer);
         ResultStore s = project.load();
-        String aside = ProjectStore.UNREADABLE_PREFIX + "example.com";
+        String aside = "hirdman.radar.v3.unreadable.example.com";
         assertEquals(newer, strings.get(aside));
         assertTrue(errors.contains("Hirdman Radar: the saved results are kept unchanged in this project as " + aside),
                 errors.toString());
@@ -177,20 +310,11 @@ class ProjectStoreTest {
         String big = "{broken" + " ".repeat(ProjectStore.MAX_UNREADABLE_COPY);
         strings.put(EXAMPLE, big);
         project.load();
-        assertFalse(strings.containsKey(ProjectStore.UNREADABLE_PREFIX + "example.com"));
+        assertFalse(strings.containsKey("hirdman.radar.v3.unreadable.example.com"));
         assertEquals(List.of("Hirdman Radar: saved results could not be read, starting empty",
                 "Hirdman Radar: the unreadable saved results of example.com are too large to keep a copy, they are replaced"
                         + " on the next save of that domain"), errors);
         assertEquals(List.of(), written);
-    }
-
-    @Test
-    void anUnreadableOldKeyTooBigToCopyIsLeftInPlace() {
-        String big = "{broken" + " ".repeat(ProjectStore.MAX_UNREADABLE_COPY);
-        strings.put(LEGACY, big);
-        project.load();
-        assertEquals(big, strings.get(LEGACY));
-        assertFalse(strings.containsKey(LEGACY + ".unreadable"));
     }
 
     @Test
@@ -245,7 +369,7 @@ class ProjectStoreTest {
     void anOldKeyBurpWillNotDeleteIsLoggedAndTriedOnTheNextTick() {
         // The first tick runs inside load: a throw there would stop the plugin from starting.
         ResultStore before = saved();
-        strings.put(LEGACY, ResultsJson.write(before));
+        strings.put(LEGACY, format2(before, null));
         deleteFailure = new IllegalStateException("locked");
         assertEquals(before.all(), project.load().all());
         assertEquals(List.of("Hirdman Radar: results could not be saved"), errors);

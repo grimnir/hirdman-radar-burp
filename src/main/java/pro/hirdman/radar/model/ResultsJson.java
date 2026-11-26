@@ -21,11 +21,16 @@ import pro.hirdman.radar.api.Json;
 import pro.hirdman.radar.api.ServerEvent.BreachSource;
 import pro.hirdman.radar.api.ServerEvent.Finding;
 
-/** Results as saved in the Burp project. A project file can come from anyone, so every row is checked on load. */
+/**
+ * Results as saved in the Burp project, one block per domain. A project file can come from anyone, so every row is checked
+ * on load. From format 3 on, fields this code does not know are skipped and an unknown status loads as Not checked yet, so a
+ * later plugin adds fields without a new format.
+ */
 public final class ResultsJson {
 
-    // 2: background and remediation are numbers into "texts", one copy per distinct text. 1 kept them in each finding.
-    static final int VERSION = 2;
+    // 3: a header for the domain, and a row with an unknown status is kept. 2: background and remediation are numbers into
+    // "texts", one copy per distinct text. 1 kept them in each finding. Formats 1 and 2 are read only to move them to 3.
+    static final int VERSION = 3;
     static final String UNREADABLE = "Hirdman Radar: saved results could not be read, starting empty";
     static final String NEWER = "Hirdman Radar: saved results are from a newer plugin, starting empty";
     /** One saved block past this many characters is not parsed: a project file can come from anyone. */
@@ -47,15 +52,19 @@ public final class ResultsJson {
     }
 
     /**
-     * {@code replayed} is written only when true; rows saved before it load as false. {@code previous} is left out when
-     * unknown; older plugins skip it, rows saved before it load without it.
+     * One host. New fields are optional: rows saved without them must still load. {@code replayed} is written only when true;
+     * rows saved before it load as false. {@code previous} is left out when unknown; rows saved before it load without it.
      */
     private record Row(String host, String domain, String status, int stealer, int work, int personal, long dbRecords,
             List<SavedFinding> findings, @Nullable String checkedAt, List<BreachSource> sources, @Nullable SavedLogin login,
             @Nullable Boolean replayed, @Nullable SavedPrevious previous) {
     }
 
-    private record Saved(int v, List<String> texts, List<Row> hosts) {
+    /** What the block knows about its domain as a whole; empty so far. */
+    private record Header() {
+    }
+
+    private record Saved(int v, Header header, List<String> texts, List<Row> hosts) {
     }
 
     private ResultsJson() {
@@ -77,7 +86,7 @@ public final class ResultsJson {
                     r.login() == null ? null : new SavedLogin(r.login().kind().name(), r.login().label(), r.login().path()),
                     r.replayed() ? Boolean.TRUE : null, saved(r.previous())));
         }
-        return Json.GSON.toJson(new Saved(VERSION, List.copyOf(texts.keySet()), hosts));
+        return Json.GSON.toJson(new Saved(VERSION, new Header(), List.copyOf(texts.keySet()), hosts));
     }
 
     private static @Nullable SavedPrevious saved(HostResult.@Nullable Previous p) {
@@ -136,7 +145,7 @@ public final class ResultsJson {
         int room = maxRows - store.size();
         boolean full = false;
         for (JsonElement el : rows) {
-            Optional<HostResult> row = tooLong(el) ? Optional.empty() : row(el, texts);
+            Optional<HostResult> row = tooLong(el) ? Optional.empty() : row(el, texts, version >= 3);
             if (row.isEmpty()) {
                 skipped++;
             } else if (room <= 0) {
@@ -177,7 +186,8 @@ public final class ResultsJson {
         }
     }
 
-    private static Optional<HostResult> row(JsonElement el, List<String> texts) {
+    /** {@code tolerant}: an unknown status loads as {@link HostStatus#FOUND} instead of losing the row. */
+    private static Optional<HostResult> row(JsonElement el, List<String> texts, boolean tolerant) {
         if (!el.isJsonObject()) {
             return Optional.empty();
         }
@@ -189,7 +199,8 @@ public final class ResultsJson {
         }
         Optional<String> host = HostNames.normalize(r.host());
         Optional<String> domain = HostNames.normalize(r.domain());
-        Optional<HostStatus> status = status(r.status());
+        Optional<HostStatus> status = tolerant && r.status() != null
+                ? Optional.of(status(r.status()).orElse(HostStatus.FOUND)) : status(r.status());
         if (host.isEmpty() || domain.isEmpty() || status.isEmpty() || !HostNames.within(host.get(), domain.get())) {
             return Optional.empty();
         }

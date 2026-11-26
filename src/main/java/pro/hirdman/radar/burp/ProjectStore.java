@@ -19,16 +19,19 @@ import pro.hirdman.radar.model.ResultStore;
 import pro.hirdman.radar.model.ResultsJson;
 
 /**
- * Results in the Burp project file (counts only), one key per domain. Changed domains are saved every 30 s, at once by
- * {@link #saveNow}, and once more on unload.
+ * Results in the Burp project file (counts only), one key per domain in the format of 0.3. Changed domains are saved every
+ * 30 s, at once by {@link #saveNow}, and once more on unload. Results saved by 0.1 and 0.2 are moved to the new keys once.
  */
 public final class ProjectStore {
 
-    /** The single key older versions kept every row in; read once and moved to the per-domain keys. */
-    static final String KEY = "hirdman.radar.results";
-    static final String UNREADABLE_KEY = KEY + ".unreadable";
-    static final String DOMAIN_PREFIX = "hirdman.radar.domain.";
-    static final String UNREADABLE_PREFIX = "hirdman.radar.unreadable.";
+    static final String DOMAIN_PREFIX = "hirdman.radar.v3.domain.";
+    static final String UNREADABLE_PREFIX = "hirdman.radar.v3.unreadable.";
+    /** The single key of 0.1; read only to move it. */
+    static final String OLD_KEY = "hirdman.radar.results";
+    static final String OLD_UNREADABLE_KEY = OLD_KEY + ".unreadable";
+    /** The per-domain keys of 0.2; read only to move them. */
+    static final String OLD_DOMAIN_PREFIX = "hirdman.radar.domain.";
+    static final String OLD_UNREADABLE_PREFIX = "hirdman.radar.unreadable.";
     static final Duration EVERY = Duration.ofSeconds(30);
     /** Unreadable data past this size is not copied aside: a hostile project would double in size. */
     static final int MAX_UNREADABLE_COPY = 1024 * 1024;
@@ -38,7 +41,8 @@ public final class ProjectStore {
     private final BiConsumer<String, Throwable> failures;
     private final Set<String> dirty = ConcurrentHashMap.newKeySet();
     private @Nullable ResultStore store;
-    private boolean dropLegacy;
+    /** Old keys read by the move, deleted once every domain is saved in the new format. */
+    private final Set<String> moved = ConcurrentHashMap.newKeySet();
     private @Nullable ScheduledExecutorService timer;
 
     /** {@code errors} takes notes about saved data, {@code failures} unexpected exceptions with their stack. */
@@ -54,38 +58,65 @@ public final class ProjectStore {
         this.store = store;
         // Loaded rows do not fire listeners, so this hears only later changes.
         store.addDomainListener(dirty::addAll);
-        for (String key : data.stringKeys()) {
+        List<String> keys = List.copyOf(data.stringKeys());
+        for (String key : keys) {
             if (key.startsWith(DOMAIN_PREFIX)) {
                 String domain = key.substring(DOMAIN_PREFIX.length());
-                read(store, data.getString(key), UNREADABLE_PREFIX + domain,
-                        "of " + domain + " are too large to keep a copy, they are replaced on the next save of that domain");
+                String saved = data.getString(key);
+                if (!readClean(store, saved)) {
+                    if (saved.length() > MAX_UNREADABLE_COPY) {
+                        errors.accept("Hirdman Radar: the unreadable saved results of " + domain
+                                + " are too large to keep a copy, they are replaced on the next save of that domain");
+                    } else {
+                        keepAside(UNREADABLE_PREFIX + domain, saved);
+                    }
+                }
             }
         }
-        // Read last: an older plugin may have written it after this one saved per domain.
-        String legacy = data.getString(KEY);
-        if (legacy != null) {
-            dropLegacy = read(store, legacy, UNREADABLE_KEY, "are too large to keep a copy, they stay as " + KEY);
+        // Read last: only an older plugin writes these, so they were saved after the blocks above.
+        for (String key : keys) {
+            if (key.startsWith(OLD_DOMAIN_PREFIX)) {
+                move(store, key, OLD_UNREADABLE_PREFIX + key.substring(OLD_DOMAIN_PREFIX.length()));
+            }
+        }
+        move(store, OLD_KEY, OLD_UNREADABLE_KEY);
+        if (!moved.isEmpty()) {
             dirty.addAll(store.domains());
             tick();
         }
         return store;
     }
 
-    /** Reads one saved block into the store; false when unreadable data was too large to keep aside, as {@code tooLarge} says. */
-    private boolean read(ResultStore store, String saved, String asideKey, String tooLarge) {
+    /** Reads one old block into the store; its key is deleted once the new blocks are written. */
+    private void move(ResultStore store, String key, String asideKey) {
+        String saved = data.getString(key);
+        if (saved == null) {
+            return;
+        }
+        // The old key goes away after the move, so a copy of any size does not grow the project.
+        if (readClean(store, saved) || keepAside(asideKey, saved)) {
+            moved.add(key);
+        }
+    }
+
+    /** Reads one saved block into the store; false when some of it could not be read, as {@code errors} heard. */
+    private boolean readClean(ResultStore store, String saved) {
         AtomicBoolean unclean = new AtomicBoolean();
         ResultsJson.readInto(store, saved, e -> {
             unclean.set(true);
             errors.accept(e);
         });
-        if (!unclean.get()) {
-            return true;
-        }
-        if (saved.length() > MAX_UNREADABLE_COPY) {
-            errors.accept("Hirdman Radar: the unreadable saved results " + tooLarge);
+        return !unclean.get();
+    }
+
+    /** Copies saved data the plugin could not read in full to {@code asideKey}; false when Burp would not write it. */
+    private boolean keepAside(String asideKey, String saved) {
+        try {
+            data.setString(asideKey, saved);
+        } catch (RuntimeException e) {
+            failures.accept("Hirdman Radar: unreadable saved results could not be kept aside as " + asideKey, e);
             return false;
         }
-        data.setString(asideKey, saved);
         errors.accept("Hirdman Radar: the saved results are kept unchanged in this project as " + asideKey);
         return true;
     }
@@ -151,12 +182,17 @@ public final class ProjectStore {
                 }
             }
         }
-        if (failure == null && dropLegacy) {
-            try {
-                data.deleteString(KEY);
-                dropLegacy = false;
-            } catch (RuntimeException e) {
-                failure = e;
+        // Only when every domain, the moved ones among them, is saved in the new format.
+        if (failure == null) {
+            for (String key : List.copyOf(moved)) {
+                try {
+                    data.deleteString(key);
+                    moved.remove(key);
+                } catch (RuntimeException e) {
+                    if (failure == null) {
+                        failure = e;
+                    }
+                }
             }
         }
         if (failure != null) {
