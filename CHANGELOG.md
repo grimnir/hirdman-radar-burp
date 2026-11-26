@@ -50,6 +50,13 @@ All notable changes to this project are documented here. The format follows
   during a long check, up to the last 5 minutes of its results can be lost.
 - A release carries a software bill of materials (CycloneDX JSON) next to the
   jar, signed like the jar, and its notes are taken from this file.
+- Find subdomains no longer waits behind a long check: subdomain searches
+  have a worker of their own and answer in seconds while, for example, Check
+  in-scope hosts waits for the hourly limit. Checks still go to the server
+  one at a time.
+- Checks you ask for (from the tab, the context menu or the request editor)
+  start before checks of new hosts seen in traffic and re-checks that were
+  queued earlier. A waiting job says which job it waits for.
 
 ### Upgrading
 

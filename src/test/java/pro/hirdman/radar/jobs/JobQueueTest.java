@@ -28,6 +28,7 @@ import org.junit.jupiter.api.Timeout;
 import pro.hirdman.radar.Threads;
 import pro.hirdman.radar.api.Radar;
 import pro.hirdman.radar.api.ServerEvent.Check;
+import pro.hirdman.radar.api.SubdomainList;
 import pro.hirdman.radar.model.ResultStore;
 
 @Timeout(20)
@@ -124,7 +125,7 @@ class JobQueueTest {
         Job second = q.submit(JobKind.FIND_AND_CHECK, "b.com", List.of(), false);
         waitUntil(() -> first.state() == JobState.RUNNING && radar.calls.contains("poll j1 0"));
         assertEquals(JobState.WAITING, second.state());
-        assertEquals("Waiting in plugin queue", second.status());
+        assertEquals("Waiting for Find and check: a.com", second.status());
         release.countDown();
         waitUntil(() -> second.state() == JobState.DONE);
         assertEquals(JobState.DONE, first.state());
@@ -141,6 +142,138 @@ class JobQueueTest {
         Job first = q.submit(JobKind.FIND_AND_CHECK, "hold.com", List.of(), false);
         waitUntil(() -> radar.calls.contains("poll j1 0"));
         return first;
+    }
+
+    /** What each started server job was for: its domain, or its first host. */
+    List<String> startedNames() {
+        return radar.started.stream()
+                .map(r -> r.domain() != null ? r.domain() : java.util.Objects.requireNonNull(r.hosts()).get(0)).toList();
+    }
+
+    static SubdomainList list(String domain, String... hosts) {
+        return new SubdomainList(domain, java.util.Arrays.stream(hosts).map(h -> new SubdomainList.Subdomain(h, 0)).toList(),
+                List.of());
+    }
+
+    @Test
+    void aSubdomainSearchDoesNotWaitForARunningCheck() throws Exception {
+        CountDownLatch release = new CountDownLatch(1);
+        JobQueue q = fakeTimeQueue();
+        Job check = holdWorker(q, release);
+        radar.subdomains.add(list("b.com", "x.b.com"));
+        Job find = q.submit(JobKind.FIND_SUBDOMAINS, "b.com", List.of(), false);
+        waitUntil(() -> find.state() == JobState.DONE);
+        assertEquals(JobState.RUNNING, check.state());
+        assertEquals(1, radar.started.size(), "a subdomain search starts no server job");
+        release.countDown();
+        waitUntil(() -> check.state() == JobState.DONE);
+    }
+
+    @Test
+    void subdomainSearchesRunOneAtATime() throws Exception {
+        CountDownLatch release = new CountDownLatch(1);
+        radar.subdomains.add(new FakeRadar.HangList(release, list("a.com", "x.a.com")));
+        radar.subdomains.add(list("b.com", "x.b.com"));
+        JobQueue q = fakeTimeQueue();
+        Job first = q.submit(JobKind.FIND_SUBDOMAINS, "a.com", List.of(), false);
+        waitUntil(() -> radar.calls.contains("subdomains a.com false"));
+        Job second = q.submit(JobKind.FIND_SUBDOMAINS, "b.com", List.of(), false);
+        assertEquals(JobState.WAITING, second.state());
+        assertEquals("Waiting for Find subdomains: a.com", second.status());
+        release.countDown();
+        waitUntil(() -> second.state() == JobState.DONE);
+        assertEquals(JobState.DONE, first.state());
+    }
+
+    @Test
+    void aHostCheckDoesNotWaitForASubdomainSearch() throws Exception {
+        CountDownLatch release = new CountDownLatch(1);
+        radar.subdomains.add(new FakeRadar.HangList(release, list("a.com", "x.a.com")));
+        JobQueue q = fakeTimeQueue();
+        Job find = q.submit(JobKind.FIND_SUBDOMAINS, "a.com", List.of(), false);
+        waitUntil(() -> radar.calls.contains("subdomains a.com false"));
+        assertTrue(q.busy());
+        radar.polls.add(page(1, true, check("x.b.com", true), done(1, 0)));
+        Job check = q.submit(JobKind.CHECK_HOSTS, null, List.of("x.b.com"), false);
+        waitUntil(() -> check.state() == JobState.DONE);
+        assertEquals(JobState.RUNNING, find.state());
+        assertTrue(q.busy(), "busy while either worker runs a job");
+        release.countDown();
+        waitUntil(() -> find.state() == JobState.DONE);
+        waitUntil(() -> !q.busy());
+    }
+
+    @Test
+    void manualChecksGoBeforeTrafficChecks() throws Exception {
+        CountDownLatch release = new CountDownLatch(1);
+        JobQueue q = fakeTimeQueue();
+        holdWorker(q, release);
+        Job traffic = q.checkFromTraffic(List.of("t.b.com"));
+        Job manual = q.submit(JobKind.CHECK_HOSTS, null, List.of("m.b.com"), false);
+        Job domain = q.submit(JobKind.FIND_AND_CHECK, "c.com", List.of(), false);
+        assertEquals("Waiting for Find and check: hold.com", traffic.status());
+        assertEquals("Waiting for Find and check: hold.com", manual.status());
+        radar.polls.add(page(1, true, check("m.b.com", true), done(1, 0)));
+        radar.polls.add(page(1, true, rootCheck("c.com"), done(0, 0)));
+        radar.polls.add(page(1, true, check("t.b.com", true), done(1, 0)));
+        release.countDown();
+        waitUntil(() -> traffic.state() == JobState.DONE);
+        assertEquals(JobState.DONE, manual.state());
+        assertEquals(JobState.DONE, domain.state());
+        assertEquals(List.of("hold.com", "m.b.com", "c.com", "t.b.com"), startedNames(), "manual first, in order");
+    }
+
+    @Test
+    void aManualRequestForAWaitingTrafficCheckMovesItForward() throws Exception {
+        CountDownLatch release = new CountDownLatch(1);
+        JobQueue q = fakeTimeQueue();
+        holdWorker(q, release);
+        Job traffic = q.checkFromTraffic(List.of("t.b.com"));
+        Job other = q.checkFromTraffic(List.of("o.b.com"));
+        Job manual = q.submit(JobKind.CHECK_HOSTS, null, List.of("u.b.com"), false);
+        assertSame(other, q.submit(JobKind.CHECK_HOSTS, null, List.of("o.b.com"), false));
+        radar.polls.add(page(1, true, check("o.b.com", true), done(1, 0)));
+        radar.polls.add(page(1, true, check("u.b.com", true), done(1, 0)));
+        radar.polls.add(page(1, true, check("t.b.com", true), done(1, 0)));
+        release.countDown();
+        waitUntil(() -> traffic.state() == JobState.DONE);
+        assertEquals(JobState.DONE, manual.state());
+        // Asked for by the user, it keeps its place in the list and goes before the traffic check queued earlier.
+        assertEquals(List.of("hold.com", "o.b.com", "u.b.com", "t.b.com"), startedNames());
+    }
+
+    @Test
+    void aPausedQueueStartsNoSubdomainSearch() throws Exception {
+        JobQueue q = fakeTimeQueue();
+        q.pause();
+        radar.subdomains.add(list("a.com", "x.a.com"));
+        Job find = q.submit(JobKind.FIND_SUBDOMAINS, "a.com", List.of(), false);
+        Thread.sleep(200);
+        assertEquals(JobState.WAITING, find.state());
+        assertEquals(List.of(), radar.calls);
+        q.resume();
+        waitUntil(() -> find.state() == JobState.DONE);
+    }
+
+    @Test
+    void shutdownCancelsTheJobsOfBothWorkers() throws Exception {
+        CountDownLatch release = new CountDownLatch(1);
+        JobQueue q = fakeTimeQueue();
+        Job check = holdWorker(q, release);
+        CountDownLatch releaseList = new CountDownLatch(1);
+        radar.subdomains.add(new FakeRadar.HangList(releaseList, list("a.com", "x.a.com")));
+        Job find = q.submit(JobKind.FIND_SUBDOMAINS, "a.com", List.of(), false);
+        waitUntil(() -> radar.calls.contains("subdomains a.com false"));
+        long t = System.nanoTime();
+        q.shutdown();
+        assertTrue(System.nanoTime() - t < Duration.ofMillis(2500).toNanos());
+        assertEquals(JobState.CANCELLED, check.state());
+        assertEquals(JobState.CANCELLED, find.state());
+        assertTrue(radar.deleted.contains("j1"));
+        release.countDown();
+        releaseList.countDown();
+        assertTrue(q.awaitWorker(Duration.ofSeconds(5)), "both workers end");
+        assertTrue(store.domain("a.com").isEmpty());
     }
 
     @Test

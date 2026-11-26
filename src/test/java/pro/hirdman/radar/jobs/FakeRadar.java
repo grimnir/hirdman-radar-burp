@@ -29,6 +29,10 @@ final class FakeRadar implements Radar {
     record Hang(CountDownLatch release, JobPage page) {
     }
 
+    /** A subdomain list that blocks until {@code release} opens. */
+    record HangList(CountDownLatch release, SubdomainList list) {
+    }
+
     final Deque<Object> metas = new ArrayDeque<>();
     final Deque<Object> subdomains = new ArrayDeque<>();
     final Deque<Object> starts = new ArrayDeque<>();
@@ -91,6 +95,19 @@ final class FakeRadar implements Radar {
     @Override
     public SubdomainList subdomains(String domain, boolean rescan) throws ApiException {
         calls.add("subdomains " + domain + " " + rescan);
+        Object a;
+        synchronized (this) {
+            a = subdomains.peek() instanceof HangList ? subdomains.poll() : null;
+        }
+        if (a instanceof HangList h) {
+            try {
+                h.release().await(10, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                calls.add("interrupted");
+                Thread.currentThread().interrupt();
+            }
+            return h.list();
+        }
         return (SubdomainList) answer(subdomains, null);
     }
 

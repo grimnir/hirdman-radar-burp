@@ -10,6 +10,7 @@ class StatusTextTest {
     @Test
     void waitingAndQueue() {
         assertEquals("Waiting in plugin queue", StatusText.waiting());
+        assertEquals("Waiting for Check hosts: 2000 hosts", StatusText.waitingFor("Check hosts: 2000 hosts"));
         assertEquals("Server queue: #2, about 40 s", StatusText.serverQueue(2, 40));
         assertEquals("Server queue: #5, about 4 min", StatusText.serverQueue(5, 230));
         assertEquals("Finding subdomains", StatusText.finding());

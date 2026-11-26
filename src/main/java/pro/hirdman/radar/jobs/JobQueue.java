@@ -2,8 +2,13 @@ package pro.hirdman.radar.jobs;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
@@ -14,8 +19,21 @@ import org.jspecify.annotations.Nullable;
 import pro.hirdman.radar.Threads;
 import pro.hirdman.radar.api.Radar;
 
-/** Plugin job queue: one job runs at a time on a background thread, never on the Swing thread. */
+/**
+ * Plugin job queue on background threads, never on the Swing thread. Jobs with hosts run one at a time, so at most one
+ * server job is live; subdomain searches (one GET each, no server job) have a worker of their own. Among jobs with
+ * hosts, those the user asks for go before traffic checks and re-checks.
+ */
 public final class JobQueue {
+
+    /** Which worker runs a job. */
+    private enum Lane {
+        HOSTS, SUBDOMAINS;
+
+        static Lane of(Job job) {
+            return job.kind() == JobKind.FIND_SUBDOMAINS ? SUBDOMAINS : HOSTS;
+        }
+    }
 
     private static final Duration CANCEL_DELETE_TIMEOUT = Duration.ofSeconds(10);
     private static final Duration SHUTDOWN_BUDGET = Duration.ofSeconds(2);
@@ -34,10 +52,12 @@ public final class JobQueue {
     private final Runnable closeTimer;
     private final List<Job> jobs = new ArrayList<>();
     private final Thread worker;
+    private final Thread subdomainWorker;
     private volatile boolean closed;
     /** Guarded by this: jobs wait in the list instead of running. */
     private boolean paused;
-    private @Nullable Job current;
+    /** Guarded by this: the job each worker runs now. */
+    private final Map<Lane, Job> current = new EnumMap<>(Lane.class);
 
     public JobQueue(JobRunner runner, Consumer<Job> onChange) {
         this(runner, onChange, Executors.newSingleThreadScheduledExecutor(Threads.daemon("hirdman-radar-timer")));
@@ -60,13 +80,22 @@ public final class JobQueue {
         this.onChange = onChange;
         this.timer = timer;
         this.closeTimer = closeTimer;
-        this.worker = Threads.daemon("hirdman-radar-jobs").newThread(this::work);
+        this.worker = Threads.daemon("hirdman-radar-jobs").newThread(() -> work(Lane.HOSTS));
+        this.subdomainWorker = Threads.daemon("hirdman-radar-subdomains").newThread(() -> work(Lane.SUBDOMAINS));
         worker.start();
+        subdomainWorker.start();
     }
 
     /** Queues a job, or returns the same one already waiting or running. */
     public Job submit(JobKind kind, @Nullable String domain, List<String> hosts, boolean rescan) {
         return add(new Job(kind, domain, hosts, rescan, false, this::changed));
+    }
+
+    /** A check of new hosts seen in traffic: it waits behind the jobs the user asks for. */
+    public Job checkFromTraffic(List<String> hosts) {
+        Job job = new Job(JobKind.CHECK_HOSTS, null, hosts, false, false, this::changed);
+        job.automatic(true);
+        return add(job);
     }
 
     /** A host check that also sends hosts checked in the last 24 h. */
@@ -89,9 +118,9 @@ public final class JobQueue {
         notifyAll();
     }
 
-    /** Whether a job is running now. */
+    /** Whether either worker runs a job now. */
     public synchronized boolean busy() {
-        return current != null;
+        return !current.isEmpty();
     }
 
     public synchronized List<Job> jobs() {
@@ -121,9 +150,12 @@ public final class JobQueue {
     /** Puts a failed job back in the queue. */
     public void retry(Job job) {
         if (job.resetForRetry()) {
+            Set<Job> waiting;
             synchronized (this) {
                 notifyAll();
+                waiting = showWaiting(Lane.of(job));
             }
+            waiting.forEach(this::changed);
         }
     }
 
@@ -151,25 +183,28 @@ public final class JobQueue {
     /** Extension unload: cancels everything quietly and returns within about two seconds. */
     public void shutdown() {
         List<Job> all;
-        Job running;
+        List<Job> running;
         synchronized (this) {
             if (closed) {
                 return;
             }
             closed = true;
             all = new ArrayList<>(jobs);
-            running = current;
+            running = new ArrayList<>(current.values());
             notifyAll();
         }
         closeTimer.run();
         all.forEach(j -> j.markCancelled(false));
-        CancelToken.ServerJob serverJob = running == null ? null : running.token().serverJob();
-        // The worker is not waited for: a hanging request may ignore the interrupt, and its run is cancelled anyway.
+        // Only jobs with hosts make server jobs, and one runs at a time; a subdomain search has none.
+        List<CancelToken.ServerJob> serverJobs = running.stream().map(j -> j.token().serverJob())
+                .filter(Objects::nonNull).toList();
+        // The workers are not waited for: a hanging request may ignore the interrupt, and its run is cancelled anyway.
         worker.interrupt();
+        subdomainWorker.interrupt();
         runner.close();
-        if (serverJob != null) {
-            Thread delete = Threads.daemon("hirdman-radar-unload").newThread(
-                    () -> JobRunner.deleteQuietly(serverJob.radar(), serverJob.id(), SHUTDOWN_BUDGET));
+        if (!serverJobs.isEmpty()) {
+            Thread delete = Threads.daemon("hirdman-radar-unload").newThread(() -> serverJobs.forEach(
+                    s -> JobRunner.deleteQuietly(s.radar(), s.id(), SHUTDOWN_BUDGET)));
             delete.start();
             try {
                 delete.join(SHUTDOWN_BUDGET.toMillis());
@@ -179,17 +214,19 @@ public final class JobQueue {
         }
     }
 
-    /** Waits for the worker to end after {@link #shutdown}; for tests. */
+    /** Waits for both workers to end after {@link #shutdown}; for tests. */
     boolean awaitWorker(Duration d) throws InterruptedException {
-        worker.join(d.toMillis());
-        return !worker.isAlive();
+        long end = System.nanoTime() + d.toNanos();
+        worker.join(Math.max(1, d.toMillis()));
+        subdomainWorker.join(Math.max(1, TimeUnit.NANOSECONDS.toMillis(end - System.nanoTime())));
+        return !worker.isAlive() && !subdomainWorker.isAlive();
     }
 
-    private void work() {
+    private void work(Lane lane) {
         while (true) {
             Job job;
             try {
-                job = take();
+                job = take(lane);
             } catch (InterruptedException e) {
                 return;
             }
@@ -198,13 +235,17 @@ public final class JobQueue {
             }
             List<String> again = run(job);
             boolean pruned;
+            Set<Job> waiting;
             synchronized (this) {
-                current = null;
+                current.remove(lane);
                 pruned = pruneFinished();
+                // Until the next job starts (none while paused), no job is named as the one they wait for.
+                waiting = showWaiting(lane);
             }
             if (pruned) {
                 changed(job);
             }
+            waiting.forEach(this::changed);
             if (!again.isEmpty()) {
                 scheduleRecheck(again);
             }
@@ -240,21 +281,56 @@ public final class JobQueue {
         return pruned;
     }
 
-    /** The next waiting job, or null once the queue is closed. */
-    private synchronized @Nullable Job take() throws InterruptedException {
-        while (!closed) {
-            Job next = paused ? null : nextWaiting();
-            if (next != null) {
-                current = next;
-                return next;
+    /** The next waiting job of the lane, or null once the queue is closed. */
+    private @Nullable Job take(Lane lane) throws InterruptedException {
+        Job next;
+        Set<Job> waiting;
+        synchronized (this) {
+            while (true) {
+                if (closed) {
+                    return null;
+                }
+                next = paused ? null : nextWaiting(lane);
+                if (next != null) {
+                    break;
+                }
+                wait();
             }
-            wait();
+            current.put(lane, next);
+            waiting = showWaiting(lane);
         }
-        return null;
+        waiting.forEach(this::changed);
+        return next;
     }
 
-    private @Nullable Job nextWaiting() {
-        return jobs.stream().filter(j -> j.state() == JobState.WAITING && !j.held()).findFirst().orElse(null);
+    /** Jobs the user asked for first, then the plugin's own; in the order they came within each. */
+    private @Nullable Job nextWaiting(Lane lane) {
+        Job firstAutomatic = null;
+        for (Job j : jobs) {
+            if (Lane.of(j) != lane || j.state() != JobState.WAITING || j.held()) {
+                continue;
+            }
+            if (!j.automatic()) {
+                return j;
+            }
+            if (firstAutomatic == null) {
+                firstAutomatic = j;
+            }
+        }
+        return firstAutomatic;
+    }
+
+    /** Guarded by this: names the running job in the status of the jobs waiting for it; returns the changed ones. */
+    private Set<Job> showWaiting(Lane lane) {
+        Job running = current.get(lane);
+        String text = running == null ? StatusText.waiting() : StatusText.waitingFor(running.displayName());
+        Set<Job> changed = new LinkedHashSet<>();
+        for (Job j : jobs) {
+            if (j != running && Lane.of(j) == lane && j.showWaiting(text)) {
+                changed.add(j);
+            }
+        }
+        return changed;
     }
 
     /** Hosts the server could not check get one more try, as a job of their own that waits in the list, cancellable. */
@@ -276,15 +352,19 @@ public final class JobQueue {
 
     private void release(Job recheck) {
         if (recheck.release()) {
+            Set<Job> waiting;
             synchronized (this) {
                 notifyAll();
+                waiting = showWaiting(Lane.of(recheck));
             }
+            waiting.forEach(this::changed);
         }
     }
 
     /** Queues the job unless the queue is closed; an active job doing the same work is returned instead. */
     private Job add(Job job) {
         Job same;
+        Set<Job> waiting = Set.of();
         synchronized (this) {
             if (closed) {
                 return job;
@@ -294,6 +374,10 @@ public final class JobQueue {
             if (same == null) {
                 jobs.add(job);
                 notifyAll();
+                waiting = showWaiting(Lane.of(job));
+            } else if (!job.automatic()) {
+                // The user asks for a check the plugin queued: it goes with the user's jobs now.
+                same.automatic(false);
             }
         }
         if (same != null) {
@@ -302,6 +386,7 @@ public final class JobQueue {
         }
         runner.queued(job);
         changed(job);
+        waiting.stream().filter(j -> j != job).forEach(this::changed);
         return job;
     }
 

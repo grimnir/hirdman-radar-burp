@@ -30,6 +30,8 @@ public final class Job {
     private volatile CancelToken token = newToken();
     /** A waiting job the worker does not take yet: a re-check before its delay is up. */
     private volatile boolean held;
+    /** Queued by the plugin itself (traffic, re-check), so jobs the user asks for go first. */
+    private volatile boolean automatic;
     private boolean wakeRequested;
 
     Job(JobKind kind, @Nullable String domain, List<String> hosts, boolean rescan, boolean recheck, Consumer<Job> onChange) {
@@ -49,6 +51,7 @@ public final class Job {
         this.recheck = recheck;
         this.force = force;
         this.onChange = onChange;
+        this.automatic = recheck;
     }
 
     public long id() {
@@ -84,6 +87,19 @@ public final class Job {
     boolean sameWork(Job other) {
         return kind == other.kind && force == other.force && Objects.equals(domain, other.domain)
                 && Set.copyOf(hosts).equals(Set.copyOf(other.hosts));
+    }
+
+    boolean automatic() {
+        return automatic;
+    }
+
+    void automatic(boolean value) {
+        automatic = value;
+    }
+
+    /** How a waiting job names this one: kind and label, as the Jobs strip shows them. */
+    String displayName() {
+        return kind.label() + ": " + label();
     }
 
     /** Null only for a domain job without a domain, which the queue never makes. */
@@ -147,6 +163,17 @@ public final class Job {
 
     boolean held() {
         return held;
+    }
+
+    /** Sets the status of a job still waiting for a worker; false (and no change) for any other job. */
+    boolean showWaiting(String text) {
+        synchronized (this) {
+            if (state != JobState.WAITING || held || status.equals(text)) {
+                return false;
+            }
+            status = text;
+        }
+        return true;
     }
 
     /** Lets a held job run; false if it was not held or has been cancelled meanwhile. */

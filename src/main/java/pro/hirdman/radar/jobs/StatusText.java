@@ -17,6 +17,11 @@ public final class StatusText {
         return "Waiting in plugin queue";
     }
 
+    /** A job waiting for the one its worker runs. */
+    public static String waitingFor(String job) {
+        return "Waiting for " + job;
+    }
+
     /** A re-check waiting for its delay. */
     public static String recheckIn(Duration d) {
         return "Retry in " + span(d);

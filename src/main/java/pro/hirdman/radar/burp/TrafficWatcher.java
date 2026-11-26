@@ -23,7 +23,6 @@ import java.util.function.LongSupplier;
 import org.jspecify.annotations.Nullable;
 import pro.hirdman.radar.Threads;
 import pro.hirdman.radar.jobs.Job;
-import pro.hirdman.radar.jobs.JobKind;
 import pro.hirdman.radar.jobs.JobQueue;
 import pro.hirdman.radar.jobs.JobState;
 import pro.hirdman.radar.traffic.NewHostBatcher;
@@ -180,7 +179,7 @@ public final class TrafficWatcher implements HttpHandler {
         }
         List<String> hosts = batcher.drain(now);
         if (!hosts.isEmpty()) {
-            last = queue.submit(JobKind.CHECK_HOSTS, null, hosts, false);
+            last = queue.checkFromTraffic(hosts);
         }
     }
 
