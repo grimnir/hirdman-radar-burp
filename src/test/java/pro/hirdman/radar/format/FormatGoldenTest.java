@@ -1,0 +1,121 @@
+package pro.hirdman.radar.format;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import burp.api.montoya.persistence.PersistedObject;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+import org.junit.jupiter.api.Test;
+import pro.hirdman.radar.api.ServerEvent.Finding;
+import pro.hirdman.radar.burp.Fakes;
+import pro.hirdman.radar.burp.ProjectStore;
+import pro.hirdman.radar.export.ResultsImport;
+import pro.hirdman.radar.model.HostResult;
+import pro.hirdman.radar.model.ResultStore;
+import pro.hirdman.radar.model.ResultsJson;
+
+/**
+ * The golden files pin the exact bytes of the project block and the exports, so a renamed field or a changed column shows as
+ * a diff of a file in review. After an intended format change, run ./gradlew updateGoldens and commit the files with it.
+ */
+class FormatGoldenTest {
+
+    /** The header 0.2.0 wrote, copied from v0.2.0; the CSV keeps its columns and order, new ones only at the end. */
+    static final String CSV_HEADER_020 = "host,domain,status,risk,scope,stealer,work_accounts,personal_accounts,db_records,"
+            + "latest_breach,checked_at,breach_sources,findings,login_page,change";
+
+    static List<HostResult> sorted(List<HostResult> rows) {
+        List<HostResult> copy = new ArrayList<>(rows);
+        copy.sort(java.util.Comparator.comparing(HostResult::host));
+        return copy;
+    }
+
+    @Test
+    void projectBlockIsWrittenAsTheGolden() {
+        assertEquals(Goldens.read("project-0.3.json"), FormatSample.project());
+    }
+
+    @Test
+    void projectBlockGoldenReadsIntoTheSampleRows() {
+        List<String> errors = new ArrayList<>();
+        ResultStore store = ResultsJson.read(Goldens.read("project-0.3.json"), errors::add);
+        assertEquals(List.of(), errors);
+        assertEquals(sorted(FormatSample.rows()), sorted(store.all()));
+    }
+
+    @Test
+    void projectBlockOf02IsMovedIntoTheSampleRows() {
+        String old = Goldens.read("project-0.2.json");
+        assertTrue(old.startsWith("{\"v\":2,"), old);
+        Map<String, String> strings = new TreeMap<>();
+        PersistedObject data = Fakes.fake(PersistedObject.class, (m, a) -> switch (m) {
+            case "getString" -> strings.get((String) a[0]);
+            case "stringKeys" -> Set.copyOf(strings.keySet());
+            case "setString" -> {
+                strings.put((String) a[0], (String) a[1]);
+                yield null;
+            }
+            case "deleteString" -> {
+                strings.remove((String) a[0]);
+                yield null;
+            }
+            default -> Fakes.DEFAULT;
+        });
+        strings.put("hirdman.radar.domain.example.com", old);
+        List<String> errors = new ArrayList<>();
+        ProjectStore project = new ProjectStore(data, errors::add, (m, e) -> errors.add(m));
+        ResultStore store = project.load();
+        assertEquals(List.of(), errors);
+        assertEquals(sorted(FormatSample.rows()), sorted(store.all()));
+        // The move wrote the block of 0.3 and dropped the key of 0.2.
+        assertEquals(Set.of("hirdman.radar.v3.domain.example.com"), strings.keySet());
+        assertEquals(Goldens.read("project-0.3.json").strip(), strings.get("hirdman.radar.v3.domain.example.com"));
+    }
+
+    @Test
+    void jsonExportIsWrittenAsTheGolden() {
+        assertEquals(Goldens.read("export-0.3.json"), FormatSample.json());
+    }
+
+    @Test
+    void jsonExportGoldenImportsIntoTheSampleRows() throws ResultsImport.Refused {
+        ResultsImport.Imported in = ResultsImport.parse(Goldens.read("export-0.3.json"), FormatSample.NOW);
+        assertEquals(List.of(), in.notes());
+        assertEquals(0, in.skipped());
+        // The export carries counts and finding names, not the texts of the issues or whether a result was replayed.
+        Function<HostResult, HostResult> asExported = r -> new HostResult(r.host(), r.domain(), r.status(), r.stealer(),
+                r.work(), r.personal(), r.dbRecords(),
+                r.findings().stream().map(f -> new Finding(f.kind(), f.severity(), f.confidence(), f.name(), null, null, null))
+                        .collect(Collectors.toList()),
+                r.checkedAt(), r.sources(), r.login(), false, r.previous());
+        assertEquals(FormatSample.rows().stream().map(asExported).toList(), in.rows());
+    }
+
+    @Test
+    void csvExportIsWrittenAsTheGolden() {
+        assertEquals(Goldens.read("export-0.3.csv"), FormatSample.csv());
+    }
+
+    @Test
+    void csvGoldenKeepsTheHeaderOf020() {
+        String header = Goldens.read("export-0.3.csv").lines().findFirst().orElse("");
+        assertTrue(header.startsWith(CSV_HEADER_020), header);
+        assertFalse(header.isEmpty());
+    }
+
+    @Test
+    void goldensHoldOnlyExampleHosts() {
+        for (String name : List.of("project-0.3.json", "project-0.2.json", "export-0.3.json", "export-0.3.csv")) {
+            String text = Goldens.read(name);
+            assertTrue(text.contains("example.com"), name);
+            assertFalse(text.matches("(?s).*https?://(?!scan\\.example\\.com).*"), name);
+        }
+    }
+}

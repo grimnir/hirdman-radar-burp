@@ -1,0 +1,73 @@
+package pro.hirdman.radar.format;
+
+import java.time.Instant;
+import java.util.List;
+import pro.hirdman.radar.api.ServerEvent.BreachSource;
+import pro.hirdman.radar.api.ServerEvent.Finding;
+import pro.hirdman.radar.export.ResultsExport;
+import pro.hirdman.radar.model.HostResult;
+import pro.hirdman.radar.model.HostResult.Previous;
+import pro.hirdman.radar.model.HostStatus;
+import pro.hirdman.radar.model.LoginPage;
+import pro.hirdman.radar.model.ResultsJson;
+
+/**
+ * The one synthetic sample every golden file is made from: every status, a login page, previous counts, findings that share
+ * texts and breach sources. Only example.com hosts. Time, version and scope are pinned here, so the output is the same on
+ * every run and across version bumps.
+ */
+final class FormatSample {
+
+    static final String DOMAIN = "example.com";
+    static final String VERSION = "0.0.0-golden";
+    static final String SITE = "https://scan.example.com";
+    static final Instant NOW = Instant.parse("2026-11-20T12:00:00Z");
+    static final Instant CHECKED = Instant.parse("2026-11-18T09:30:00Z");
+    static final Instant EARLIER = Instant.parse("2026-11-10T08:00:00Z");
+
+    private static final String BACKGROUND = "<p>Infostealer logs hold sign-ins of this host.</p>";
+    private static final String REMEDIATION = "<p>Reset the passwords and end the sessions.</p>";
+
+    private FormatSample() {
+    }
+
+    static Finding finding(String kind, String name, String severity, String detail) {
+        return new Finding(kind, severity, "firm", name, detail, BACKGROUND, REMEDIATION, "Review the sign-ins first.");
+    }
+
+    static List<HostResult> rows() {
+        HostResult leaks = new HostResult("vpn.example.com", DOMAIN, HostStatus.CHECKED, 12, 3, 1, 40,
+                List.of(finding("stealer", "Infostealer records linked to host", "high", "<p>Found <b>12</b> records.</p>"),
+                        finding("work", "Work accounts found in breaches", "high", "<p>Found <b>3</b> accounts.</p>")),
+                CHECKED, List.of(new BreachSource("Stealer Logs", "2024-03", 12), new BreachSource("Collection One", null, 3),
+                        new BreachSource("Forum Dump", "2019", 1)),
+                new LoginPage(LoginPage.Kind.KNOWN_PATH, "FortiGate SSL VPN", "/remote/login"), true,
+                new Previous(10, 3, 2, 35, EARLIER));
+        HostResult clean = new HostResult("www.example.com", DOMAIN, HostStatus.CLEAN, 0, 0, 0, 0, List.of(), CHECKED,
+                List.of(), new LoginPage(LoginPage.Kind.PASSWORD_FORM, "Password form", "/login"), false,
+                new Previous(0, 0, 0, 0, EARLIER));
+        HostResult first = new HostResult("mail.example.com", DOMAIN, HostStatus.CHECKED, 0, 0, 4, 9,
+                List.of(finding("host", "Credentials for host found in breaches", "medium", "<p>Found <b>4</b> logins.</p>")),
+                CHECKED, List.of(new BreachSource("Stealer Logs", "2023-11-02", 4)), null, false, Previous.FIRST);
+        HostResult failed = new HostResult("old.example.com", DOMAIN, HostStatus.NOT_CHECKED, 0, 0, 0, 0, List.of(), CHECKED,
+                List.of(), null, false, new Previous(1, 0, 0, 2, EARLIER));
+        HostResult found = new HostResult("new.example.com", DOMAIN, HostStatus.FOUND, 0, 0, 0, 0, List.of(), null);
+        return List.of(leaks, clean, first, failed, found);
+    }
+
+    static boolean inScope(String host) {
+        return host.startsWith("vpn.") || host.startsWith("www.");
+    }
+
+    static String project() {
+        return ResultsJson.write(rows()) + "\n";
+    }
+
+    static String json() {
+        return ResultsExport.json(DOMAIN, rows(), FormatSample::inScope, SITE, VERSION, NOW);
+    }
+
+    static String csv() {
+        return ResultsExport.csv(rows(), FormatSample::inScope);
+    }
+}

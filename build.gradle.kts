@@ -146,3 +146,11 @@ pitest {
     outputFormats = listOf("HTML", "XML")
     timestampedReports = false
 }
+
+// Rewrites the golden files of the formats from the current code; review the diff of src/test/resources/format after.
+tasks.register<JavaExec>("updateGoldens") {
+    group = "verification"
+    description = "Regenerates src/test/resources/format from the current writers."
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass = "pro.hirdman.radar.format.Goldens"
+}

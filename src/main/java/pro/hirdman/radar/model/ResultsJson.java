@@ -48,6 +48,10 @@ public final class ResultsJson {
     private record SavedLogin(String kind, String label, String path) {
     }
 
+    /** Own record, so renaming the server's BreachSource for the API does not change the project file. */
+    private record SavedSource(@Nullable String name, @Nullable String date, int count) {
+    }
+
     private record SavedPrevious(int stealer, int work, int personal, long dbRecords, @Nullable String checkedAt) {
     }
 
@@ -56,7 +60,7 @@ public final class ResultsJson {
      * rows saved before it load as false. {@code previous} is left out when unknown; rows saved before it load without it.
      */
     private record Row(String host, String domain, String status, int stealer, int work, int personal, long dbRecords,
-            List<SavedFinding> findings, @Nullable String checkedAt, List<BreachSource> sources, @Nullable SavedLogin login,
+            List<SavedFinding> findings, @Nullable String checkedAt, List<SavedSource> sources, @Nullable SavedLogin login,
             @Nullable Boolean replayed, @Nullable SavedPrevious previous) {
     }
 
@@ -82,7 +86,8 @@ public final class ResultsJson {
                     f.confidence(), f.name(), f.detail(), number(texts, f.background()), number(texts, f.remediation()),
                     number(texts, f.review()))).toList();
             hosts.add(new Row(r.host(), r.domain(), r.status().name(), r.stealer(), r.work(), r.personal(), r.dbRecords(),
-                    findings, r.checkedAt() == null ? null : r.checkedAt().toString(), r.sources(),
+                    findings, r.checkedAt() == null ? null : r.checkedAt().toString(),
+                    r.sources().stream().map(s -> new SavedSource(s.name(), s.date(), s.count())).toList(),
                     r.login() == null ? null : new SavedLogin(r.login().kind().name(), r.login().label(), r.login().path()),
                     r.replayed() ? Boolean.TRUE : null, saved(r.previous())));
         }
@@ -97,6 +102,11 @@ public final class ResultsJson {
     private static HostResult.@Nullable Previous restored(@Nullable SavedPrevious p) {
         return p == null ? null
                 : new HostResult.Previous(p.stealer(), p.work(), p.personal(), p.dbRecords(), instant(p.checkedAt()));
+    }
+
+    private static List<BreachSource> restored(@Nullable List<SavedSource> sources) {
+        return sources == null ? List.of() : sources.stream().filter(Objects::nonNull)
+                .map(s -> new BreachSource(s.name(), s.date(), s.count())).toList();
     }
 
     private static @Nullable JsonElement number(Map<String, Integer> texts, @Nullable String text) {
@@ -222,7 +232,7 @@ public final class ResultsJson {
                 .toList();
         return Optional.of(new HostResult(host.get(), domain.get(), status.get(), Math.max(0, r.stealer()),
                 Math.max(0, r.work()), Math.max(0, r.personal()), Math.max(0, r.dbRecords()), findings, instant(r.checkedAt()),
-                r.sources(), login, Boolean.TRUE.equals(r.replayed()), previous));
+                restored(r.sources()), login, Boolean.TRUE.equals(r.replayed()), previous));
     }
 
     /** A version or a text number: plain digits only, so exponents, fractions and huge values give -1. */
