@@ -248,6 +248,70 @@ class ServerStatusTest {
         assertEquals(LIMITS, status().label.getText());
     }
 
+    static Meta left(int hostsLeft) {
+        return new Meta(1, "0.1.0", "anonymous", new Meta.Limits(50, 1.5, 300, hostsLeft), META.notes());
+    }
+
+    @Test
+    void aFinishedJobRefreshesTheHostsLeftOnce() throws Exception {
+        radar.answer.set(left(240));
+        status().check();
+        drainEdt();
+        assertEquals("Free limits: 50 per check, 300 per hour; 240 left now, +5 a minute", status.label.getText());
+        radar.answer.set(left(190));
+        // Two jobs finishing together ask once, a moment later.
+        status.jobFinished();
+        status.jobFinished();
+        now.addAndGet(ServerStatus.REFRESH_GAP.toNanos());
+        status.watch();
+        status.watch();
+        drainEdt();
+        assertEquals(2, radar.metaCalls.get());
+        assertEquals("Free limits: 50 per check, 300 per hour; 190 left now, +5 a minute", status.label.getText());
+        // A job finishing right after waits out the gap, then asks.
+        radar.answer.set(left(150));
+        status.jobFinished();
+        status.watch();
+        assertEquals(2, radar.metaCalls.get());
+        now.addAndGet(ServerStatus.REFRESH_GAP.toNanos());
+        status.watch();
+        drainEdt();
+        assertEquals(3, radar.metaCalls.get());
+        assertEquals("Free limits: 50 per check, 300 per hour; 150 left now, +5 a minute", status.label.getText());
+        status.watch();
+        assertEquals(3, radar.metaCalls.get());
+    }
+
+    @Test
+    void aFailedRefreshKeepsTheOldLine() throws Exception {
+        radar.answer.set(left(240));
+        status().check();
+        drainEdt();
+        String line = status.label.getText();
+        radar.answer.set(ApiException.unreachable(new IOException("refused")));
+        status.jobFinished();
+        now.addAndGet(ServerStatus.REFRESH_GAP.toNanos());
+        status.watch();
+        drainEdt();
+        assertEquals(2, radar.metaCalls.get());
+        assertEquals(line, status.label.getText());
+        assertFalse(status.tryAgainButton.isVisible());
+        assertEquals(left(240), gate.last().orElseThrow());
+    }
+
+    @Test
+    void aPrivateProjectRefreshesNothing() throws Exception {
+        options.set(off());
+        status().check();
+        drainEdt();
+        status.jobFinished();
+        now.addAndGet(ServerStatus.REFRESH_GAP.toNanos());
+        status.watch();
+        drainEdt();
+        assertEquals(0, radar.metaCalls.get());
+        assertEquals(OFF_LINE, status.label.getText());
+    }
+
     @Test
     void theServerLineKeepsItsFullTextInATip() throws Exception {
         radar.answer.set(ApiException.unreachable(new IOException("refused")));

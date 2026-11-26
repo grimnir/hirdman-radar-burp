@@ -1117,6 +1117,24 @@ class RadarTabTest {
     }
 
     @Test
+    void findAndCheckEstimatesTheCostOnlyWhenTheSubdomainCountIsKnown() throws Exception {
+        tab().domainField.setText("example.com");
+        assertEquals(RadarTab.CHECK_TIP, tab().checkButton.getToolTipText());
+        store.found("example.com", List.of("a.example.com", "b.example.com", "c.example.com"));
+        fresh("d.example.com");
+        tab().domainField.setText("Example.com ");
+        // The limits are not known yet.
+        assertEquals(RadarTab.CHECK_TIP, tab().checkButton.getToolTipText());
+        knownLimits(240);
+        // The host checked in the last 24 h is not sent again.
+        assertEquals(RadarTab.CHECK_TIP + " Estimate: up to 3 hosts of the 240 left this hour.", tab().checkButton.getToolTipText());
+        tab().rescanBox.doClick(0);
+        assertEquals(RadarTab.CHECK_TIP + " Estimate: up to 4 hosts of the 240 left this hour.", tab().checkButton.getToolTipText());
+        tab().domainField.setText("other.org");
+        assertEquals(RadarTab.CHECK_TIP, tab().checkButton.getToolTipText());
+    }
+
+    @Test
     void aLargeRestOffersTheMostImportantWithTheCountTheHourAllows() throws Exception {
         restWithPriorities(60);
         tab().flush();

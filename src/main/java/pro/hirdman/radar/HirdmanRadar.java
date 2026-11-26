@@ -90,9 +90,12 @@ public final class HirdmanRadar implements BurpExtension {
             if (t != null) {
                 t.jobsChanged();
             }
-            // Results cost the hourly limit: a finished job is saved at once, not on the next 30 s tick.
+            // Results cost the hourly limit: a finished job is saved at once, not on the next 30 s tick; the line's limits follow.
             if (job.state().finished()) {
                 project.saveNow();
+                if (t != null) {
+                    t.jobFinished();
+                }
             }
         });
         // Jobs wait until the saved results are in: a job's rows saved before would lose the saved rows of their domain.

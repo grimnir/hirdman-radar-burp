@@ -20,6 +20,7 @@ import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -269,7 +270,12 @@ public final class RadarTab extends JPanel {
         doneLine.onFresh = this::freshCheck;
         store.addListener(rowUpdates::mark);
         // The limits of a new /meta answer decide how many hosts "Check the most important" names.
-        gate.addListener(m -> SwingUtilities.invokeLater(this::showRest));
+        gate.addListener(m -> SwingUtilities.invokeLater(() -> {
+            showRest();
+            showEstimate();
+        }));
+        domainField.getDocument().addDocumentListener(new SimpleDocumentListener(this::showEstimate));
+        rescanBox.addActionListener(e -> showEstimate());
         scopeWatch = api.scope().registerScopeChangeHandler(e -> {
             scopeChanged.set(true);
             rowUpdates.mark();
@@ -400,6 +406,17 @@ public final class RadarTab extends JPanel {
         hints.add(scopeHint, BorderLayout.SOUTH);
         p.add(hints, BorderLayout.SOUTH);
         return p;
+    }
+
+    /** The Find and check tip adds what the typed domain may cost this hour, when its subdomains are already known. */
+    private void showEstimate() {
+        Optional<String> domain = HostNames.domainInput(domainField.getText());
+        Instant now = Instant.now();
+        long hosts = domain.map(d -> store.domain(d).stream().filter(r -> rescanBox.isSelected() || !r.freshAt(now)).count())
+                .orElse(0L);
+        String estimate = LimitsText.estimate((int) Math.min(hosts, Integer.MAX_VALUE), gate.last().map(Meta::limits).orElse(null))
+                .map(e -> " " + e).orElse("");
+        checkButton.setToolTipText(CHECK_TIP + estimate);
     }
 
     /** The domain's card from its last scan, above the table; hidden while the server sent none. */
@@ -855,6 +872,11 @@ public final class RadarTab extends JPanel {
         jobUpdates.mark();
     }
 
+    /** Called by the job queue from any thread when a job has finished: the line's hosts left are asked again. */
+    public void jobFinished() {
+        server.jobFinished();
+    }
+
     /** Extension unload: stops the timer and the scope watch. */
     public void close() {
         timer.stop();
@@ -908,6 +930,7 @@ public final class RadarTab extends JPanel {
         table.refreshKeepingSelection();
         // A new scan can change the card without changing a row.
         showCard();
+        showEstimate();
     }
 
     /** The table, or what its place says when it has no rows to show. */

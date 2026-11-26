@@ -33,6 +33,12 @@ All notable changes to this project are documented here. The format follows
   BApp Store, it says to update in Extensions > BApp Store and shows no jar
   link. Installed from a jar, it keeps the releases link and adds how to move
   to the BApp Store version without a second copy.
+- The limits line under the table shows what is left of the hourly limit, for
+  example "Free limits: 50 per check, 300 per hour; 240 left now, +5 a minute",
+  when the server sends it. After each finished job the plugin asks the server
+  for the limits once more (never in a Private project; a failed question keeps
+  the old line). The tip of *Find and check* estimates its cost when the
+  subdomains of the typed domain are already known.
 - After a domain scan the plugin asks the server once for the subdomain list
   (no hosts of the hourly limit) so the Type column is filled for every row.
 - The domain card counts as checked only the hosts whose account check ran.

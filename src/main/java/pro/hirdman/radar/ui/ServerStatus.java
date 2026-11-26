@@ -9,6 +9,7 @@ import java.time.Duration;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
@@ -37,6 +38,9 @@ final class ServerStatus {
     final JLabel tlsWarning = label("TLS verification is off");
     final JLabel footerLabel = label(ServerLine.footer(null));
 
+    /** A refresh after a finished job waits at least this long after the last question, so jobs do not crowd /meta. */
+    static final Duration REFRESH_GAP = Duration.ofSeconds(10);
+
     private final Supplier<Options> options;
     private final BooleanSupplier verifyTls;
     private final MetaGate gate;
@@ -52,6 +56,10 @@ final class ServerStatus {
     private long typedAt;
     private int serverCheck;
     private @Nullable String releaseUrl;
+    /** A job finished since the last question; set from any thread. */
+    private final AtomicBoolean refreshDue = new AtomicBoolean();
+    private boolean asked;
+    private long askedAt;
 
     /**
      * A /meta answer that reaches {@code gate}, from this check or from a job, updates the line on the EDT; {@code browse}
@@ -91,6 +99,7 @@ final class ServerStatus {
         }
         if (Objects.equals(o.serverUrl(), watchedUrl)) {
             typedUrl = null;
+            refreshIfDue(o);
             return;
         }
         long now = nanoTime.getAsLong();
@@ -102,10 +111,44 @@ final class ServerStatus {
         }
     }
 
+    /** A job finished: the hosts left on the line are asked again soon. Any thread. */
+    void jobFinished() {
+        refreshDue.set(true);
+    }
+
+    /** One /meta question after finished jobs, never in a private project; a failed one keeps the line as it is. */
+    private void refreshIfDue(Options o) {
+        if (!refreshDue.get()) {
+            return;
+        }
+        long now = nanoTime.getAsLong();
+        if (o.offForProject() || o.serverUrlProblem().isPresent()) {
+            refreshDue.set(false);
+        } else if (!asked || now - askedAt >= REFRESH_GAP.toNanos()) {
+            refreshDue.set(false);
+            asked = true;
+            askedAt = now;
+            ConnectionSettings server = ConnectionSettings.of(o.serverUrl());
+            background.execute(() -> refresh(server));
+        }
+    }
+
+    private void refresh(ConnectionSettings server) {
+        try {
+            gate.passed(server.server(), radar.get().meta());
+        } catch (ApiException | RuntimeException e) {
+            gate.refreshFailed(server.server());
+            log.error("Hirdman Radar: the server's limits could not be asked again: " + e.getMessage());
+        }
+    }
+
     /** /meta in the background; a later check makes the answer of an earlier one stale. */
     void check() {
         Options o = options.get();
         checked = true;
+        refreshDue.set(false);
+        asked = true;
+        askedAt = nanoTime.getAsLong();
         typedUrl = null;
         watchedUrl = o.serverUrl();
         watchedOff = o.offForProject();
