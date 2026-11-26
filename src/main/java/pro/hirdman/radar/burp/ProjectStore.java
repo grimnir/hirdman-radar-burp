@@ -3,6 +3,7 @@ package pro.hirdman.radar.burp;
 import burp.api.montoya.persistence.PersistedObject;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
@@ -32,6 +33,8 @@ public final class ProjectStore {
     /** The per-domain keys of 0.2; read only to move them. */
     static final String OLD_DOMAIN_PREFIX = "hirdman.radar.domain.";
     static final String OLD_UNREADABLE_PREFIX = "hirdman.radar.unreadable.";
+    /** The 0.1 key held every domain, so it waits for all of them. */
+    private static final String EVERY_DOMAIN = "";
     static final Duration EVERY = Duration.ofSeconds(30);
     /** Unreadable data past this size is not copied aside: a hostile project would double in size. */
     static final int MAX_UNREADABLE_COPY = 1024 * 1024;
@@ -41,8 +44,11 @@ public final class ProjectStore {
     private final BiConsumer<String, Throwable> failures;
     private final Set<String> dirty = ConcurrentHashMap.newKeySet();
     private @Nullable ResultStore store;
-    /** Old keys read by the move, deleted once every domain is saved in the new format. */
-    private final Set<String> moved = ConcurrentHashMap.newKeySet();
+    /**
+     * Old keys read by the move, each with the domain whose new block must be saved before the key goes; {@link #EVERY_DOMAIN}
+     * for the key of 0.1.
+     */
+    private final Map<String, String> moved = new ConcurrentHashMap<>();
     private @Nullable ScheduledExecutorService timer;
 
     /** {@code errors} takes notes about saved data, {@code failures} unexpected exceptions with their stack. */
@@ -73,13 +79,15 @@ public final class ProjectStore {
                 }
             }
         }
-        // Read last: only an older plugin writes these, so they were saved after the blocks above.
+        // Read last: this plugin never writes these, and each goes once its domain is saved in the new format, so one still
+        // here was written by an older plugin after the blocks above.
         for (String key : keys) {
             if (key.startsWith(OLD_DOMAIN_PREFIX)) {
-                move(store, key, OLD_UNREADABLE_PREFIX + key.substring(OLD_DOMAIN_PREFIX.length()));
+                String domain = key.substring(OLD_DOMAIN_PREFIX.length());
+                move(store, key, OLD_UNREADABLE_PREFIX + domain, domain);
             }
         }
-        move(store, OLD_KEY, OLD_UNREADABLE_KEY);
+        move(store, OLD_KEY, OLD_UNREADABLE_KEY, EVERY_DOMAIN);
         if (!moved.isEmpty()) {
             dirty.addAll(store.domains());
             tick();
@@ -87,15 +95,15 @@ public final class ProjectStore {
         return store;
     }
 
-    /** Reads one old block into the store; its key is deleted once the new blocks are written. */
-    private void move(ResultStore store, String key, String asideKey) {
+    /** Reads one old block into the store; its key is deleted once the new block of {@code domain} is written. */
+    private void move(ResultStore store, String key, String asideKey, String domain) {
         String saved = data.getString(key);
         if (saved == null) {
             return;
         }
         // The old key goes away after the move, so a copy of any size does not grow the project.
         if (readClean(store, saved) || keepAside(asideKey, saved)) {
-            moved.add(key);
+            moved.put(key, domain);
         }
     }
 
@@ -182,16 +190,19 @@ public final class ProjectStore {
                 }
             }
         }
-        // Only when every domain, the moved ones among them, is saved in the new format.
-        if (failure == null) {
-            for (String key : List.copyOf(moved)) {
-                try {
-                    data.deleteString(key);
-                    moved.remove(key);
-                } catch (RuntimeException e) {
-                    if (failure == null) {
-                        failure = e;
-                    }
+        // A domain still dirty failed to save; the key of 0.1 waits until no domain failed.
+        boolean allSaved = failure == null;
+        for (Map.Entry<String, String> old : List.copyOf(moved.entrySet())) {
+            String domain = old.getValue();
+            if (domain.equals(EVERY_DOMAIN) ? !allSaved : dirty.contains(domain)) {
+                continue;
+            }
+            try {
+                data.deleteString(old.getKey());
+                moved.remove(old.getKey());
+            } catch (RuntimeException e) {
+                if (failure == null) {
+                    failure = e;
                 }
             }
         }

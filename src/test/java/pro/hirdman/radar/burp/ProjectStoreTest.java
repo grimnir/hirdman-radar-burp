@@ -127,7 +127,7 @@ class ProjectStoreTest {
     }
 
     @Test
-    void oldKeysStayUntilEveryMovedDomainIsWritten() {
+    void theKeyOf01StaysUntilEveryDomainIsWritten() {
         ResultStore before = saved();
         strings.put(OLD_EXAMPLE, format2(before, "example.com"));
         strings.put(LEGACY, format2(before, "other.org"));
@@ -135,15 +135,34 @@ class ProjectStoreTest {
         failingKey = OTHER;
         project.load();
         assertTrue(strings.containsKey(EXAMPLE));
-        assertTrue(strings.containsKey(OLD_EXAMPLE));
+        assertFalse(strings.containsKey(OLD_EXAMPLE), "its own domain is saved");
         assertTrue(strings.containsKey(LEGACY));
         assertEquals(List.of("Hirdman Radar: results could not be saved"), errors);
         project.tick();
-        assertTrue(strings.containsKey(OLD_EXAMPLE));
         assertTrue(strings.containsKey(LEGACY));
         writeFailure = null;
         project.tick();
         assertEquals(Set.of(EXAMPLE, OTHER), strings.keySet());
+    }
+
+    @Test
+    void aKeyOf02GoesOnceItsOwnDomainIsWrittenWhateverHappensToOthers() {
+        ResultStore before = saved();
+        strings.put(OLD_EXAMPLE, format2(before, "example.com"));
+        strings.put(OLD_OTHER, format2(before, "other.org"));
+        writeFailure = new IllegalStateException("disk full");
+        failingKey = OTHER;
+        ResultStore s = project.load();
+        assertFalse(strings.containsKey(OLD_EXAMPLE));
+        assertTrue(strings.containsKey(OLD_OTHER));
+        // Checked again in this version while Burp still refuses other.org.
+        s.apply("example.com", new Check(false, "a.example.com", 9, 0, 0, 0, 0, true, List.of()), Instant.EPOCH.plusSeconds(60));
+        project.tick();
+        assertTrue(strings.containsKey(OLD_OTHER));
+
+        ProjectStore reopened = new ProjectStore(data, errors::add, this::error);
+        assertEquals(s.host("a.example.com"), reopened.load().host("a.example.com"));
+        reopened.close();
     }
 
     @Test
