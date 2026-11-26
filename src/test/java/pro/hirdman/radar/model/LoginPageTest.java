@@ -120,6 +120,14 @@ class LoginPageTest {
     }
 
     @Test
+    void theCodeTableCoversEveryLabelThePluginCanProduce() {
+        assertEquals(LoginPage.labels(), LoginPage.codes().keySet());
+        assertTrue(LoginPage.knownType("owa", false) && !LoginPage.knownType("owa", true));
+        assertTrue(LoginPage.knownType("Outlook on the web", true) && !LoginPage.knownType("okta", false));
+        assertFalse(LoginPage.knownType(null, false));
+    }
+
+    @Test
     void anExportedLoginPageIsReadByCodeOrByLabel() {
         LoginPage fortigate = new LoginPage(Kind.KNOWN_PATH, "FortiGate SSL VPN", "/remote/login");
         assertEquals(Optional.of(fortigate), LoginPage.exported("fortigate_vpn", "/remote/login", false));

@@ -359,6 +359,50 @@ class ResultsImportTest {
     }
 
     @Test
+    void aKnownLoginTypeWithAnInvalidPathRefusesEvenInANewerFile() {
+        for (String[] bad : new String[][] {{"basic", "/a\nb"}, {"owa", "/remote/login"}, {"password_form", "no-slash"}}) {
+            assertEquals("host 1 (vpn.example.com): login_page is not one the plugin writes", refusal(edited(root -> {
+                root.addProperty("schema", 3);
+                JsonObject l = host(root, 0).getAsJsonObject("login_page");
+                l.addProperty("type", bad[0]);
+                l.addProperty("path", bad[1]);
+            })), bad[0] + " " + bad[1]);
+        }
+    }
+
+    static final java.util.Map<String, String> LOGIN_PATHS = java.util.Map.ofEntries(java.util.Map.entry("password_form", "/login"),
+            java.util.Map.entry("basic", "/"), java.util.Map.entry("ntlm", "/admin/"), java.util.Map.entry("negotiate", "/"),
+            java.util.Map.entry("digest", "/"), java.util.Map.entry("adfs", "/adfs/ls/"), java.util.Map.entry("owa", "/owa/"),
+            java.util.Map.entry("ecp", "/ecp/"), java.util.Map.entry("fortigate_vpn", "/remote/login"),
+            java.util.Map.entry("cisco_anyconnect", "/+cscoe+/"), java.util.Map.entry("ivanti_vpn", "/dana-na/"),
+            java.util.Map.entry("globalprotect", "/global-protect/"), java.util.Map.entry("citrix_gateway", "/logon/logonpoint/"),
+            java.util.Map.entry("f5_apm", "/my.policy"), java.util.Map.entry("keycloak", "/auth/realms/"),
+            java.util.Map.entry("rdweb", "/rdweb/"), java.util.Map.entry("wordpress", "/wp-login.php"),
+            java.util.Map.entry("cas", "/cas/login"));
+
+    @Test
+    void everyLoginCodeAndEveryRiskSurvivesExportThenImport() throws Exception {
+        assertEquals(LoginPage.codes().values().stream().collect(java.util.stream.Collectors.toSet()), LOGIN_PATHS.keySet(),
+                "a new login code needs a path here");
+        List<HostResult> rows = new java.util.ArrayList<>();
+        int i = 0;
+        for (var e : LOGIN_PATHS.entrySet()) {
+            LoginPage page = LoginPage.exported(e.getKey(), e.getValue(), false).orElseThrow(() -> new AssertionError(e.getKey()));
+            assertEquals(e.getKey(), page.code());
+            rows.add(new HostResult("h" + i++ + ".example.com", "example.com", HostStatus.CLEAN, 0, 0, 0, 0, List.of(), AT)
+                    .withLogin(page));
+        }
+        for (String severity : List.of("low", "medium", "high")) {
+            rows.add(new HostResult("r" + i++ + ".example.com", "example.com", HostStatus.CHECKED, 1, 0, 0, 1,
+                    List.of(new Finding("stealer_logs", severity, "tentative", "Leak", null, null, null)), AT));
+        }
+        List<HostResult> back = ResultsImport.parse(export(rows), NOW).rows();
+        assertEquals(rows, back);
+        assertEquals(List.of(Risk.LOW, Risk.MEDIUM, Risk.HIGH), back.subList(rows.size() - 3, rows.size()).stream()
+                .map(HostResult::risk).toList());
+    }
+
+    @Test
     void aFileOfSchema2StillRefusesWhatItDoesNotKnow() {
         assertEquals("host 1 (vpn.example.com): unknown status \"archived\"",
                 refusal(edited(root -> host(root, 0).addProperty("status", "archived"))));

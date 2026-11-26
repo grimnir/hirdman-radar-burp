@@ -323,11 +323,13 @@ public final class ResultsImport {
             throw new Refused(at + "login_page is not an object");
         }
         known(l, LOGIN, lat);
-        Optional<LoginPage> page = LoginPage.exported(text(l, "type", lat), text(l, "path", lat), legacy);
+        String type = text(l, "type", lat);
+        Optional<LoginPage> page = LoginPage.exported(type, text(l, "path", lat), legacy);
         if (page.isPresent()) {
             return page.get();
         }
-        if (!tolerant) {
+        // A type this version does not know is a newer file's; a known type with a bad path is still refused.
+        if (!tolerant || LoginPage.knownType(type, legacy)) {
             throw new Refused(at + "login_page is not one the plugin writes");
         }
         note(at + "login_page is not one this version knows, left out");

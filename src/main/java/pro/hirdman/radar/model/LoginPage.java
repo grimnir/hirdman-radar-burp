@@ -63,8 +63,18 @@ public record LoginPage(Kind kind, String label, String path) {
     }
 
     /** Label to code, for every label the plugin can write. */
-    static Map<String, String> codes() {
+    public static Map<String, String> codes() {
         return CODES;
+    }
+
+    /** Every label the plugin can produce. */
+    static Set<String> labels() {
+        return LABELS;
+    }
+
+    /** Whether {@code type} names a login page the plugin writes: a code, or a label when {@code legacy}. */
+    public static boolean knownType(@Nullable String type, boolean legacy) {
+        return type != null && (legacy ? LABELS.contains(type) : BY_CODE.containsKey(type));
     }
 
     /** The stable name of this page's label in the JSON export. */
