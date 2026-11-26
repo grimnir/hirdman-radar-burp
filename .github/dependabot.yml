@@ -24,7 +24,6 @@ updates:
         patterns:
           - "info.solidsoft.pitest"
           - "info.solidsoft.gradle.pitest:*"
-          - "org.pitest:*"
 
   - package-ecosystem: github-actions
     directory: /

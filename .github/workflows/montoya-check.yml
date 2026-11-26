@@ -34,10 +34,11 @@ jobs:
           cache-read-only: true
 
       - name: Find the newest Montoya
+        shell: bash
         run: |
           VERSION="$(curl -fsS https://repo1.maven.org/maven2/net/portswigger/burp/extensions/montoya-api/maven-metadata.xml \
             | sed -n 's:.*<release>\(.*\)</release>.*:\1:p')"
-          if ! printf '%s' "$VERSION" | grep -Eq '^[0-9][0-9A-Za-z.]*$'; then
+          if [[ ! $VERSION =~ ^[0-9][0-9A-Za-z.]*$ ]]; then
             echo "::error::Could not read the newest Montoya version from Maven Central"
             exit 1
           fi

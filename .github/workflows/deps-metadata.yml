@@ -1,6 +1,7 @@
 # Rebuilds gradle/verification-metadata.xml on an empty Gradle cache for a branch (a Dependabot pull request)
 # and commits it there. The owner starts it by hand; it never merges, and a human reads the hash diff first
-# (it is in the job summary and in the commit).
+# (the pull request's diff is what to read; the summaries repeat it, but the "rebuild" summary comes from the
+# job that ran the branch's code, the "commit" one from a clean job).
 #
 # Two jobs, so that the code of the branch never runs with a token that can write: "rebuild" builds with a
 # read-only token and passes on one file, "commit" only copies that file and pushes.
@@ -22,7 +23,7 @@ concurrency:
 
 jobs:
   rebuild:
-    if: github.actor == github.repository_owner
+    if: github.triggering_actor == github.repository_owner
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -70,6 +71,8 @@ jobs:
             git diff -- gradle/verification-metadata.xml | head -c 400000
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+          # The commit this build ran on: the push below happens only on top of exactly this one.
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           if git diff --quiet -- gradle/verification-metadata.xml; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
           else
@@ -85,21 +88,24 @@ jobs:
 
     outputs:
       changed: ${{ steps.diff.outputs.changed }}
+      sha: ${{ steps.diff.outputs.sha }}
 
   commit:
     needs: rebuild
-    if: github.actor == github.repository_owner && needs.rebuild.outputs.changed == 'true'
+    if: github.triggering_actor == github.repository_owner && needs.rebuild.outputs.changed == 'true'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
       actions: write
     env:
       BRANCH: ${{ inputs.branch }}
+      BUILT_SHA: ${{ needs.rebuild.outputs.sha }}
       GH_TOKEN: ${{ github.token }}
     steps:
+      # Exactly the commit that was built, not the branch's tip now.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.branch }}
+          ref: ${{ needs.rebuild.outputs.sha }}
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -113,7 +119,17 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add gradle/verification-metadata.xml
           git commit -m "Rebuild verification-metadata.xml on an empty cache"
-          git push origin "HEAD:refs/heads/$BRANCH"
+          {
+            echo "### Changes committed to $BRANCH (from the clean job)"
+            echo
+            git show --stat --format=%H HEAD
+            echo
+            echo '```diff'
+            git show --format= HEAD -- gradle/verification-metadata.xml | head -c 400000
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          # Fails when the branch moved since the build (for example a Dependabot rebase): run the workflow again.
+          git push --force-with-lease="refs/heads/$BRANCH:$BUILT_SHA" origin "HEAD:refs/heads/$BRANCH"
           # A push made with the workflow token starts no CI run: start it by hand, on the same branch.
           gh workflow run ci.yml --ref "$BRANCH"
-          echo "Committed to $BRANCH. Read the diff above, wait for CI, then merge by hand." >> "$GITHUB_STEP_SUMMARY"
+          echo "Committed to $BRANCH. The pull request's own diff is what to read; wait for CI, then merge by hand." >> "$GITHUB_STEP_SUMMARY"

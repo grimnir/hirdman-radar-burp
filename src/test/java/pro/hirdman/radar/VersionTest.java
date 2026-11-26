@@ -29,9 +29,13 @@ class VersionTest {
     }
 
     @Test
-    void aNumberIsReadDigitByDigitAndCappedAtSixDigits() {
+    void aNumberIsReadDigitByDigitAndAHugeOneDoesNotWrap() {
+        assertTrue(Version.atLeast("99999999999.0.0", "1.0.0"));
+        assertFalse(Version.atLeast("1.0.0", "99999999999.0.0"));
         assertFalse(Version.atLeast("1.00.0", "1.1.0"));
         assertTrue(Version.atLeast("1.12.0", "1.2.0"));
+        // The six-digit cap is the design (it keeps the int from overflowing), so its edge is pinned: this kills the
+        // boundary mutant, which the behavior above cannot.
         assertTrue(Version.atLeast("100000.0.0", "1000000.0.0"));
         assertTrue(Version.atLeast("1000000.0.0", "100000.0.0"));
     }

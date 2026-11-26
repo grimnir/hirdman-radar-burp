@@ -51,7 +51,7 @@ jobs:
           # main...SHA: "behind" means the commit is an ancestor of main, "identical" that it is main's tip.
           python3 .github/scripts/release_checks.py reachable "$(gh api "repos/$GH_REPO/compare/main...$SHA" --jq .status)"
           gh api "repos/$GH_REPO/commits/$SHA/check-runs?per_page=100" --paginate \
-            --jq '.check_runs[] | [.name, .started_at, .conclusion // ""] | @tsv' |
+            --jq '.check_runs[] | select(.app.slug == "github-actions") | [.name, .started_at, .conclusion // ""] | @tsv' |
             python3 .github/scripts/release_checks.py ci-runs --required "Test on JDK 21" --required "Test on JDK 25"
           # The date the commit has in UTC and in its author's own zone (a late evening build is the next day in UTC).
           echo "COMMIT_DATE_UTC=$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%d)" >> "$GITHUB_ENV"

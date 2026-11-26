@@ -376,8 +376,8 @@ class ResultsJsonTest {
         List<String> errors = new ArrayList<>();
         ResultStore s = ResultsJson.read(json, errors::add);
         HostResult a = s.host("a.example.com").orElseThrow();
-        // The finding cuts its texts shorter, but the saved text itself was read.
-        assertTrue(a.findings().get(0).background().startsWith("nnn"));
+        // The finding cuts its texts to 10,000 characters; the 20,000 saved ones were read, not dropped.
+        assertEquals("n".repeat(10_000), a.findings().get(0).background());
         assertTrue(errors.isEmpty(), errors.toString());
     }
 

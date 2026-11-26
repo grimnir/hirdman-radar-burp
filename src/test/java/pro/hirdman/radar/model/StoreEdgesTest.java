@@ -85,8 +85,9 @@ class StoreEdgesTest {
     }
 
     @Test
-    void aSignInPageNeedsAStatusBelowFourHundredOrA401() {
+    void aSignInPageNeedsAStatusBelowFourHundredOr401() {
         assertTrue(LoginPage.detect("/remote/login", 399, null, () -> false).isPresent());
         assertTrue(LoginPage.detect("/remote/login", 400, null, () -> false).isEmpty());
+        assertTrue(LoginPage.detect("/remote/login", 401, null, () -> false).isPresent());
     }
 }
