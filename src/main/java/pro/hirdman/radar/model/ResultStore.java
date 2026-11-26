@@ -26,6 +26,8 @@ public final class ResultStore {
     private final Map<String, HostResult> index = new ConcurrentHashMap<>();
     /** Hosts of each domain in store order, so a domain's rows are found without walking all of them. */
     private final Map<String, Set<String>> byDomain = new HashMap<>();
+    /** What the last domain scan said about each domain as a whole. */
+    private final Map<String, DomainCard> cards = new HashMap<>();
     private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
     private final List<Consumer<HostResult>> checkListeners = new CopyOnWriteArrayList<>();
     private final List<Consumer<List<String>>> foundListeners = new CopyOnWriteArrayList<>();
@@ -54,6 +56,35 @@ public final class ResultStore {
     /** Gets a row whose login page was just noted. */
     public void addLoginListener(Consumer<HostResult> onLogin) {
         loginListeners.add(onLogin);
+    }
+
+    /** The card of the domain's last scan, if the server sent one. */
+    public synchronized Optional<DomainCard> card(String domain) {
+        return Optional.ofNullable(cards.get(domain));
+    }
+
+    /** Keeps the card of a domain scan; a card that says nothing leaves the old one. */
+    public void card(String domain, DomainCard card) {
+        Optional<String> d = HostNames.normalize(domain);
+        if (d.isEmpty() || card.isEmpty()) {
+            return;
+        }
+        synchronized (this) {
+            if (card.equals(cards.put(d.get(), card))) {
+                return;
+            }
+        }
+        fire(Set.of(d.get()));
+    }
+
+    /** Every card, by domain. */
+    public synchronized Map<String, DomainCard> cards() {
+        return Map.copyOf(cards);
+    }
+
+    /** Puts cards loaded from the project under the ones already here, without a change event: nothing was scanned. */
+    public synchronized void restoreCards(Map<String, DomainCard> loaded) {
+        loaded.forEach(cards::putIfAbsent);
     }
 
     /** Notes a login page on a host that has a row, when it says more than the one already noted. */
@@ -373,6 +404,7 @@ public final class ResultStore {
         Set<String> hosts = byDomain.get(gone.domain());
         if (hosts != null && hosts.remove(host) && hosts.isEmpty()) {
             byDomain.remove(gone.domain());
+            cards.remove(gone.domain());
         }
         return gone;
     }

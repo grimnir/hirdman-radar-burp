@@ -76,8 +76,13 @@ public final class ResultsJson {
             @Nullable JsonElement priority) {
     }
 
-    /** What the block knows about its domain as a whole; empty so far. */
-    private record Header() {
+    /** The domain card of the last scan; every part is optional. */
+    private record SavedCard(@Nullable Long emails, @Nullable Long urls, @Nullable String risk, @Nullable Integer found,
+            @Nullable Integer checked) {
+    }
+
+    /** What the block knows about its domain as a whole: the card of its last scan, with the domain it belongs to. */
+    private record Header(@Nullable String domain, @Nullable SavedCard card) {
     }
 
     private record Saved(int v, Header header, List<String> texts, List<Row> hosts) {
@@ -91,6 +96,11 @@ public final class ResultsJson {
     }
 
     public static String write(Collection<HostResult> rows) {
+        return write(rows, null);
+    }
+
+    /** One domain's rows with the card of its last scan, if there is one. */
+    public static String write(Collection<HostResult> rows, @Nullable DomainCard card) {
         Map<String, Integer> texts = new LinkedHashMap<>();
         List<Row> hosts = new ArrayList<>();
         for (HostResult r : rows) {
@@ -104,7 +114,10 @@ public final class ResultsJson {
                     r.replayed() ? Boolean.TRUE : null, saved(r.previous()), r.wholeDomain() ? Boolean.TRUE : null,
                     r.priority() == null ? null : new JsonPrimitive(r.priority())));
         }
-        return Json.GSON.toJson(new Saved(VERSION, new Header(), List.copyOf(texts.keySet()), hosts));
+        Header header = card == null || card.isEmpty() || hosts.isEmpty() ? new Header(null, null)
+                : new Header(rows.iterator().next().domain(),
+                        new SavedCard(card.emails(), card.urls(), card.risk(), card.found(), card.checked()));
+        return Json.GSON.toJson(new Saved(VERSION, header, List.copyOf(texts.keySet()), hosts));
     }
 
     private static @Nullable SavedPrevious saved(HostResult.@Nullable Previous p) {
@@ -163,6 +176,7 @@ public final class ResultsJson {
             return;
         }
         block.rows.forEach(store::put);
+        block.card.ifPresent(c -> store.restoreCards(Map.of(c.domain(), c.card())));
         if (block.skipped > 0) {
             errors.accept("Hirdman Radar: skipped " + block.skipped + " saved rows that could not be read");
         }
@@ -189,6 +203,7 @@ public final class ResultsJson {
         /** Whether {@link #rows} came from the last hosts list, with the version and texts that are final. */
         private boolean rowsRead;
         final List<HostResult> rows = new ArrayList<>();
+        Optional<Carded> card = Optional.empty();
         int skipped;
         boolean full;
 
@@ -213,6 +228,7 @@ public final class ResultsJson {
                         texts = texts(in);
                         rowsRead = false;
                     }
+                    case "header" -> card = header(in);
                     case "hosts" -> {
                         hostsKeys++;
                         hostsArray = in.peek() == JsonToken.BEGIN_ARRAY;
@@ -276,6 +292,77 @@ public final class ResultsJson {
             }
             in.endArray();
         }
+    }
+
+    /** A card and the domain it belongs to. */
+    private record Carded(String domain, DomainCard card) {
+    }
+
+    /**
+     * The card of a header, read as a stream so a large header costs nothing; empty when there is none or it is not one: the
+     * header of a later plugin may say more.
+     */
+    private static Optional<Carded> header(JsonReader in) throws IOException {
+        if (in.peek() != JsonToken.BEGIN_OBJECT) {
+            in.skipValue();
+            return Optional.empty();
+        }
+        String domain = null;
+        DomainCard card = null;
+        in.beginObject();
+        while (in.hasNext()) {
+            String name = in.nextName();
+            if (name.equals("domain") && in.peek() == JsonToken.STRING) {
+                String d = in.nextString();
+                domain = d.length() <= MAX_STRING ? d : null;
+            } else if (name.equals("card") && in.peek() == JsonToken.BEGIN_OBJECT) {
+                card = card(in);
+            } else {
+                in.skipValue();
+            }
+        }
+        in.endObject();
+        Optional<String> normal = domain == null ? Optional.empty() : HostNames.normalize(domain);
+        return normal.isEmpty() || card == null || card.isEmpty() ? Optional.empty() : Optional.of(new Carded(normal.get(), card));
+    }
+
+    private static DomainCard card(JsonReader in) throws IOException {
+        Long emails = null;
+        Long urls = null;
+        Long found = null;
+        Long checked = null;
+        String risk = null;
+        in.beginObject();
+        while (in.hasNext()) {
+            switch (in.nextName()) {
+                case "emails" -> emails = count(in);
+                case "urls" -> urls = count(in);
+                case "found" -> found = count(in);
+                case "checked" -> checked = count(in);
+                case "risk" -> {
+                    if (in.peek() == JsonToken.STRING) {
+                        String r = in.nextString();
+                        risk = r.length() <= MAX_STRING ? Json.oneLine(r) : null;
+                    } else {
+                        in.skipValue();
+                    }
+                }
+                default -> in.skipValue();
+            }
+        }
+        in.endObject();
+        return new DomainCard(emails, urls, risk, found == null ? null : (int) Math.min(found, Integer.MAX_VALUE),
+                checked == null ? null : (int) Math.min(checked, Integer.MAX_VALUE));
+    }
+
+    /** A saved count: plain digits only, so signs, fractions, exponents and quoted numbers are no count. */
+    private static @Nullable Long count(JsonReader in) throws IOException {
+        if (in.peek() != JsonToken.NUMBER) {
+            in.skipValue();
+            return null;
+        }
+        String n = in.nextString();
+        return n.matches("\\d{1,15}") ? Long.valueOf(n) : null;
     }
 
     /** Lenient on purpose: the plugin wrote this data itself, and a soft reader keeps older data loading. */

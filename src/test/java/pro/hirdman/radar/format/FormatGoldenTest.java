@@ -48,6 +48,7 @@ class FormatGoldenTest {
         ResultStore store = ResultsJson.read(Goldens.read("project-0.3.json"), errors::add);
         assertEquals(List.of(), errors);
         assertEquals(sorted(FormatSample.rows()), sorted(store.all()));
+        assertEquals(FormatSample.CARD, store.card("example.com").orElseThrow());
     }
 
     @Test
@@ -78,6 +79,7 @@ class FormatGoldenTest {
         // The move wrote the block of 0.3 and dropped the key of 0.2.
         assertEquals(Set.of("hirdman.radar.v3.domain.example.com"), strings.keySet());
         assertEquals(ResultsJson.write(store.domain("example.com")), strings.get("hirdman.radar.v3.domain.example.com"));
+        assertTrue(store.card("example.com").isEmpty(), "0.2 saved no card");
     }
 
     @Test

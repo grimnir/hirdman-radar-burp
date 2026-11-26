@@ -5,6 +5,7 @@ import java.util.List;
 import pro.hirdman.radar.api.ServerEvent.BreachSource;
 import pro.hirdman.radar.api.ServerEvent.Finding;
 import pro.hirdman.radar.export.ResultsExport;
+import pro.hirdman.radar.model.DomainCard;
 import pro.hirdman.radar.model.HostResult;
 import pro.hirdman.radar.model.HostResult.Previous;
 import pro.hirdman.radar.model.HostStatus;
@@ -69,12 +70,15 @@ final class FormatSample {
         return host.startsWith("vpn.") || host.startsWith("www.");
     }
 
+    /** What a domain scan said about the domain as a whole. */
+    static final DomainCard CARD = new DomainCard(120L, 45L, "high", 612, 400);
+
     static String project() {
-        return ResultsJson.write(rows()) + "\n";
+        return ResultsJson.write(rows(), CARD) + "\n";
     }
 
     static String json() {
-        return ResultsExport.json(DOMAIN, rows(), FormatSample::inScope, SITE, VERSION, NOW);
+        return ResultsExport.json(DOMAIN, rows(), FormatSample::inScope, SITE, VERSION, NOW, CARD);
     }
 
     static String csv() {

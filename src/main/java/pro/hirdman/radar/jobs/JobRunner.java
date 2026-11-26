@@ -49,6 +49,7 @@ import pro.hirdman.radar.api.ServerEvent;
 import pro.hirdman.radar.api.ServerEvent.Check;
 import pro.hirdman.radar.api.SubdomainList;
 import pro.hirdman.radar.config.Options;
+import pro.hirdman.radar.model.DomainCard;
 import pro.hirdman.radar.model.HostNames;
 import pro.hirdman.radar.model.HostResult;
 import pro.hirdman.radar.model.HostStatus;
@@ -244,6 +245,9 @@ public final class JobRunner {
         final Set<String> cutHosts = new HashSet<>();
         /** Set when the domain scan left less important subdomains unchecked. */
         ServerEvent.@Nullable SubdomainLimit limit;
+        /** The domain scan's db_stats and done events, for the domain card. */
+        ServerEvent.@Nullable DbStats dbStats;
+        ServerEvent.@Nullable Done done;
         /** Hosts this run sends itself; null while the server scans the whole domain. */
         @Nullable List<String> toCheck;
         /** Every host a host job sent; checks of other hosts are dropped. */
@@ -392,6 +396,10 @@ public final class JobRunner {
     /** Without a key a scan spends the hourly host limit on hosts the server checks anew; saved results are free. */
     private void scanDomain(Run c, String domain, boolean rescan) throws Stop, InterruptedException {
         runResumable(c, JobRequest.ofDomain(domain, rescan), null);
+        DomainCard card = DomainCard.of(c.dbStats, c.done, c.limit);
+        if (!card.isEmpty()) {
+            store.card(domain, card);
+        }
         String tail = "";
         if (c.limit != null) {
             checkCancelled(c);
@@ -617,7 +625,18 @@ public final class JobRunner {
                     }
                     case ServerEvent.SubdomainLimit l -> c.limit = l;
                     case ServerEvent.ServiceWarning w -> c.hourlyCut |= w.hourlyLimit();
-                    case ServerEvent.Done d -> sawDone = true;
+                    case ServerEvent.DbStats d -> {
+                        if (request.domain() != null) {
+                            c.dbStats = d;
+                        }
+                    }
+                    case ServerEvent.Done d -> {
+                        sawDone = true;
+                        // A resumed host job has its own done event, which says nothing about the domain.
+                        if (request.domain() != null) {
+                            c.done = d;
+                        }
+                    }
                 }
             }
             if (c.toCheck != null) {

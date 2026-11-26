@@ -32,6 +32,7 @@ import pro.hirdman.radar.export.ResultsExport;
 import pro.hirdman.radar.export.ResultsImport;
 import pro.hirdman.radar.export.ResultsSummary;
 import pro.hirdman.radar.jobs.StatusText;
+import pro.hirdman.radar.model.DomainCard;
 import pro.hirdman.radar.model.HostResult;
 import pro.hirdman.radar.model.ResultStore;
 
@@ -113,13 +114,15 @@ final class ExportActions {
             return;
         }
         String site = options.get().issueOptions().site();
-        background.execute(() -> write(path.get(), ext, domain, rows, site));
+        DomainCard card = domain == null ? null : store.card(domain).orElse(null);
+        background.execute(() -> write(path.get(), ext, domain, rows, site, card));
     }
 
-    private void write(Path path, String ext, @Nullable String domain, List<HostResult> rows, @Nullable String site) {
+    private void write(Path path, String ext, @Nullable String domain, List<HostResult> rows, @Nullable String site,
+            @Nullable DomainCard card) {
         try {
             String text = ext.equals("json")
-                    ? ResultsExport.json(domain, rows, inScope, site, Version.current(), Instant.now())
+                    ? ResultsExport.json(domain, rows, inScope, site, Version.current(), Instant.now(), card)
                     : ResultsExport.csv(rows, inScope);
             Files.writeString(path, text, StandardCharsets.UTF_8);
             log.info("Hirdman Radar: exported " + StatusText.count(rows.size(), "host") + " to " + path);

@@ -148,6 +148,21 @@ class ProjectStoreTest {
     }
 
     @Test
+    void theCardOfADomainIsSavedWithItsBlockAndComesBackWithTheRows() {
+        ResultStore s = project.load();
+        check(s, "example.com", "a.example.com");
+        pro.hirdman.radar.model.DomainCard card = new pro.hirdman.radar.model.DomainCard(120L, 45L, "high", 612, 400);
+        s.card("example.com", card);
+        project.tick();
+        assertTrue(strings.get(EXAMPLE).contains("\"card\":{\"emails\":120"), strings.get(EXAMPLE));
+        ProjectStore again = new ProjectStore(data, errors::add, this::error);
+        ResultStore loaded = again.load();
+        assertEquals(card, loaded.card("example.com").orElseThrow());
+        assertEquals(List.of(), errors);
+        again.close();
+    }
+
+    @Test
     void domainKeysOf02AreMovedOnceAndThenDeleted() {
         ResultStore before = saved();
         strings.put(OLD_EXAMPLE, format2(before, "example.com"));

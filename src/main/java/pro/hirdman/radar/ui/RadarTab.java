@@ -140,6 +140,7 @@ public final class RadarTab extends JPanel {
     final JScrollPane jobsScroll;
     final JComboBox<String> domainBox = new JComboBox<>();
     final JLabel summaryLabel = plain(new JLabel());
+    final WrapText cardLabel = new WrapText("");
     final WrapText scopeHint = new WrapText("");
     final JPanel restPanel = new JPanel(new BorderLayout(6, 0));
     final WrapText restLabel = new WrapText("");
@@ -339,6 +340,7 @@ public final class RadarTab extends JPanel {
         filterBox.addActionListener(e -> model.setFilter((ResultsFilter) filterBox.getSelectedItem()));
         model.addTableModelListener(e -> {
             summaryLabel.setText(model.summary());
+            showCard();
             showScopeHint();
             showRest();
             showEmptyState();
@@ -361,7 +363,11 @@ public final class RadarTab extends JPanel {
         emptyCard.setBorder(BorderFactory.createEmptyBorder(24, 24, 24, 24));
         cards.add(emptyCard, EMPTY_CARD);
         JPanel p = new JPanel(new BorderLayout(0, 4));
-        p.add(header, BorderLayout.NORTH);
+        cardLabel.setVisible(false);
+        JPanel top = new JPanel(new BorderLayout(0, 4));
+        top.add(header, BorderLayout.NORTH);
+        top.add(cardLabel, BorderLayout.SOUTH);
+        p.add(top, BorderLayout.NORTH);
         p.add(cards, BorderLayout.CENTER);
         scopeHint.setVisible(false);
         restButton.addActionListener(e -> checkRest());
@@ -378,6 +384,13 @@ public final class RadarTab extends JPanel {
         hints.add(scopeHint, BorderLayout.SOUTH);
         p.add(hints, BorderLayout.SOUTH);
         return p;
+    }
+
+    /** The domain's card from its last scan, above the table; hidden while the server sent none. */
+    private void showCard() {
+        String line = model.cardLine();
+        cardLabel.setText(line);
+        cardLabel.setVisible(!line.isEmpty());
     }
 
     /** Shown while the domain on screen was scanned and some of its subdomains are still only found. */
@@ -865,6 +878,8 @@ public final class RadarTab extends JPanel {
         anyStored = !stored.isEmpty();
         refreshDomains(stored);
         table.refreshKeepingSelection();
+        // A new scan can change the card without changing a row.
+        showCard();
     }
 
     /** The table, or what its place says when it has no rows to show. */

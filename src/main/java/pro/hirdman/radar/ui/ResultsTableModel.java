@@ -50,6 +50,7 @@ public final class ResultsTableModel extends AbstractTableModel {
     private ResultsFilter filter = ResultsFilter.ALL;
     private List<Row> rows = List.of();
     private String summary = "";
+    private String cardLine = "";
     private long leaksOutOfScope;
     private Optional<RestCheck> rest = Optional.empty();
     /** Burp's scope check is not free, and a refresh runs up to four times a second during a scan. */
@@ -86,6 +87,8 @@ public final class ResultsTableModel extends AbstractTableModel {
         List<Row> next = scoped.stream().filter(r -> filter.keeps(r.result(), r.inScope())).sorted(ORDER).toList();
         leaksOutOfScope = scoped.stream().filter(r -> !r.inScope() && r.result().hasLeaks()).count();
         summary = summary(all);
+        String d = domain;
+        cardLine = d == null ? "" : store.card(d).map(c -> c.line(d)).orElse("");
         rest = RestCheck.of(domain, all, this::inScope);
         // An unchanged poll page must not reset the selection and the sort.
         if (!next.equals(rows)) {
@@ -102,6 +105,11 @@ public final class ResultsTableModel extends AbstractTableModel {
         long notCheckedYet = all.stream().filter(r -> r.status() == HostStatus.FOUND).count();
         long failed = all.stream().filter(r -> r.status() == HostStatus.NOT_CHECKED).count();
         return StatusText.summary(all.size(), leaks, notCheckedYet, failed);
+    }
+
+    /** The domain's card from its last scan as one line, or "" when the server sent none. */
+    public String cardLine() {
+        return cardLine;
     }
 
     /** Found subdomains of a checked domain, whatever the filter. */

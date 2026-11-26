@@ -18,6 +18,7 @@ import pro.hirdman.radar.api.Json;
 import pro.hirdman.radar.api.ServerEvent.BreachSource;
 import pro.hirdman.radar.api.ServerEvent.Finding;
 import pro.hirdman.radar.issues.IssuePlanner;
+import pro.hirdman.radar.model.DomainCard;
 import pro.hirdman.radar.model.HostResult;
 import pro.hirdman.radar.model.Risk;
 
@@ -34,9 +35,17 @@ public final class ResultsExport {
     private ResultsExport() {
     }
 
-    /** Counts a check did not produce are null, never 0. */
     public static String json(@Nullable String domain, List<HostResult> rows, Predicate<String> inScope,
             @Nullable String site, String version, Instant now) {
+        return json(domain, rows, inScope, site, version, now, null);
+    }
+
+    /**
+     * Counts a check did not produce are null, never 0. {@code card} is the domain's card from its last scan: written as
+     * "domain_card" with the parts the server sent, and left out when there is none.
+     */
+    public static String json(@Nullable String domain, List<HostResult> rows, Predicate<String> inScope,
+            @Nullable String site, String version, Instant now, @Nullable DomainCard card) {
         JsonObject root = new JsonObject();
         root.addProperty("tool", "Hirdman Radar");
         root.addProperty("schema", SCHEMA);
@@ -45,6 +54,17 @@ public final class ResultsExport {
         root.addProperty("domain", domain);
         root.addProperty("report_url", IssuePlanner.siteUrl(domain, site).orElse(null));
         root.addProperty("note", NOTE);
+        if (card != null && !card.isEmpty()) {
+            JsonObject c = new JsonObject();
+            c.addProperty("emails", card.emails());
+            c.addProperty("urls", card.urls());
+            c.addProperty("risk", card.risk());
+            c.addProperty("subdomains_found", card.found());
+            c.addProperty("subdomains_checked", card.checked());
+            // Parts the server did not send are left out, not written as null.
+            c.entrySet().removeIf(e -> e.getValue().isJsonNull());
+            root.add("domain_card", c);
+        }
         JsonArray hosts = new JsonArray();
         for (HostResult r : rows) {
             boolean counted = r.checked();

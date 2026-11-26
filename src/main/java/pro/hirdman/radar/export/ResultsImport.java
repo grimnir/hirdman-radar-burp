@@ -53,7 +53,7 @@ public final class ResultsImport {
     private static final Duration CLOCK_SLACK = Duration.ofMinutes(5);
     private static final int MAX_FIELD_SHOWN = 40;
 
-    private static final Set<String> TOP = Set.of("tool", "schema", "version", "exported_at", "domain", "report_url", "note", "hosts");
+    private static final Set<String> TOP = Set.of("tool", "schema", "version", "exported_at", "domain", "report_url", "note", "domain_card", "hosts");
     private static final Set<String> HOST = Set.of("host", "domain", "status", "risk", "in_scope", "stealer", "work_accounts",
             "personal_accounts", "db_records", "db_whole_domain", "priority", "latest_breach", "login_page", "breach_sources", "checked_at", "findings",
             "previous");

@@ -2,6 +2,7 @@ package pro.hirdman.radar.api;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -142,7 +143,7 @@ class ServerEventTest {
 
     @Test
     void unknownEventIgnored() throws Exception {
-        assertEquals(Optional.empty(), ServerEvent.parse(event("db_stats", "{\"total\":5}")));
+        assertEquals(Optional.empty(), ServerEvent.parse(event("subdomains_found", "{\"total\":5}")));
     }
 
     @Test
@@ -221,5 +222,15 @@ class ServerEventTest {
         ServerEvent.Finding again = new ServerEvent.Finding("k1", "high", "c", "n", "d".repeat(500), "b", "r");
         ServerEvent.Check check = new ServerEvent.Check(false, "a.example.com", 0, 0, 0, 0, 0, true, List.of(a, again));
         assertEquals(2 + 4 + 1 + 1 + 2 + 3 + 1, check.textChars());
+    }
+
+    @Test
+    void dbStatsKeepsWhatTheServerSendsAndToleratesLess() throws Exception {
+        assertEquals(new ServerEvent.DbStats("example.com", 120L, 45L, 165L, "high"), parse("db_stats",
+                "{\"domain\":\"example.com\",\"email_count\":120,\"url_count\":45,\"total\":165,\"risk\":\"high\"}"));
+        assertEquals(new ServerEvent.DbStats(null, null, null, null, null), parse("db_stats", "{}"));
+        assertEquals("high", ((ServerEvent.DbStats) parse("db_stats", "{\"risk\":\"  high \\n\"}")).risk());
+        assertEquals(20, ((ServerEvent.DbStats) parse("db_stats", "{\"risk\":\"" + "x".repeat(300) + "\"}")).risk().length());
+        assertNull(((ServerEvent.DbStats) parse("db_stats", "{\"risk\":\"  \"}")).risk());
     }
 }

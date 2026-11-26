@@ -81,4 +81,30 @@ class WholeDomainExportTest {
                 .replace("\"db_whole_domain\": true", "\"db_whole_domain\": \"yes\"");
         assertThrows(ResultsImport.Refused.class, () -> ResultsImport.parse(json, NOW));
     }
+
+    @Test
+    void theExportCarriesTheDomainCardWithOnlyThePartsThatExist() {
+        JsonObject full = JsonParser.parseString(ResultsExport.json("example.com", List.of(host), h -> true, null, "0.3.0", NOW,
+                new pro.hirdman.radar.model.DomainCard(120L, 45L, "high", 612, 400))).getAsJsonObject();
+        JsonObject c = full.getAsJsonObject("domain_card");
+        assertEquals(120, c.get("emails").getAsInt());
+        assertEquals(45, c.get("urls").getAsInt());
+        assertEquals("high", c.get("risk").getAsString());
+        assertEquals(612, c.get("subdomains_found").getAsInt());
+        assertEquals(400, c.get("subdomains_checked").getAsInt());
+        JsonObject part = JsonParser.parseString(ResultsExport.json("example.com", List.of(host), h -> true, null, "0.3.0", NOW,
+                new pro.hirdman.radar.model.DomainCard(null, null, null, 12, 12))).getAsJsonObject();
+        assertEquals(java.util.Set.of("subdomains_found", "subdomains_checked"), part.getAsJsonObject("domain_card").keySet());
+        assertNull(JsonParser.parseString(ResultsExport.json("example.com", List.of(host), h -> true, null, "0.3.0", NOW))
+                .getAsJsonObject().get("domain_card"));
+    }
+
+    @Test
+    void anImportOfAnExportWithACardStillWorks() throws ResultsImport.Refused {
+        String json = ResultsExport.json("example.com", List.of(host), h -> true, null, "0.3.0", NOW,
+                new pro.hirdman.radar.model.DomainCard(120L, 45L, "high", 612, 400));
+        ResultsImport.Imported in = ResultsImport.parse(json, NOW);
+        assertEquals(List.of(), in.notes());
+        assertEquals(1, in.rows().size());
+    }
 }

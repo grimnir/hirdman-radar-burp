@@ -1196,4 +1196,19 @@ class RadarTabTest {
         selectAll();
         assertFalse(menuItem("Check the most important").isEnabled());
     }
+
+    @Test
+    void theCardOfTheDomainOnScreenShowsAboveTheTable() {
+        store.apply("example.com", new Check(true, "example.com", 0, 0, 0, 0, 0, true, List.of()), Instant.now());
+        tab().flush();
+        assertFalse(tab().cardLabel.isVisible());
+        store.card("example.com", new pro.hirdman.radar.model.DomainCard(120L, 45L, "high", 612, 400));
+        tab().flush();
+        assertTrue(tab().cardLabel.isVisible());
+        assertEquals("example.com: 120 emails and 45 URLs in breached databases, risk High. 612 subdomains found, 400 checked.",
+                tab().cardLabel.getText());
+        store.remove(List.of("example.com"));
+        tab().flush();
+        assertFalse(tab().cardLabel.isVisible());
+    }
 }

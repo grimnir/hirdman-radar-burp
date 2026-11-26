@@ -46,6 +46,22 @@ public sealed interface ServerEvent {
         }
     }
 
+    /**
+     * What the breach databases hold for the whole domain: emails and URLs, and the server's risk word ("high"). Every part
+     * is optional, so a server that sends less still works.
+     */
+    record DbStats(@Nullable String domain, @Nullable Long emailCount, @Nullable Long urlCount, @Nullable Long total,
+            @Nullable String risk) implements ServerEvent {
+
+        /** The longest risk word kept: the server uses one short word. */
+        static final int MAX_RISK = 20;
+
+        public DbStats {
+            String r = Json.oneLine(risk);
+            risk = r == null || r.isEmpty() ? null : r.substring(0, Math.min(r.length(), MAX_RISK));
+        }
+    }
+
     /** The scan checked only the most important subdomains. */
     record SubdomainLimit(int count, int discovered) implements ServerEvent {
     }
@@ -190,6 +206,7 @@ public sealed interface ServerEvent {
             case "done" -> Done.class;
             case "service_warning" -> ServiceWarning.class;
             case "subdomain_limit" -> SubdomainLimit.class;
+            case "db_stats" -> DbStats.class;
             case "domain_check", "subdomain_check" -> Check.class;
             default -> null;
         };

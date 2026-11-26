@@ -45,6 +45,7 @@ import pro.hirdman.radar.api.ServerEvent.Check;
 import pro.hirdman.radar.api.SubdomainList;
 import pro.hirdman.radar.api.Transport;
 import pro.hirdman.radar.config.Options;
+import pro.hirdman.radar.model.DomainCard;
 import pro.hirdman.radar.model.HostResult;
 import pro.hirdman.radar.model.HostStatus;
 import pro.hirdman.radar.model.ResultStore;
@@ -1670,5 +1671,40 @@ class JobRunnerTest {
         run(domainJob());
         assertEquals(3, store.host("new.example.com").orElseThrow().priority());
         assertEquals(2, store.host("vpn.example.com").orElseThrow().priority());
+    }
+
+    static JobEvent dbStats() {
+        return ev("db_stats", "{\"domain\":\"example.com\",\"email_count\":120,\"url_count\":45,\"total\":165,\"risk\":\"high\"}");
+    }
+
+    @Test
+    void aDomainScanLeavesTheCardOfItsDatabasesAndSubdomains() {
+        radar.polls.add(page(5, true, dbStats(), rootCheck("example.com"), check("vpn.example.com", true), limit(), done(400, 0)));
+        radar.subdomains.add(subdomains("vpn.example.com"));
+        run(domainJob());
+        assertEquals("example.com: 120 emails and 45 URLs in breached databases, risk High. 403 subdomains found, 400 checked.",
+                store.card("example.com").orElseThrow().line("example.com"));
+    }
+
+    @Test
+    void aServerThatSendsNoDbStatsOrDoneGivesAShorterCardOrNone() {
+        radar.polls.add(page(3, true, rootCheck("example.com"), check("vpn.example.com", true), done(1, 0)));
+        run(domainJob());
+        assertEquals("example.com: 1 subdomain found, 1 checked.", store.card("example.com").orElseThrow().line("example.com"));
+        // A scan that says nothing keeps the card.
+        store.remove(List.of("vpn.example.com"));
+        radar.polls.add(page(2, true, rootCheck("example.com"), ev("done", "{}")));
+        run(job(JobKind.FIND_AND_CHECK, "example.com", List.of(), true));
+        assertEquals("example.com: 1 subdomain found, 1 checked.", store.card("example.com").orElseThrow().line("example.com"));
+    }
+
+    @Test
+    void aHostCheckLeavesTheCardAlone() {
+        radar.polls.add(page(3, true, dbStats(), rootCheck("example.com"), done(5, 0)));
+        run(domainJob());
+        DomainCard before = store.card("example.com").orElseThrow();
+        radar.polls.add(page(2, true, check("a.example.com", true), done(1, 0)));
+        run(job(JobKind.CHECK_HOSTS, null, List.of("a.example.com"), false));
+        assertEquals(before, store.card("example.com").orElseThrow());
     }
 }

@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- A domain card above the results table sums up the last scan of the domain in
+  one line: emails and URLs in breached databases with the risk, and how many
+  subdomains were found and checked. Parts the server does not send are left
+  out. The card is saved in the project and in the JSON export.
 - A Type column shows how important the server finds a subdomain: Remote
   access, Business, API/dev or Other. It is empty when the server does not say.
   The priority is saved in the project and in the JSON export.
