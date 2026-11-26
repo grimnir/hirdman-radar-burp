@@ -79,6 +79,14 @@ class RadarSettingsTest {
     final Map<String, String> described = new HashMap<>();
     final List<String> panelCalls = new ArrayList<>();
 
+    private static String panelCallDetail(String method, Object[] args) {
+        return switch (method) {
+            case "withDescription" -> ":" + args[0];
+            case "withKeywords" -> ":" + List.of((String[]) args[0]);
+            default -> "";
+        };
+    }
+
     /** Burp's settings factories, faked: the panel answers from {@link #values}, {@link #shown} lists its labels. */
     SettingsPanelWithData fakeBurpFactory() {
         SettingsPanelWithData panel = fake(SettingsPanelWithData.class, this::stored);
@@ -87,7 +95,7 @@ class RadarSettingsTest {
         }
         AtomicReference<SettingsPanelBuilder> builder = new AtomicReference<>();
         builder.set(fake(SettingsPanelBuilder.class, (m, a) -> {
-            panelCalls.add(m + (m.equals("withDescription") ? ":" + a[0] : m.equals("withKeywords") ? ":" + List.of((String[]) a[0]) : ""));
+            panelCalls.add(m + panelCallDetail(m, a));
             return m.equals("build") ? panel : builder.get();
         }));
         ObjectFactoryLocator.FACTORY = fake(MontoyaObjectFactory.class, (m, a) -> {
@@ -95,9 +103,9 @@ class RadarSettingsTest {
                 return builder.get();
             }
             // With a description the order is (description, name, default): one more argument than the plain overload.
-            boolean described = a.length == (m.equals("listSetting") ? 4 : 3);
-            shown.add((String) a[described ? 1 : 0]);
-            if (described) {
+            boolean hasDescription = a.length == (m.equals("listSetting") ? 4 : 3);
+            shown.add((String) a[hasDescription ? 1 : 0]);
+            if (hasDescription) {
                 this.described.put((String) a[1], (String) a[0]);
             }
             return fake(SettingsPanelSetting.class, Map.of());
