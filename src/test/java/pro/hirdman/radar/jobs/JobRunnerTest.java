@@ -486,6 +486,75 @@ class JobRunnerTest {
     }
 
     @Test
+    void metaIsAskedAgainAfterAnHour() {
+        TestClock wall = new TestClock(Instant.parse("2026-11-26T10:00:00Z"), java.time.ZoneOffset.UTC);
+        MetaGate hourly = new MetaGate(wall);
+        JobRunner r = new JobRunner(server -> radar, store, hourly, (d, job) -> pauses.add(d), () -> options, events::add,
+                errors::add, () -> 0.5, clock::get, Runnable::run);
+        radar.metas.add(new Meta(1, "9.0.0", "anonymous", new Meta.Limits(50, 1.5, 300), null));
+        radar.metas.add(new Meta(1, "9.0.0", "anonymous", new Meta.Limits(20, 1.5, 300), null));
+        for (int i = 0; i < 3; i++) {
+            radar.polls.add(page(1, true, done(0, 0)));
+        }
+        Job first = domainJob();
+        r.run(first, first.token());
+        wall.advance(Duration.ofMinutes(30));
+        Job second = domainJob();
+        r.run(second, second.token());
+        assertEquals(1, radar.calls.stream().filter("meta"::equals).count());
+        wall.advance(Duration.ofMinutes(31));
+        Job third = domainJob();
+        r.run(third, third.token());
+        assertEquals(2, radar.calls.stream().filter("meta"::equals).count());
+        assertEquals(20, hourly.last().orElseThrow().limits().maxHosts());
+        assertEquals(List.of("Hirdman Radar: this plugin is older than the server expects (9.0.0)"), errors,
+                "the same note is not logged every hour");
+    }
+
+    static final String TOO_MANY = "{\"error\":\"too many hosts: 50 (max 20)\",\"code\":\"bad_request\"}";
+
+    @Test
+    void tooManyHostsAsksForTheLimitsAgainAndSendsSmallerBatches() {
+        List<String> all = hosts(0, 60);
+        radar.metas.add(FakeRadar.META);
+        radar.metas.add(new Meta(1, "0.1.0", "anonymous", new Meta.Limits(20, 1.5, 300), null));
+        radar.starts.add(http(400, TOO_MANY));
+        radar.polls.add(page(21, true, plus(checks(all.subList(0, 20)), done(20, 0))));
+        radar.polls.add(page(21, true, plus(checks(all.subList(20, 40)), done(20, 0))));
+        radar.polls.add(page(21, true, plus(checks(all.subList(40, 60)), done(20, 0))));
+        Job j = job(JobKind.CHECK_HOSTS, null, all, false);
+        run(j);
+        assertEquals(JobState.DONE, j.state(), j.status());
+        assertEquals(List.of(50, 20, 20, 20), radar.started.stream().map(r -> r.hosts().size()).toList());
+        assertEquals(2, radar.calls.stream().filter("meta"::equals).count());
+        assertEquals(20, gate.last().orElseThrow().limits().maxHosts());
+        assertEquals(60, store.all().size());
+    }
+
+    @Test
+    void tooManyHostsAfterTheLimitsWereAskedAgainFails() {
+        // Once per job: a server that keeps refusing does not get a loop.
+        List<String> all = hosts(0, 60);
+        radar.starts.add(http(400, TOO_MANY));
+        radar.starts.add(http(400, TOO_MANY));
+        Job j = job(JobKind.CHECK_HOSTS, null, all, false);
+        run(j);
+        assertEquals(JobState.FAILED, j.state());
+        assertEquals(List.of(50, 50), radar.started.stream().map(r -> r.hosts().size()).toList());
+        assertEquals(2, radar.calls.stream().filter("meta"::equals).count());
+    }
+
+    @Test
+    void anotherBadRequestDoesNotAskForTheLimits() {
+        radar.starts.add(http(400, "{\"error\":\"invalid host: a b\",\"code\":\"bad_request\"}"));
+        Job j = job(JobKind.CHECK_HOSTS, null, List.of("a.example.com"), false);
+        run(j);
+        assertEquals(JobState.FAILED, j.state());
+        assertEquals(1, radar.calls.stream().filter("meta"::equals).count());
+        assertEquals(1, radar.started.size());
+    }
+
+    @Test
     void unexpectedErrorFailsTheJob() {
         Job j = domainJob();
         run(j);

@@ -66,6 +66,11 @@ All notable changes to this project are documented here. The format follows
   seconds sooner: the plugin no longer pauses after an empty page the server
   held open, only after a page with results (as the API asks) or an empty
   page that came back at once.
+- The server's limits (*/meta*) are asked again once an hour while Burp
+  runs, not only once per Server URL. If the server refuses a batch of hosts
+  as too large, the plugin asks for the limits again and sends the rest in
+  smaller batches, once per check, instead of failing every check until Burp
+  restarts.
 
 ### Fixed
 

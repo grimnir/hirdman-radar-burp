@@ -188,12 +188,17 @@ public final class JobRunner {
     }
 
     /** Unwinds a run that has ended: the job is already failed or cancelled. */
-    private static final class Stop extends Exception {
+    private static class Stop extends Exception {
         private static final long serialVersionUID = 1L;
 
         Stop() {
             super(null, null, false, false);
         }
+    }
+
+    /** The server refused a batch as too large: the limits are asked again and the batch is sent in smaller parts. */
+    private static final class Resize extends Stop {
+        private static final long serialVersionUID = 1L;
     }
 
     private sealed interface Outcome permits Finished, Errored, Lost {
@@ -246,6 +251,8 @@ public final class JobRunner {
         int skipped;
         /** Rows written by this run, by host. */
         final Map<String, HostResult> rows = new LinkedHashMap<>();
+        /** Set once a refused batch made the run ask for the limits again; it happens once per run. */
+        boolean resized;
 
         Run(Job job, CancelToken token) {
             this.job = job;
@@ -316,15 +323,19 @@ public final class JobRunner {
         fail(c, CRASHED);
     }
 
+    /** The server's limits, asked again once the last answer is an hour old. */
     private Meta meta(Run c) throws Stop, InterruptedException {
-        Optional<Meta> known = gate.lastFor(c.server);
-        if (known.isPresent()) {
-            return known.get();
-        }
+        Optional<Meta> known = gate.fresh(c.server);
+        return known.isPresent() ? known.get() : askMeta(c);
+    }
+
+    private Meta askMeta(Run c) throws Stop, InterruptedException {
+        Optional<Meta> before = gate.lastFor(c.server);
         Meta m = call(c, Radar::meta);
         gate.passed(c.server, m);
         String need = m.minPluginVersion();
-        if (need != null && !Version.atLeast(Version.current(), need)) {
+        boolean noted = before.isPresent() && Objects.equals(before.get().minPluginVersion(), need);
+        if (need != null && !noted && !Version.atLeast(Version.current(), need)) {
             error(c, "Hirdman Radar: this plugin is older than the server expects (" + Json.oneLine(need) + ")");
         }
         return m;
@@ -424,15 +435,29 @@ public final class JobRunner {
         finish(c, false, StatusText.skipped(c.skipped));
     }
 
-    /** Host checks in batches of max_hosts; progress counts these hosts. */
+    /**
+     * Host checks in batches of max_hosts; progress counts these hosts. A batch the server refuses as too large makes
+     * the run ask for the limits again and send it in batches of the new size, once per run.
+     */
     private void sendHosts(Run c, List<String> hosts) throws Stop, InterruptedException {
         c.toCheck = hosts;
         hosts.stream().map(HostNames::normalize).flatMap(Optional::stream).forEach(c.sent::add);
         c.runningStatus = StatusText.checking(0, hosts.size(), c.meta.limits().hostsPerSec());
         running(c);
-        // Check again is the user's own call, so it skips the server's shared results too.
-        for (List<String> batch : batches(c, hosts)) {
-            runResumable(c, JobRequest.ofHosts(batch, c.job.force()), batch);
+        int from = 0;
+        while (from < hosts.size()) {
+            List<String> batch = hosts.subList(from, Math.min(from + batchSize(c), hosts.size()));
+            try {
+                // Check again is the user's own call, so it skips the server's shared results too.
+                runResumable(c, JobRequest.ofHosts(batch, c.job.force()), batch, !c.resized);
+            } catch (Resize r) {
+                c.resized = true;
+                c.meta = askMeta(c);
+                event(c, "Hirdman Radar: the server refused " + StatusText.hosts(batch.size()) + " in one check; it now"
+                        + " takes " + StatusText.hosts(batchSize(c)) + " at a time");
+                continue;
+            }
+            from += batch.size();
         }
     }
 
@@ -441,7 +466,13 @@ public final class JobRunner {
      * {@code batch} is null for a domain job, whose hosts come from /subdomains.
      */
     private void runResumable(Run c, JobRequest request, @Nullable List<String> batch) throws Stop, InterruptedException {
-        Outcome out = serverJob(c, request);
+        runResumable(c, request, batch, false);
+    }
+
+    /** {@code resizable}: a refusal as too many hosts throws {@link Resize} instead of failing the job. */
+    private void runResumable(Run c, JobRequest request, @Nullable List<String> batch, boolean resizable)
+            throws Stop, InterruptedException {
+        Outcome out = serverJob(c, request, resizable);
         if (out instanceof Errored e) {
             throw fail(c, e.message());
         }
@@ -455,7 +486,7 @@ public final class JobRunner {
         }
         event(c, "Hirdman Radar: " + subject(c.job) + " was interrupted on the server, resuming");
         for (List<String> part : batches(c, left)) {
-            Outcome again = serverJob(c, JobRequest.ofHosts(part, c.job.force()));
+            Outcome again = serverJob(c, JobRequest.ofHosts(part, c.job.force()), false);
             if (again instanceof Lost) {
                 throw fail(c, c.lastError != null ? c.lastError : "The server stopped the job");
             }
@@ -478,8 +509,12 @@ public final class JobRunner {
     }
 
     /** Server jobs take at most limits.max_hosts hosts. */
+    private static int batchSize(Run c) {
+        return Math.max(1, c.meta.limits().maxHosts());
+    }
+
     private static List<List<String>> batches(Run c, List<String> hosts) {
-        int size = Math.max(1, c.meta.limits().maxHosts());
+        int size = batchSize(c);
         List<List<String>> out = new ArrayList<>();
         for (int i = 0; i < hosts.size(); i += size) {
             out.add(hosts.subList(i, Math.min(i + size, hosts.size())));
@@ -487,11 +522,11 @@ public final class JobRunner {
         return out;
     }
 
-    private Outcome serverJob(Run c, JobRequest request) throws Stop, InterruptedException {
+    private Outcome serverJob(Run c, JobRequest request, boolean resizable) throws Stop, InterruptedException {
         Radar server = c.radar;
         // A start abandoned by a cancel may still create the job: it is deleted when its id comes.
-        String id = Objects.requireNonNull(
-                call(c, r -> r.startJob(request), false, late -> deleteLater(server, late, DELETE_TIMEOUT)));
+        String id = Objects.requireNonNull(call(c, r -> r.startJob(request), false,
+                late -> deleteLater(server, late, DELETE_TIMEOUT), resizable));
         c.token.serverJob(new CancelToken.ServerJob(server, id));
         if (c.token.cancelled()) {
             // Cancelled while the job was being created, so the queue may have missed its id.
@@ -615,20 +650,21 @@ public final class JobRunner {
 
     /** A poll page, or null when the server no longer knows the job (404). */
     private @Nullable JobPage poll(Run c, String id, int after) throws Stop, InterruptedException {
-        return call(c, r -> r.poll(id, after), true, null);
+        return call(c, r -> r.poll(id, after), true, null, false);
     }
 
     private <T> T call(Run c, ApiCall<T> call) throws Stop, InterruptedException {
         // Only a poll answers null.
-        return Objects.requireNonNull(call(c, call, false, null));
+        return Objects.requireNonNull(call(c, call, false, null, false));
     }
 
     /**
      * Calls until an answer, retrying per the policy. {@code poll}: a 404 returns null, waits stay short and an
      * unreadable answer is tried again. {@code lateAnswer} gets the answer of a call a cancel left behind.
+     * {@code resizable}: a 400 "too many hosts" throws {@link Resize}.
      */
-    private <T> @Nullable T call(Run c, ApiCall<T> call, boolean poll, @Nullable Consumer<T> lateAnswer)
-            throws Stop, InterruptedException {
+    private <T> @Nullable T call(Run c, ApiCall<T> call, boolean poll, @Nullable Consumer<T> lateAnswer,
+            boolean resizable) throws Stop, InterruptedException {
         while (true) {
             checkCancelled(c);
             checkPrivate(c);
@@ -642,6 +678,9 @@ public final class JobRunner {
                 checkCancelled(c);
                 if (poll && e.kind() == ApiException.Kind.HTTP && e.status() == 404) {
                     return null;
+                }
+                if (resizable && tooManyHosts(e)) {
+                    throw new Resize();
                 }
                 retryOrFail(c, e, poll);
             }
@@ -709,6 +748,13 @@ public final class JobRunner {
         } catch (ExecutionException | CancellationException | InterruptedException e) {
             // No answer to hand over; get() on a finished task never waits.
         }
+    }
+
+    /** The server's refusal of a batch larger than its max_hosts ("too many hosts: 51 (max 50)"). */
+    private static boolean tooManyHosts(ApiException e) {
+        String message = e.serverMessage();
+        return e.kind() == ApiException.Kind.HTTP && e.status() == 400 && message != null
+                && message.startsWith("too many hosts");
     }
 
     /** The answer reaches {@code to} once, whichever of the call and the cancel hands it over. */
