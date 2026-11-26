@@ -1,0 +1,12 @@
+The json examples of docs/api-v1.md on the main branch of the server repository.
+Regenerate with: ./gradlew updateContract -PserverRepo=<path of the server checkout>
+sha256 2d3f9eb82f64383e7dc05e5fb9391feeb1117a0d978abfcdc4b09230403b9a1c
+emails replaced: 1
+fixture errors-and-retries (document line 51)
+fixture check-events-in-api-v1 (document line 104)
+fixture get-api-v1-meta (document line 153)
+fixture get-api-v1-subdomains-domain-x-rescan-true (document line 185)
+fixture get-api-v1-jobs-id-after-n (document line 263)
+skipped, not valid JSON: get-api-v1-jobs-id-result (document line 292)
+skipped, not valid JSON: get-api-v1-jobs-id-result-2 (document line 319)
+skipped, not valid JSON: get-api-v1-domain-latest-domain-x-max-age-7d (document line 342)

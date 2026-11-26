@@ -10,7 +10,9 @@ import org.junit.jupiter.api.Test;
 
 class ResponsesTest {
 
-    // Fixtures copied verbatim from the server's API reference.
+    // The /meta answer of the oldest server, without the fields the document calls optional. The full example of the
+    // document is src/test/resources/api-v1/get-api-v1-meta.json, read by ContractTest. PAGE and SUBDOMAINS below are
+    // the document's examples, and ContractTest checks that they still are.
     static final String META = """
             {
               "api_version": 1,

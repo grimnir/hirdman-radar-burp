@@ -293,6 +293,46 @@ class JobRunnerTest {
         assertEquals("Failed: All services unavailable", j.status());
     }
 
+    @Test
+    void anErrorEventWithRecoverableAndCodeIsReadLikeAPlainOne() {
+        // The newer server's error ends a job without done: the plugin resumes once, and the second loss fails with the
+        // server's message. The event carries recoverable, a stable code and a field nobody knows yet.
+        String error = "{\"message\":\"the server is restarting: try again in a minute\",\"recoverable\":false,"
+                + "\"code\":\"unavailable\",\"x_future\":{\"a\":[1]}}";
+        radar.polls.add(page(2, true, started(), ev("error", error)));
+        radar.subdomains.add(subdomains());
+        radar.polls.add(page(2, true, ev("error", error)));
+        Job j = domainJob();
+        run(j);
+        assertEquals(JobState.FAILED, j.state());
+        assertEquals("Failed: the server is restarting: try again in a minute", j.status());
+        assertEquals(2, radar.started.size());
+        assertTrue(errors.isEmpty(), "the event was read, not reported as malformed: " + errors);
+    }
+
+    @Test
+    void aRecoverableErrorBeforeTheEndOfAJobWithItsCodeDoesNotBreakTheRun() {
+        radar.polls.add(page(4, true, started(),
+                ev("error", "{\"message\":\"One subdomain source slow\",\"recoverable\":true,\"code\":\"source_slow\"}"),
+                rootCheck("example.com"), done(0, 0)));
+        Job j = domainJob();
+        run(j);
+        assertEquals("Failed: One subdomain source slow", j.status());
+        assertEquals(1, store.all().size());
+        assertTrue(errors.isEmpty(), errors.toString());
+    }
+
+    @Test
+    void aJobStartedEventOfADomainsJobIsIgnored() {
+        radar.polls.add(page(4, true, ev("job_started", "{\"domains\":[\"example.com\",\"example.org\"]}"), started(),
+                rootCheck("example.com"), done(0, 0)));
+        Job j = domainJob();
+        run(j);
+        assertEquals(JobState.DONE, j.state(), j.status());
+        assertEquals(1, store.all().size());
+        assertTrue(errors.isEmpty(), errors.toString());
+    }
+
     static SubdomainList subdomains(String... hosts) {
         return new SubdomainList("example.com", List.of(hosts).stream().map(h -> new SubdomainList.Subdomain(h, 1)).toList(), List.of());
     }

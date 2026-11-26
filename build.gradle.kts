@@ -145,3 +145,13 @@ tasks.register<JavaExec>("updateGoldens") {
     classpath = sourceSets.test.get().runtimeClasspath
     mainClass = "pro.hirdman.radar.format.Goldens"
 }
+
+// Rewrites src/test/resources/api-v1 from the json examples of the server's API document (its main branch):
+// ./gradlew updateContract -PserverRepo=<path of the server checkout>. Review the diff and SOURCE.txt after.
+tasks.register<JavaExec>("updateContract") {
+    group = "verification"
+    description = "Regenerates src/test/resources/api-v1 from the server's docs/api-v1.md on its main branch."
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass = "pro.hirdman.radar.api.ContractFixtures"
+    providers.gradleProperty("serverRepo").orNull?.let { args(it) }
+}
