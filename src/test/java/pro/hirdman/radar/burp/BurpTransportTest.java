@@ -15,6 +15,7 @@ import burp.api.montoya.http.message.requests.HttpRequest;
 import burp.api.montoya.http.message.responses.HttpResponse;
 import java.io.IOException;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -22,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
+import pro.hirdman.radar.api.BodyReaderTest;
 import pro.hirdman.radar.api.Reply;
 import pro.hirdman.radar.api.Transport;
 
@@ -81,8 +83,14 @@ class BurpTransportTest {
 
     /** {@code sentHeaders}: the request as Burp sent it, after its session rules and other extensions. */
     static HttpRequestResponse response(int status, List<HttpHeader> headers, String body, List<HttpHeader> sentHeaders) {
-        HttpResponse r = fake(HttpResponse.class, Map.of("statusCode", (short) status, "headers", headers, "bodyToString", body,
-                "toByteArray", fake(ByteArray.class, Map.of("length", body.length())), "bodyOffset", 0));
+        return response(status, headers, body.getBytes(StandardCharsets.UTF_8), sentHeaders);
+    }
+
+    /** The answer as raw bytes: the transport reads those, not Burp's own text of them. */
+    static HttpRequestResponse response(int status, List<HttpHeader> headers, byte[] body, List<HttpHeader> sentHeaders) {
+        HttpResponse r = fake(HttpResponse.class, Map.of("statusCode", (short) status, "headers", headers,
+                "body", fake(ByteArray.class, Map.of("getBytes", body)),
+                "toByteArray", fake(ByteArray.class, Map.of("length", body.length)), "bodyOffset", 0));
         Map<String, Object> rr = new LinkedHashMap<>();
         rr.put("response", r);
         rr.put("request", fake(HttpRequest.class, Map.of("headers", sentHeaders)));
@@ -150,7 +158,7 @@ class BurpTransportTest {
 
     @Test
     void anAnswerOverTheCapIsRefusedBeforeItBecomesText() {
-        // No bodyToString answer: reading the body as text would fail the test with another exception.
+        // No body answer: reading the body would fail the test with another exception.
         HttpResponse r = fake(HttpResponse.class, Map.of("statusCode", (short) 200, "headers", List.of(),
                 "toByteArray", fake(ByteArray.class, Map.of("length", Transport.MAX_BODY + 101)), "bodyOffset", 100));
         Map<String, Object> rr = new LinkedHashMap<>();
@@ -226,5 +234,45 @@ class BurpTransportTest {
     void http2PseudoHeadersAreNotAdded() throws IOException {
         answer.set(response(200, List.of(), "{}", List.of(header(":authority", "scan.hirdman.pro"), header(":method", "GET"))));
         assertEquals(200, transport.send("GET", JOBS, Map.of(), null, Duration.ofSeconds(5)).status());
+    }
+
+    @Test
+    void theBodyIsReadAsUtf8WhateverBurpThinksOfItsCharset() throws IOException {
+        answer.set(response(200, List.of(), "{\"name\":\"Яндекс Почта\"}"));
+        assertEquals("{\"name\":\"Яндекс Почта\"}", transport.send("GET", JOBS, Map.of(), null, Duration.ofSeconds(5)).body());
+    }
+
+    @Test
+    void aGzipAnswerIsInflated() throws IOException {
+        byte[] zipped = BodyReaderTest.gzip("{\"name\":\"Яндекс Почта\"}".getBytes(StandardCharsets.UTF_8));
+        answer.set(response(200, List.of(header("Content-Encoding", "gzip")), zipped, List.of()));
+        Reply r = transport.send("GET", JOBS, Map.of(), null, Duration.ofSeconds(5));
+        assertEquals("{\"name\":\"Яндекс Почта\"}", r.body());
+    }
+
+    @Test
+    void aGzipBombIsTooLargeAndAnUnknownEncodingIsUnreadable() throws IOException {
+        byte[] bomb = BodyReaderTest.gzip(new byte[Transport.MAX_BODY + 1]);
+        answer.set(response(200, List.of(header("content-encoding", "gzip")), bomb, List.of()));
+        assertThrows(Transport.TooLarge.class, () -> transport.send("GET", JOBS, Map.of(), null, Duration.ofSeconds(5)));
+        answer.set(response(200, List.of(header("Content-Encoding", "br")), "x", List.of()));
+        assertThrows(Transport.Unreadable.class, () -> transport.send("GET", JOBS, Map.of(), null, Duration.ofSeconds(5)));
+    }
+
+    @Test
+    void anAnswerBurpAlreadyInflatedHasNoEncodingHeaderAndIsPlain() throws IOException {
+        answer.set(response(200, List.of(header("Content-Type", "application/json")), "{}"));
+        assertEquals("{}", transport.send("GET", JOBS, Map.of(), null, Duration.ofSeconds(5)).body());
+    }
+
+    @Test
+    void theAcceptEncodingTheClientSendsIsNotAnAddedHeader() throws IOException {
+        Map<String, String> own = ownHeaders();
+        own.put("Accept-Encoding", "gzip");
+        List<HttpHeader> sent = new ArrayList<>(SENT_AS_ASKED);
+        sent.add(header("Accept-Encoding", "gzip"));
+        answer.set(response(200, List.of(), "{}", sent));
+        transport.send("GET", JOBS, own, null, Duration.ofSeconds(5));
+        assertEquals(List.of(), warnings);
     }
 }

@@ -341,4 +341,21 @@ class RadarClientTest {
         assertEquals(why, e.getMessage());
         assertFalse(fails(() -> client.poll("bad id", 0)).blocked());
     }
+
+    @Test
+    void asksForGzipAndSendsNoKey() throws Exception {
+        server.reply(200, ResponsesTest.META);
+        client.meta();
+        assertEquals("gzip", server.requests().get(0).headers().get("accept-encoding"));
+    }
+
+    @Test
+    void anAnswerTheTransportCannotReadIsMalformedNotUnreachable() {
+        RadarClient c = new RadarClient(ConnectionSettings.of(server.uri().toString()), (m, u, h, b, t) -> {
+            throw new Transport.Unreadable("answer compressed with br, which was not asked for");
+        });
+        ApiException e = fails(() -> c.meta());
+        assertEquals(ApiException.Kind.MALFORMED, e.kind());
+        assertTrue(e.getMessage().contains("compressed with br"), e.getMessage());
+    }
 }

@@ -23,6 +23,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
+import pro.hirdman.radar.api.BodyReader;
 import pro.hirdman.radar.api.Reply;
 import pro.hirdman.radar.api.Transport;
 
@@ -97,14 +98,19 @@ public final class BurpTransport implements Transport {
         }
         checkSentHeaders(sent.request(), headers);
         Map<String, String> replyHeaders = new LinkedHashMap<>();
+        String encoding = null;
         for (HttpHeader h : response.headers()) {
             replyHeaders.putIfAbsent(h.name(), h.value());
+            if (encoding == null && h.name().equalsIgnoreCase("Content-Encoding")) {
+                encoding = h.value();
+            }
         }
         // Measured in place: body() would copy the whole answer first.
         if (response.toByteArray().length() - response.bodyOffset() > MAX_BODY) {
             throw new TooLarge();
         }
-        return new Reply(response.statusCode(), replyHeaders, response.bodyToString());
+        // The bytes, not bodyToString: that one uses the charset Burp guesses, the server's JSON is UTF-8.
+        return new Reply(response.statusCode(), replyHeaders, BodyReader.read(response.body().getBytes(), encoding));
     }
 
     /**

@@ -21,6 +21,13 @@ public interface Transport {
         }
     }
 
+    /** The answer cannot be read: a compression the plugin did not ask for, or a damaged one. */
+    final class Unreadable extends IOException {
+        public Unreadable(String message) {
+            super(message);
+        }
+    }
+
     /** Burp changed the request on its way out (session rules, other extensions); its answer is not used. */
     final class Altered extends IOException {
         public Altered(String message) {

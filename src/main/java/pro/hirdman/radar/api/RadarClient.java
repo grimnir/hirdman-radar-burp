@@ -109,6 +109,8 @@ public final class RadarClient implements Radar {
         Map<String, String> headers = new LinkedHashMap<>();
         headers.put("User-Agent", "HirdmanRadar/" + Version.current());
         headers.put("Accept", "application/json");
+        // Cloudflare in front of the server compresses; the transport inflates with a cap.
+        headers.put("Accept-Encoding", "gzip");
         if (body != null) {
             headers.put("Content-Type", "application/json");
         }
@@ -116,7 +118,7 @@ public final class RadarClient implements Radar {
         Reply r;
         try {
             r = transport.send(method, url, headers, body, timeout);
-        } catch (Transport.TooLarge e) {
+        } catch (Transport.TooLarge | Transport.Unreadable e) {
             throw ApiException.malformed(e.getMessage(), null);
         } catch (Transport.Altered e) {
             throw ApiException.blocked(e.getMessage());

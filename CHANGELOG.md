@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- The server's answers are read as UTF-8, so a source name with non-Latin
+  letters shows correctly in the table, issues and exports.
+- The plugin asks the server for compressed answers (`Accept-Encoding: gzip`).
+  A large re-check page then travels in a fraction of the bytes. An answer
+  that inflates to more than 8 MB, or that is compressed in a way the plugin
+  did not ask for, is refused as unreadable.
 - The JSON export names statuses, risks and login pages with fixed codes
   (`found`, `leaks`, `clean`, `failed`; `high`, `medium`, `low`) and carries a
   `schema` number, so the names in the table can change without breaking files.
