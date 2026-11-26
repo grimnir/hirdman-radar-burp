@@ -14,7 +14,8 @@ and downloads it if it is not installed.
 ./gradlew test jar                 # tests, then build/libs/hirdman-radar-<version>.jar
 ./gradlew test -PtestJava=25       # the same tests on another JDK
 ./gradlew test jacocoTestReport    # coverage in build/reports/jacoco
-./gradlew pitest                   # mutation testing in build/reports/pitest
+./gradlew -Pmutation pitest        # mutation testing in build/reports/pitest
+./gradlew cyclonedxDirectBom       # SBOM of the jar in build/reports/cyclonedx-direct/bom.json
 ```
 
 The compile runs Error Prone and NullAway: in the plugin's code a value may be
@@ -24,8 +25,14 @@ Tests run headless against fakes of the Montoya API (`Fakes` in the tests) and
 never reach the network. The build is reproducible: the same commit gives a jar
 with the same SHA-256.
 
-After changing a dependency or a plugin version, regenerate the checksums:
-`./gradlew --write-verification-metadata sha256 test jar jacocoTestReport pitest dependencies buildEnvironment`.
+After changing a dependency or a plugin version, regenerate the checksums on an empty cache:
+`GRADLE_USER_HOME=$(mktemp -d) ./gradlew -Pmutation --write-verification-metadata sha256 test jar jacocoTestReport pitest cyclonedxDirectBom dependencies buildEnvironment`.
+For a Dependabot pull request, run the *Dependency metadata* workflow on its branch instead (Actions tab, owner
+only), then read the diff of the hashes before merging.
+
+The Montoya API version is not bumped by Dependabot: 2026.7 is the lowest Burp version the plugin supports.
+Raise it by hand together with the README, the badge and the CHANGELOG. A weekly check builds against the newest
+Montoya (`-Pmontoya=<version>`) and fails on new deprecation warnings.
 
 ## Rules the code keeps
 

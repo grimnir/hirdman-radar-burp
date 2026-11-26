@@ -1,10 +1,11 @@
 import net.ltgt.gradle.errorprone.CheckSeverity
 import net.ltgt.gradle.errorprone.errorprone
+import org.gradle.api.file.RegularFile
 
 plugins {
     java
     jacoco
-    id("info.solidsoft.pitest") version "1.19.0"
+    id("org.cyclonedx.bom") version "3.6.1"
     id("net.ltgt.errorprone") version "5.2.0"
 }
 
@@ -23,7 +24,10 @@ java {
     }
 }
 
-val montoya = "net.portswigger.burp.extensions:montoya-api:2026.7"
+// 2026.7 is the minimum Burp version. -Pmontoya=<version> builds against another one without changing it
+// (the weekly check in CI uses it to find new deprecations).
+val montoya = "net.portswigger.burp.extensions:montoya-api:" +
+    providers.gradleProperty("montoya").getOrElse("2026.7")
 
 dependencies {
     // Burp provides the Montoya API at runtime, so it stays out of the jar.
@@ -119,32 +123,19 @@ tasks.jacocoTestReport {
     }
 }
 
-// Mutation testing of the pure logic, run by hand: ./gradlew pitest (report in build/reports/pitest).
-// Swing and thread code is left out: its mutants time out or need a screen.
-pitest {
-    pitestVersion = "1.30.2"
-    junit5PluginVersion = "1.2.3"
-    targetClasses = listOf(
-        "pro.hirdman.radar.model.*",
-        "pro.hirdman.radar.issues.*",
-        "pro.hirdman.radar.menu.*",
-        "pro.hirdman.radar.traffic.*",
-        "pro.hirdman.radar.jobs.RetryPolicy*",
-        "pro.hirdman.radar.Version*",
-        "pro.hirdman.radar.ui.ScopeCheck*",
-    )
-    targetTests = listOf(
-        "pro.hirdman.radar.model.*",
-        "pro.hirdman.radar.issues.*",
-        "pro.hirdman.radar.menu.*",
-        "pro.hirdman.radar.traffic.*",
-        "pro.hirdman.radar.jobs.RetryPolicyTest",
-        "pro.hirdman.radar.VersionTest",
-        "pro.hirdman.radar.ui.ScopeCheckTest",
-    )
-    jvmArgs = listOf("-Djava.awt.headless=true")
-    outputFormats = listOf("HTML", "XML")
-    timestampedReports = false
+// Software bill of materials of what goes into the jar: ./gradlew cyclonedxDirectBom
+// (build/reports/cyclonedx-direct/bom.json). Runtime classpath only, JSON only, nothing that changes per run.
+tasks.cyclonedxDirectBom {
+    includeConfigs = listOf("runtimeClasspath")
+    includeBomSerialNumber = false
+    includeBuildSystem = false
+    xmlOutput.convention(null as RegularFile?)
+}
+
+// Mutation testing of the pure logic is opt in: ./gradlew -Pmutation pitest (settings in gradle/pitest.gradle.kts).
+// Its plugin still calls an API that Gradle 11 removes, so the normal build leaves it out.
+if (providers.gradleProperty("mutation").isPresent) {
+    apply(from = "gradle/pitest.gradle.kts")
 }
 
 // Rewrites the golden files of the formats from the current code; review the diff of src/test/resources/format after.
