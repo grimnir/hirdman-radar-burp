@@ -183,6 +183,7 @@ public final class ResultsTable extends JTable {
         }
         int modelRow = convertRowIndexToModel(row);
         return switch (convertColumnIndexToModel(column)) {
+            case ResultsTableModel.DB -> model.dbText(modelRow);
             case ResultsTableModel.CHANGE -> model.previousText(modelRow);
             case ResultsTableModel.LATEST -> model.sourcesText(modelRow);
             case ResultsTableModel.STATUS -> model.statusText(modelRow);

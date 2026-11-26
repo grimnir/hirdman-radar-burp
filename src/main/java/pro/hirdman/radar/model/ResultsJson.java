@@ -59,16 +59,19 @@ public final class ResultsJson {
     private record SavedSource(@Nullable String name, @Nullable String date, int count) {
     }
 
-    private record SavedPrevious(int stealer, int work, int personal, long dbRecords, @Nullable String checkedAt) {
+    /** {@code wholeDomain} is written only when true. */
+    private record SavedPrevious(int stealer, int work, int personal, long dbRecords, @Nullable String checkedAt,
+            @Nullable Boolean wholeDomain) {
     }
 
     /**
      * One host. New fields are optional: rows saved without them must still load. {@code replayed} is written only when true;
      * rows saved before it load as false. {@code previous} is left out when unknown; rows saved before it load without it.
+     * {@code wholeDomain} (DB records count the whole domain) is written only when true; rows without it count the host alone.
      */
     private record Row(String host, String domain, String status, int stealer, int work, int personal, long dbRecords,
             List<SavedFinding> findings, @Nullable String checkedAt, List<SavedSource> sources, @Nullable SavedLogin login,
-            @Nullable Boolean replayed, @Nullable SavedPrevious previous) {
+            @Nullable Boolean replayed, @Nullable SavedPrevious previous, @Nullable Boolean wholeDomain) {
     }
 
     /** What the block knows about its domain as a whole; empty so far. */
@@ -96,19 +99,20 @@ public final class ResultsJson {
                     findings, r.checkedAt() == null ? null : r.checkedAt().toString(),
                     r.sources().stream().map(s -> new SavedSource(s.name(), s.date(), s.count())).toList(),
                     r.login() == null ? null : new SavedLogin(r.login().kind().name(), r.login().label(), r.login().path()),
-                    r.replayed() ? Boolean.TRUE : null, saved(r.previous())));
+                    r.replayed() ? Boolean.TRUE : null, saved(r.previous()), r.wholeDomain() ? Boolean.TRUE : null));
         }
         return Json.GSON.toJson(new Saved(VERSION, new Header(), List.copyOf(texts.keySet()), hosts));
     }
 
     private static @Nullable SavedPrevious saved(HostResult.@Nullable Previous p) {
         return p == null ? null : new SavedPrevious(p.stealer(), p.work(), p.personal(), p.dbRecords(),
-                p.checkedAt() == null ? null : p.checkedAt().toString());
+                p.checkedAt() == null ? null : p.checkedAt().toString(), p.wholeDomain() ? Boolean.TRUE : null);
     }
 
     private static HostResult.@Nullable Previous restored(@Nullable SavedPrevious p) {
         return p == null ? null
-                : new HostResult.Previous(p.stealer(), p.work(), p.personal(), p.dbRecords(), instant(p.checkedAt()));
+                : new HostResult.Previous(p.stealer(), p.work(), p.personal(), p.dbRecords(), instant(p.checkedAt()),
+                        Boolean.TRUE.equals(p.wholeDomain()));
     }
 
     private static List<BreachSource> restored(@Nullable List<SavedSource> sources) {
@@ -381,7 +385,7 @@ public final class ResultsJson {
                 .toList();
         return Optional.of(new HostResult(host.get(), domain.get(), status.get(), Math.max(0, r.stealer()),
                 Math.max(0, r.work()), Math.max(0, r.personal()), Math.max(0, r.dbRecords()), findings, instant(r.checkedAt()),
-                restored(r.sources()), login, Boolean.TRUE.equals(r.replayed()), previous));
+                restored(r.sources()), login, Boolean.TRUE.equals(r.replayed()), previous, Boolean.TRUE.equals(r.wholeDomain())));
     }
 
     /** A version or a text number: plain digits only, so exponents, fractions and huge values give -1. */

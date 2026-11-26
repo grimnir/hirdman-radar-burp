@@ -15,17 +15,23 @@ import pro.hirdman.radar.api.ServerEvent.Finding;
  * dbRecords = db_email_count + db_url_count. {@code checkedAt} is null until the host is checked;
  * {@code sources} are the breach_sources of the last check; {@code login} is a login page seen in traffic, or null;
  * {@code replayed}: the server gave a saved result, checked at {@code checkedAt}, not a check just then;
- * {@code previous}: the counts of the counted check before, or null when not known (rows saved by older versions).
+ * {@code previous}: the counts of the counted check before, or null when not known (rows saved by older versions);
+ * {@code wholeDomain}: dbRecords count the domain and all its subdomains (the root of a domain scan), not the host alone.
  */
 public record HostResult(String host, String domain, HostStatus status, int stealer, int work, int personal,
         long dbRecords, List<Finding> findings, @Nullable Instant checkedAt, List<BreachSource> sources,
-        @Nullable LoginPage login, boolean replayed, @Nullable Previous previous) {
+        @Nullable LoginPage login, boolean replayed, @Nullable Previous previous, boolean wholeDomain) {
 
     /** Counts of an earlier check. A null {@code checkedAt} means there was none: every count is then 0. */
-    public record Previous(int stealer, int work, int personal, long dbRecords, @Nullable Instant checkedAt) {
+    public record Previous(int stealer, int work, int personal, long dbRecords, @Nullable Instant checkedAt,
+            boolean wholeDomain) {
 
         /** The host had no counted check before. */
         public static final Previous FIRST = new Previous(0, 0, 0, 0, null);
+
+        public Previous(int stealer, int work, int personal, long dbRecords, @Nullable Instant checkedAt) {
+            this(stealer, work, personal, dbRecords, checkedAt, false);
+        }
 
         public Previous {
             boolean known = checkedAt != null;
@@ -36,7 +42,7 @@ public record HostResult(String host, String domain, HostStatus status, int stea
         }
 
         static Previous of(HostResult r) {
-            return new Previous(r.stealer(), r.work(), r.personal(), r.dbRecords(), r.checkedAt());
+            return new Previous(r.stealer(), r.work(), r.personal(), r.dbRecords(), r.checkedAt(), r.wholeDomain());
         }
 
         public boolean first() {
@@ -56,6 +62,13 @@ public record HostResult(String host, String domain, HostStatus status, int stea
         findings = Finding.onePerKind(findings).stream().limit(MAX_FINDINGS).toList();
         sources = sources == null ? List.of() : sources.stream()
                 .filter(s -> s != null && s.name() != null && !s.name().isEmpty()).limit(MAX_SOURCES).toList();
+    }
+
+    public HostResult(String host, String domain, HostStatus status, int stealer, int work, int personal, long dbRecords,
+            List<Finding> findings, @Nullable Instant checkedAt, List<BreachSource> sources, @Nullable LoginPage login,
+            boolean replayed, @Nullable Previous previous) {
+        this(host, domain, status, stealer, work, personal, dbRecords, findings, checkedAt, sources, login, replayed, previous,
+                false);
     }
 
     public HostResult(String host, String domain, HostStatus status, int stealer, int work, int personal, long dbRecords,
@@ -86,7 +99,7 @@ public record HostResult(String host, String domain, HostStatus status, int stea
 
     public HostResult withPrevious(@Nullable Previous p) {
         return new HostResult(host, domain, status, stealer, work, personal, dbRecords, findings, checkedAt, sources, login, replayed,
-                p);
+                p, wholeDomain);
     }
 
     /** A row without a successful check: no counts, no findings. */
@@ -124,7 +137,9 @@ public record HostResult(String host, String domain, HostStatus status, int stea
         delta(parts, "Infostealer", stealer - (long) previous.stealer());
         delta(parts, "Work", work - (long) previous.work());
         delta(parts, "Host logins", personal - (long) previous.personal());
-        delta(parts, "DB records", dbRecords - previous.dbRecords());
+        if (comparableDb()) {
+            delta(parts, "DB records", dbRecords - previous.dbRecords());
+        }
         return String.join(", ", parts);
     }
 
@@ -137,7 +152,12 @@ public record HostResult(String host, String domain, HostStatus status, int stea
     /** A counted check with a count above the previous one; on a first check, any count above zero. */
     public boolean newSinceLastCheck() {
         return checked() && previous != null && (stealer > previous.stealer() || work > previous.work()
-                || personal > previous.personal() || dbRecords > previous.dbRecords());
+                || personal > previous.personal() || (comparableDb() && dbRecords > previous.dbRecords()));
+    }
+
+    /** DB records of a domain scan's root (whole domain) and of a host check (host alone) are not compared with each other. */
+    private boolean comparableDb() {
+        return previous != null && (previous.first() || previous.wholeDomain() == wholeDomain);
     }
 
     /** Checked successfully within {@link #FRESH_FOR}; a failed or never-run check is never fresh. */

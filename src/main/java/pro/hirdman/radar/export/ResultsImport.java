@@ -55,12 +55,14 @@ public final class ResultsImport {
 
     private static final Set<String> TOP = Set.of("tool", "schema", "version", "exported_at", "domain", "report_url", "note", "hosts");
     private static final Set<String> HOST = Set.of("host", "domain", "status", "risk", "in_scope", "stealer", "work_accounts",
-            "personal_accounts", "db_records", "latest_breach", "login_page", "breach_sources", "checked_at", "findings", "previous");
+            "personal_accounts", "db_records", "db_whole_domain", "latest_breach", "login_page", "breach_sources", "checked_at", "findings",
+            "previous");
     private static final Set<String> COUNTS = Set.of("stealer", "work_accounts", "personal_accounts", "db_records");
     private static final Set<String> FINDING = Set.of("name", "severity", "confidence", "kind");
     private static final Set<String> SOURCE = Set.of("name", "date", "count");
     private static final Set<String> LOGIN = Set.of("type", "path");
-    private static final Set<String> PREVIOUS = Set.of("stealer", "work_accounts", "personal_accounts", "db_records", "checked_at");
+    private static final Set<String> PREVIOUS = Set.of("stealer", "work_accounts", "personal_accounts", "db_records", "db_whole_domain",
+            "checked_at");
 
     /** Why a file was not imported, in words for the user. */
     public static final class Refused extends Exception {
@@ -232,7 +234,7 @@ public final class ResultsImport {
         }
         return new HostResult(host.get(), domain.get(), status, intCount(o, "stealer", at), intCount(o, "work_accounts", at),
                 intCount(o, "personal_accounts", at), count(o, "db_records", at, Long.MAX_VALUE), findings, checkedAt, sources, login,
-                false, previous);
+                false, previous, flag(o, "db_whole_domain", at));
     }
 
     /** A tolerant read skips the row and says why; any other read refuses the file. */
@@ -346,7 +348,7 @@ public final class ResultsImport {
         }
         known(p, PREVIOUS, pat);
         return new Previous(intCount(p, "stealer", pat), intCount(p, "work_accounts", pat), intCount(p, "personal_accounts", pat),
-                count(p, "db_records", pat, Long.MAX_VALUE), time(p, "checked_at", pat));
+                count(p, "db_records", pat, Long.MAX_VALUE), time(p, "checked_at", pat), flag(p, "db_whole_domain", pat));
     }
 
     /** Refuses the first field not in {@code allowed}; a tolerant read skips it and says so. */
@@ -359,6 +361,17 @@ public final class ResultsImport {
                 note(at + "unknown field " + quote(key));
             }
         }
+    }
+
+    /** An optional true or false; absent counts as false. */
+    private static boolean flag(JsonObject o, String name, String at) throws Refused {
+        if (!present(o, name)) {
+            return false;
+        }
+        if (o.get(name) instanceof JsonPrimitive p && p.isBoolean()) {
+            return p.getAsBoolean();
+        }
+        throw new Refused(at + name + " is not true or false");
     }
 
     private static boolean present(JsonObject o, String name) {

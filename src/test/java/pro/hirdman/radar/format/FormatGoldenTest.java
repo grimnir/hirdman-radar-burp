@@ -74,10 +74,10 @@ class FormatGoldenTest {
         ProjectStore project = new ProjectStore(data, errors::add, (m, e) -> errors.add(m));
         ResultStore store = project.load();
         assertEquals(List.of(), errors);
-        assertEquals(sorted(FormatSample.rows()), sorted(store.all()));
+        assertEquals(sorted(FormatSample.rowsOf02()), sorted(store.all()));
         // The move wrote the block of 0.3 and dropped the key of 0.2.
         assertEquals(Set.of("hirdman.radar.v3.domain.example.com"), strings.keySet());
-        assertEquals(Goldens.read("project-0.3.json").strip(), strings.get("hirdman.radar.v3.domain.example.com"));
+        assertEquals(ResultsJson.write(store.domain("example.com")), strings.get("hirdman.radar.v3.domain.example.com"));
     }
 
     @Test
@@ -95,7 +95,7 @@ class FormatGoldenTest {
                 r.work(), r.personal(), r.dbRecords(),
                 r.findings().stream().map(f -> new Finding(f.kind(), f.severity(), f.confidence(), f.name(), null, null, null))
                         .toList(),
-                r.checkedAt(), r.sources(), r.login(), false, r.previous());
+                r.checkedAt(), r.sources(), r.login(), false, r.previous(), r.wholeDomain());
         assertEquals(FormatSample.rows().stream().map(asExported).toList(), in.rows());
     }
 

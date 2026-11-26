@@ -165,7 +165,7 @@ public final class ResultStore {
         HostStatus status = e.findings().isEmpty() ? HostStatus.CLEAN : HostStatus.CHECKED;
         return new HostResult(host, domain, status, Math.max(0, e.stealerCount()), Math.max(0, e.hcCorpFound()),
                 Math.max(0, e.hcOriginFound()), sum(e.dbEmailCount(), e.dbUrlCount()), e.findings(), at, e.breachSources(), null,
-                e.wasReplayed());
+                e.wasReplayed(), null, e.root());
     }
 
     /** Server counts are never negative here, and a sum too big for a long stops at the top. */

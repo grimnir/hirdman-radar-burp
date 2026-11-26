@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- The DB records of a domain's root row, read from a domain scan, count the
+  whole domain with all its subdomains, while a check of a host counts the host
+  alone. The row is marked: its DB records cell says so in a tooltip, and the
+  Markdown summary and the JSON export mark it. Change and the summary no
+  longer report a false rise or fall of DB records between the two ways of
+  counting.
 - A host keeps one finding per kind, and the long detail text is cut to
   2000 characters. A job that receives more than 16 MB of finding texts from
   the server stops as an unexpected answer, so one job cannot fill the memory

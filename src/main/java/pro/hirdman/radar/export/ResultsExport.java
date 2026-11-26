@@ -58,6 +58,10 @@ public final class ResultsExport {
             h.addProperty("work_accounts", counted ? Integer.valueOf(r.work()) : null);
             h.addProperty("personal_accounts", counted ? Integer.valueOf(r.personal()) : null);
             h.addProperty("db_records", counted ? Long.valueOf(r.dbRecords()) : null);
+            if (counted && r.wholeDomain()) {
+                // Only the root of a domain scan: its DB records count the domain and all its subdomains.
+                h.addProperty("db_whole_domain", true);
+            }
             h.addProperty("latest_breach", r.latestBreach());
             if (r.login() == null) {
                 h.add("login_page", JsonNull.INSTANCE);
@@ -109,6 +113,9 @@ public final class ResultsExport {
         o.addProperty("work_accounts", p.work());
         o.addProperty("personal_accounts", p.personal());
         o.addProperty("db_records", p.dbRecords());
+        if (p.wholeDomain()) {
+            o.addProperty("db_whole_domain", true);
+        }
         o.addProperty("checked_at", p.checkedAt() == null ? null : p.checkedAt().toString());
         return o;
     }

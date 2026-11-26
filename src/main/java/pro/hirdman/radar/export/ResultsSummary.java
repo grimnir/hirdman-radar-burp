@@ -20,6 +20,9 @@ public final class ResultsSummary {
     /** A public service's host counts its users' logins, not the company's. */
     static final String HOST_LOGINS = "Host logins are credentials for a site on the host, whoever they belong to: for a public"
             + " service, its users.";
+    /** Note under the table when a row's DB records count a whole domain. */
+    static final String WHOLE_DOMAIN = "DB records marked (whole domain) count the domain and all its subdomains, so they are"
+            + " not comparable with the DB records of a single host.";
     private static final DateTimeFormatter DAY = DateTimeFormatter.ISO_LOCAL_DATE.withZone(ZoneOffset.UTC);
 
     private ResultsSummary() {
@@ -61,9 +64,12 @@ public final class ResultsSummary {
             for (HostResult r : leaks) {
                 b.append("| ").append(r.host()).append(" | ").append(r.risk().label()).append(" | ").append(r.stealer())
                         .append(" | ").append(r.work()).append(" | ").append(r.personal()).append(" | ").append(r.dbRecords())
-                        .append(" | ").append(Objects.toString(r.latestBreach(), "")).append(" |\n");
+                        .append(r.wholeDomain() ? " (whole domain)" : "").append(" | ").append(Objects.toString(r.latestBreach(), "")).append(" |\n");
             }
             b.append('\n').append(HOST_LOGINS).append("\n\n");
+            if (leaks.stream().anyMatch(HostResult::wholeDomain)) {
+                b.append(WHOLE_DOMAIN).append("\n\n");
+            }
         }
         changes(b, rows);
         b.append(NOTES).append('\n');

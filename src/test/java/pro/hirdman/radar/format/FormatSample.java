@@ -12,7 +12,7 @@ import pro.hirdman.radar.model.LoginPage;
 import pro.hirdman.radar.model.ResultsJson;
 
 /**
- * The one synthetic sample every golden file is made from: every status, a login page, previous counts, findings that share
+ * The one synthetic sample every golden file is made from: every status, a login page, a domain root, previous counts, findings that share
  * texts and breach sources. Only example.com hosts. Time, version and scope are pinned here, so the output is the same on
  * every run and across version bumps.
  */
@@ -52,7 +52,16 @@ final class FormatSample {
         HostResult failed = new HostResult("old.example.com", DOMAIN, HostStatus.NOT_CHECKED, 0, 0, 0, 0, List.of(), CHECKED,
                 List.of(), null, false, new Previous(1, 0, 0, 2, EARLIER));
         HostResult found = new HostResult("new.example.com", DOMAIN, HostStatus.FOUND, 0, 0, 0, 0, List.of(), null);
-        return List.of(leaks, clean, first, failed, found);
+        // The root of a domain scan: its DB records count the domain and all its subdomains.
+        HostResult root = new HostResult(DOMAIN, DOMAIN, HostStatus.CHECKED, 0, 0, 0, 11850,
+                List.of(finding("breached_db_records", "Breached database records mention host", "low", "<p>Found <b>11850</b> records.</p>")),
+                CHECKED, List.of(), null, false, new Previous(0, 0, 0, 11000, EARLIER, true), true);
+        return List.of(leaks, clean, first, failed, found, root);
+    }
+
+    /** The rows 0.2 could hold: what project-0.2.json has, without what only 0.3 saves. */
+    static List<HostResult> rowsOf02() {
+        return rows().stream().filter(r -> !r.host().equals(DOMAIN)).toList();
     }
 
     static boolean inScope(String host) {

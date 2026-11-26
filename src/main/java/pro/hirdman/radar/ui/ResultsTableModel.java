@@ -217,7 +217,16 @@ public final class ResultsTableModel extends AbstractTableModel {
             return "First check of this host.";
         }
         return "Previous check " + AT.format(p.checkedAt()) + " UTC: Infostealer " + p.stealer() + ", Work " + p.work()
-                + ", Host logins " + p.personal() + ", DB records " + p.dbRecords() + ".";
+                + ", Host logins " + p.personal() + ", DB records " + p.dbRecords() + "."
+                + (p.wholeDomain() == h.wholeDomain() ? "" : " DB records are not compared: they were counted for "
+                        + (p.wholeDomain() ? "the whole domain" : "the host alone") + " then and for "
+                        + (h.wholeDomain() ? "the whole domain" : "the host alone") + " now.");
+    }
+
+    /** What the DB records of a domain scan's root count, for the DB cell's tooltip; null for any other row. */
+    public @Nullable String dbText(int row) {
+        HostResult h = rows.get(row).result();
+        return h.checked() && h.wholeDomain() ? "DB records for the domain and all its subdomains." : null;
     }
 
     /**

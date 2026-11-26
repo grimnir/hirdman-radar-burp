@@ -331,4 +331,24 @@ class ResultsTableModelTest {
         m.setFilter(ResultsFilter.NEW_SINCE_LAST_CHECK);
         assertEquals(List.of("first.example.com", "up.example.com"), hosts(m));
     }
+
+    @Test
+    void theDbCellOfADomainScanRootSaysItCountsTheWholeDomain() {
+        store.apply(D, new Check(true, D, 0, 0, 100, 20, 0, true, List.of(finding("low"))), Instant.EPOCH);
+        checked("a." + D, 0, 0, 0, 5, 0, finding("low"));
+        ResultsTableModel m = model(h -> true);
+        int root = hosts(m).indexOf(D);
+        int sub = hosts(m).indexOf("a." + D);
+        assertEquals("DB records for the domain and all its subdomains.", m.dbText(root));
+        assertEquals(null, m.dbText(sub));
+    }
+
+    @Test
+    void thePreviousTooltipSaysWhenDbRecordsAreNotCompared() {
+        store.apply(D, new Check(true, D, 0, 0, 100, 20, 0, true, List.of(finding("low"))), Instant.EPOCH);
+        store.apply(D, new Check(false, D, 0, 0, 5, 0, 0, true, List.of(finding("low"))), Instant.EPOCH.plusSeconds(60));
+        ResultsTableModel m = model(h -> true);
+        String tip = m.previousText(hosts(m).indexOf(D));
+        assertTrue(tip.contains("DB records are not compared: they were counted for the whole domain then and for the host alone now."), tip);
+    }
 }

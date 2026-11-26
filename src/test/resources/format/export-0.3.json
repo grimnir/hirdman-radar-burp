@@ -163,6 +163,38 @@
       "checked_at": null,
       "findings": [],
       "previous": null
+    },
+    {
+      "host": "example.com",
+      "domain": "example.com",
+      "status": "leaks",
+      "risk": "low",
+      "in_scope": false,
+      "stealer": 0,
+      "work_accounts": 0,
+      "personal_accounts": 0,
+      "db_records": 11850,
+      "db_whole_domain": true,
+      "latest_breach": null,
+      "login_page": null,
+      "breach_sources": [],
+      "checked_at": "2026-11-18T09:30:00Z",
+      "findings": [
+        {
+          "name": "Breached database records mention host",
+          "severity": "low",
+          "confidence": "firm",
+          "kind": "breached_db_records"
+        }
+      ],
+      "previous": {
+        "stealer": 0,
+        "work_accounts": 0,
+        "personal_accounts": 0,
+        "db_records": 11000,
+        "db_whole_domain": true,
+        "checked_at": "2026-11-10T08:00:00Z"
+      }
     }
   ]
 }
