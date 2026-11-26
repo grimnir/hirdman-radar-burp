@@ -35,9 +35,9 @@ import pro.hirdman.radar.model.Risk;
  * Reads a JSON file of {@link ResultsExport} back into rows. The file can come from anyone, so it is all or nothing: any
  * field the export does not write, or writes otherwise, refuses the whole file. Two kinds of file are read: one without
  * {@code schema} is a 0.2 export, whose status, risk and login page are labels, and one of a schema above the current
- * is read tolerantly, skipping unknown fields, rows with an unknown status or risk, and unknown login pages (the row stays) and listing them. Values of the
- * fields this version knows are checked the same in every case. Server texts are not in the export, so imported
- * findings have none.
+ * is read tolerantly. A tolerant read skips unknown fields, rows with an unknown status or risk, and unknown login pages
+ * (the row stays), and lists them. Values of the fields this version knows are checked the same in every case. Server
+ * texts are not in the export, so imported findings have none.
  */
 public final class ResultsImport {
 
