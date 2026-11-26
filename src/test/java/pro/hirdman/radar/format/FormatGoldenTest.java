@@ -52,6 +52,7 @@ class FormatGoldenTest {
 
     @Test
     void projectBlockOf02IsMovedIntoTheSampleRows() {
+        // project-0.2.json was derived by hand to the 0.2.0 ResultsJson shape (format 2, no header), not produced by a 0.2.0 run.
         String old = Goldens.read("project-0.2.json");
         assertTrue(old.startsWith("{\"v\":2,"), old);
         Map<String, String> strings = new TreeMap<>();
@@ -111,9 +112,24 @@ class FormatGoldenTest {
 
     @Test
     void goldensHoldOnlyExampleHosts() {
+        java.util.regex.Pattern named = java.util.regex.Pattern.compile("\"(?:host|domain)\"\\s*:\\s*\"([^\"]*)\"");
         for (String name : List.of("project-0.3.json", "project-0.2.json", "export-0.3.json", "export-0.3.csv")) {
             String text = Goldens.read(name);
-            assertTrue(text.contains("example.com"), name);
+            List<String> names = new ArrayList<>();
+            if (name.endsWith(".csv")) {
+                text.lines().skip(1).forEach(l -> {
+                    String[] c = l.split(",", 3);
+                    names.add(c[0]);
+                    names.add(c[1]);
+                });
+            } else {
+                named.matcher(text).results().forEach(m -> names.add(m.group(1)));
+            }
+            assertFalse(names.isEmpty(), name);
+            for (String n : names) {
+                assertTrue(n.equals("example.com") || n.endsWith(".example.com"), name + ": " + n);
+            }
+            assertFalse(text.contains("@"), name);
             assertFalse(text.matches("(?s).*https?://(?!scan\\.example\\.com).*"), name);
         }
     }
