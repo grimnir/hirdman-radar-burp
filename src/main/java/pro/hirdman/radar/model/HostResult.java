@@ -107,7 +107,7 @@ public record HostResult(String host, String domain, HostStatus status, int stea
 
     public HostResult withLogin(@Nullable LoginPage page) {
         return new HostResult(host, domain, status, stealer, work, personal, dbRecords, findings, checkedAt, sources, page, replayed,
-                previous);
+                previous, wholeDomain, priority);
     }
 
     public HostResult withPrevious(@Nullable Previous p) {

@@ -41,6 +41,8 @@ final class FakeRadar implements Radar {
     final Deque<Object> starts = new ArrayDeque<>();
     final Deque<Object> polls = new ArrayDeque<>();
     final List<String> calls = new CopyOnWriteArrayList<>();
+    /** Subdomain lists asked for with no answer scripted. */
+    final List<String> unscripted = new CopyOnWriteArrayList<>();
     final List<JobRequest> started = new CopyOnWriteArrayList<>();
     final List<Integer> pollAfters = new CopyOnWriteArrayList<>();
     final List<String> deleted = new CopyOnWriteArrayList<>();
@@ -97,11 +99,16 @@ final class FakeRadar implements Radar {
 
     @Override
     public SubdomainList subdomains(String domain, boolean rescan) throws ApiException {
-        calls.add("subdomains " + domain + " " + rescan);
         Object a;
         synchronized (this) {
+            // The list a scan asks for afterwards, for priorities: an answer nobody scripted is an empty list, not a call.
+            if (subdomains.isEmpty()) {
+                unscripted.add("subdomains " + domain + " " + rescan);
+                return new SubdomainList(domain, List.of(), List.of());
+            }
             a = subdomains.peek() instanceof HangList ? subdomains.poll() : null;
         }
+        calls.add("subdomains " + domain + " " + rescan);
         if (a instanceof HangList h) {
             try {
                 h.release().await(10, TimeUnit.SECONDS);

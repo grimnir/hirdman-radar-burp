@@ -14,15 +14,12 @@ import pro.hirdman.radar.api.ServerEvent.SubdomainLimit;
 public record DomainCard(@Nullable Long emails, @Nullable Long urls, @Nullable String risk, @Nullable Integer found,
         @Nullable Integer checked) {
 
-    /** The longest risk word kept. */
-    static final int MAX_RISK = 20;
-
     public DomainCard {
         emails = emails == null ? null : Math.max(0, emails);
         urls = urls == null ? null : Math.max(0, urls);
         if (risk != null) {
             String word = risk.strip();
-            risk = word.isEmpty() ? null : word.substring(0, Math.min(word.length(), MAX_RISK));
+            risk = word.isEmpty() ? null : word.substring(0, Math.min(word.length(), DbStats.MAX_RISK));
         }
         found = found == null ? null : Math.max(0, found);
         checked = checked == null ? null : Math.max(0, checked);
@@ -36,13 +33,15 @@ public record DomainCard(@Nullable Long emails, @Nullable Long urls, @Nullable S
      * subdomain_limit event, each null when the server did not send it.
      */
     public static DomainCard of(@Nullable DbStats db, @Nullable Done done, @Nullable SubdomainLimit limit) {
-        Integer checked = null;
+        Integer total = null;
         if (done != null && done.totalSubdomains() > 0) {
-            checked = done.totalSubdomains();
+            total = done.totalSubdomains();
         } else if (limit != null) {
-            checked = limit.count();
+            total = limit.count();
         }
-        Integer found = limit != null ? Integer.valueOf(limit.discovered()) : checked;
+        // The server counts hosts whose account check could not run in the total; they are not checked.
+        Integer checked = total == null ? null : Math.max(0, total - (done == null ? 0 : Math.max(0, done.uncheckedHosts())));
+        Integer found = limit != null ? Integer.valueOf(limit.discovered()) : total;
         return new DomainCard(db == null ? null : db.emailCount(), db == null ? null : db.urlCount(),
                 db == null ? null : db.risk(), found, checked);
     }

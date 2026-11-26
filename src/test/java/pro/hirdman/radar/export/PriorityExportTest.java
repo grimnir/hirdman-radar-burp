@@ -50,4 +50,29 @@ class PriorityExportTest {
             assertThrows(ResultsImport.Refused.class, () -> ResultsImport.parse(edited, NOW), bad);
         }
     }
+
+    @Test
+    void aNewerFileWithAPriorityThisVersionDoesNotKnowKeepsTheRow() throws ResultsImport.Refused {
+        String newer = json().replace("\"schema\": 2", "\"schema\": 3").replaceFirst("\"priority\": 3", "\"priority\": 7");
+        ResultsImport.Imported in = ResultsImport.parse(newer, NOW);
+        assertEquals(3, in.rows().size());
+        assertNull(in.rows().get(0).priority());
+        assertEquals(1, in.skipped());
+        assertEquals(0, in.rows().get(1).priority());
+        // The same value in a file of schema 2 is still refused.
+        String same = json().replaceFirst("\"priority\": 3", "\"priority\": 7");
+        assertThrows(ResultsImport.Refused.class, () -> ResultsImport.parse(same, NOW));
+    }
+
+    @Test
+    void theImportReadsTheDomainCard() throws ResultsImport.Refused {
+        pro.hirdman.radar.model.DomainCard card = new pro.hirdman.radar.model.DomainCard(120L, 45L, "high", 612, 400);
+        String withCard = ResultsExport.json("example.com", List.of(found), h -> true, null, "0.3.0", NOW, card);
+        ResultsImport.Imported in = ResultsImport.parse(withCard, NOW);
+        assertEquals(card, in.card());
+        assertEquals("example.com", in.domain());
+        String odd = withCard.replace("\"emails\": 120", "\"emails\": \"many\"");
+        assertEquals(new pro.hirdman.radar.model.DomainCard(null, 45L, "high", 612, 400), ResultsImport.parse(odd, NOW).card());
+        assertNull(ResultsImport.parse(json(), NOW).card());
+    }
 }

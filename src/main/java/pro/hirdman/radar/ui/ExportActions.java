@@ -170,6 +170,12 @@ final class ExportActions {
             return;
         }
         ResultStore.Merged m = store.merge(in.rows());
+        // The file's card fills a domain that has none; a card from a scan here is newer than a file.
+        String cardDomain = in.domain();
+        DomainCard card = in.card();
+        if (cardDomain != null && card != null && store.card(cardDomain).isEmpty() && !store.domain(cardDomain).isEmpty()) {
+            store.card(cardDomain, card);
+        }
         log.info("Hirdman Radar: imported " + StatusText.count(in.rows().size(), "host") + " from " + path + ": " + m.added() + " new, "
                 + m.updated() + " updated, " + m.kept() + " kept" + (m.full() > 0 ? ", " + m.full() + " left out" : "")
                 + (in.skipped() > 0 ? "; skipped " + in.skipped() + ": " + skippedList(in) : ""));

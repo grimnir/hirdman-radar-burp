@@ -29,6 +29,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- After a domain scan the plugin asks the server once for the subdomain list
+  (no hosts of the hourly limit) so the Type column is filled for every row.
+- The domain card counts as checked only the hosts whose account check ran.
+- An import of a newer file keeps a row whose priority this version does not
+  know; the file's domain card is imported too when the domain has none.
 - The DB records of a domain's root row, read from a domain scan, count the
   whole domain with all its subdomains, while a check of a host counts the host
   alone. The row is marked: its DB records cell says so in a tooltip, and the

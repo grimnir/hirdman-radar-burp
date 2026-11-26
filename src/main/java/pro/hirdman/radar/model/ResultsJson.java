@@ -61,7 +61,7 @@ public final class ResultsJson {
 
     /** {@code wholeDomain} is written only when true. */
     private record SavedPrevious(int stealer, int work, int personal, long dbRecords, @Nullable String checkedAt,
-            @Nullable Boolean wholeDomain) {
+            @Nullable JsonElement wholeDomain) {
     }
 
     /**
@@ -72,7 +72,7 @@ public final class ResultsJson {
      */
     private record Row(String host, String domain, String status, int stealer, int work, int personal, long dbRecords,
             List<SavedFinding> findings, @Nullable String checkedAt, List<SavedSource> sources, @Nullable SavedLogin login,
-            @Nullable Boolean replayed, @Nullable SavedPrevious previous, @Nullable Boolean wholeDomain,
+            @Nullable Boolean replayed, @Nullable SavedPrevious previous, @Nullable JsonElement wholeDomain,
             @Nullable JsonElement priority) {
     }
 
@@ -111,7 +111,7 @@ public final class ResultsJson {
                     findings, r.checkedAt() == null ? null : r.checkedAt().toString(),
                     r.sources().stream().map(s -> new SavedSource(s.name(), s.date(), s.count())).toList(),
                     r.login() == null ? null : new SavedLogin(r.login().kind().name(), r.login().label(), r.login().path()),
-                    r.replayed() ? Boolean.TRUE : null, saved(r.previous()), r.wholeDomain() ? Boolean.TRUE : null,
+                    r.replayed() ? Boolean.TRUE : null, saved(r.previous()), r.wholeDomain() ? new JsonPrimitive(true) : null,
                     r.priority() == null ? null : new JsonPrimitive(r.priority())));
         }
         Header header = card == null || card.isEmpty() || hosts.isEmpty() ? new Header(null, null)
@@ -122,13 +122,13 @@ public final class ResultsJson {
 
     private static @Nullable SavedPrevious saved(HostResult.@Nullable Previous p) {
         return p == null ? null : new SavedPrevious(p.stealer(), p.work(), p.personal(), p.dbRecords(),
-                p.checkedAt() == null ? null : p.checkedAt().toString(), p.wholeDomain() ? Boolean.TRUE : null);
+                p.checkedAt() == null ? null : p.checkedAt().toString(), p.wholeDomain() ? new JsonPrimitive(true) : null);
     }
 
     private static HostResult.@Nullable Previous restored(@Nullable SavedPrevious p) {
         return p == null ? null
                 : new HostResult.Previous(p.stealer(), p.work(), p.personal(), p.dbRecords(), instant(p.checkedAt()),
-                        Boolean.TRUE.equals(p.wholeDomain()));
+                        truth(p.wholeDomain()));
     }
 
     private static List<BreachSource> restored(@Nullable List<SavedSource> sources) {
@@ -475,8 +475,13 @@ public final class ResultsJson {
                 .toList();
         return Optional.of(new HostResult(host.get(), domain.get(), status.get(), Math.max(0, r.stealer()),
                 Math.max(0, r.work()), Math.max(0, r.personal()), Math.max(0, r.dbRecords()), findings, instant(r.checkedAt()),
-                restored(r.sources()), login, Boolean.TRUE.equals(r.replayed()), previous, Boolean.TRUE.equals(r.wholeDomain()),
+                restored(r.sources()), login, Boolean.TRUE.equals(r.replayed()), previous, truth(r.wholeDomain()),
                 priority(r.priority())));
+    }
+
+    /** A saved flag: true only for a JSON true; anything else, from a later plugin or a damaged file, is false. */
+    private static boolean truth(@Nullable JsonElement e) {
+        return e instanceof JsonPrimitive p && p.isBoolean() && p.getAsBoolean();
     }
 
     /** The saved priority: a plain digit 0 to 3, anything else is no priority. */

@@ -1844,4 +1844,58 @@ class JobRunnerTest {
         assertEquals(JobState.CANCELLED, j.state());
         assertEquals(List.of(), radar.calls);
     }
+
+    @Test
+    void aScanWithoutALimitAsksOnceForThePrioritiesOfItsRows() {
+        radar.polls.add(page(3, true, rootCheck("example.com"), check("vpn.example.com", true), done(1, 0)));
+        radar.subdomains.add(new SubdomainList("example.com", List.of(new SubdomainList.Subdomain("vpn.example.com", 3)), List.of()));
+        Job j = domainJob();
+        run(j);
+        assertEquals(JobState.DONE, j.state());
+        assertEquals(3, store.host("vpn.example.com").orElseThrow().priority());
+        assertEquals(1, radar.calls.stream().filter(c -> c.startsWith("subdomains")).count());
+        assertTrue(store.host("vpn.example.com").orElseThrow().checked());
+    }
+
+    @Test
+    void aFailedPriorityListDoesNotFailTheScan() {
+        radar.polls.add(page(3, true, rootCheck("example.com"), check("vpn.example.com", true), done(1, 0)));
+        radar.subdomains.add(http(503, "", "Retry-After", "30"));
+        Job j = domainJob();
+        run(j);
+        assertEquals(JobState.DONE, j.state());
+        assertEquals("Done: 2 hosts, 0 with leaks", j.status());
+        assertNull(store.host("vpn.example.com").orElseThrow().priority());
+        assertTrue(events.stream().anyMatch(e -> e.contains("priority of the subdomains of example.com could not be asked")),
+                events.toString());
+        assertEquals(List.of(), pauses, "no waiting for a list nobody needs");
+    }
+
+    @Test
+    void aPrivateProjectTickedDuringTheScanSendsNoPriorityRequest() {
+        radar.polls.add(page(3, true, rootCheck("example.com"), check("vpn.example.com", true), done(1, 0)));
+        radar.subdomains.add(new SubdomainList("example.com", List.of(new SubdomainList.Subdomain("vpn.example.com", 3)), List.of()));
+        JobRunner.RunOptions open = options;
+        JobRunner.RunOptions closed = new JobRunner.RunOptions(URI.create("https://scan.hirdman.pro"), null, false, 5, true, true);
+        Job j = domainJob();
+        runner(() -> radar, (d, job) -> pauses.add(d),
+                () -> radar.calls.stream().anyMatch(c -> c.startsWith("poll")) ? closed : open).run(j, j.token());
+        assertEquals(JobState.DONE, j.state());
+        assertEquals(List.of(), radar.calls.stream().filter(c -> c.startsWith("subdomains")).toList());
+        assertNull(store.host("vpn.example.com").orElseThrow().priority());
+    }
+
+    @Test
+    void aSavedScanWhoseRowsAreAllNewerLeavesTheCardAlone() {
+        store.apply("example.com", new ServerEvent.Check(true, "example.com", 0, 0, 0, 0, 0, true, List.of()),
+                java.time.Instant.parse("2026-11-19T10:00:00Z"));
+        DomainCard mine = new DomainCard(1L, 2L, "low", 3, 3);
+        store.card("example.com", mine);
+        radar.latests.add(Optional.of(new SavedScan("example.com", "completed", "2026-11-18T09:12:40Z",
+                new ServerEvent.DbStats("example.com", 120L, 45L, 165L, "high"),
+                new ServerEvent.Check(true, "example.com", 0, 0, 100, 20, 0, true, List.of(), List.of(), null, true), List.of(), null,
+                new ServerEvent.Done(0, 0))));
+        run(savedJob());
+        assertEquals(mine, store.card("example.com").orElseThrow());
+    }
 }

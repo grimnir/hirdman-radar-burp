@@ -240,4 +240,23 @@ class ExportActionsTest {
         assertEquals(List.of(), said);
         assertEquals(List.of(), log.infos);
     }
+
+    @Test
+    void theDomainCardSurvivesExportAndImport(@TempDir Path dir) throws Exception {
+        pro.hirdman.radar.model.DomainCard card = new pro.hirdman.radar.model.DomainCard(120L, 45L, "high", 612, 400);
+        Path file = dir.resolve("card.json");
+        Files.writeString(file, pro.hirdman.radar.export.ResultsExport.json("example.com", List.of(
+                new HostResult("a.example.com", "example.com", HostStatus.CLEAN, 0, 0, 0, 0, List.of(), Instant.EPOCH)),
+                h -> true, null, "0.3.0", Instant.parse("2026-11-17T11:00:00Z"), card));
+        actions.openDialog = () -> Optional.of(file);
+        item("Import JSON...").doClick(0);
+        SwingUtilities.invokeAndWait(() -> { });
+        assertEquals(card, store.card("example.com").orElseThrow());
+        // A card from a scan here is newer than a file: the file does not replace it.
+        pro.hirdman.radar.model.DomainCard mine = new pro.hirdman.radar.model.DomainCard(1L, null, null, null, null);
+        store.card("example.com", mine);
+        item("Import JSON...").doClick(0);
+        SwingUtilities.invokeAndWait(() -> { });
+        assertEquals(mine, store.card("example.com").orElseThrow());
+    }
 }

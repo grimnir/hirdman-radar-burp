@@ -100,4 +100,18 @@ class WholeDomainRecordsTest {
     void aPreviousWithoutTheMethodIsHostCounts() {
         assertFalse(new Previous(1, 2, 3, 4, T1).wholeDomain());
     }
+
+    @Test
+    void aWholeDomainFlagOfAnotherShapeLoadsAsFalseAndKeepsTheRow() {
+        for (String bad : List.of("\"yes\"", "1", "[true]", "{\"a\":1}", "null")) {
+            String json = "{\"v\":3,\"header\":{},\"texts\":[],\"hosts\":[{\"host\":\"example.com\",\"domain\":\"example.com\","
+                    + "\"status\":\"CLEAN\",\"whole_domain\":" + bad + ",\"previous\":{\"checked_at\":\"2026-11-10T08:00:00Z\","
+                    + "\"whole_domain\":" + bad + "}}]}";
+            List<String> errors = new ArrayList<>();
+            HostResult r = ResultsJson.read(json, errors::add).host("example.com").orElseThrow();
+            assertFalse(r.wholeDomain(), bad);
+            assertFalse(r.previous().wholeDomain(), bad);
+            assertEquals(List.of(), errors, bad);
+        }
+    }
 }

@@ -25,6 +25,7 @@ import pro.hirdman.radar.api.Json;
 import pro.hirdman.radar.api.ServerEvent.BreachSource;
 import pro.hirdman.radar.api.ServerEvent.Finding;
 import pro.hirdman.radar.model.HostNames;
+import pro.hirdman.radar.model.DomainCard;
 import pro.hirdman.radar.model.HostResult;
 import pro.hirdman.radar.model.HostResult.Previous;
 import pro.hirdman.radar.model.HostStatus;
@@ -75,7 +76,12 @@ public final class ResultsImport {
      * The rows of a file in file order, and what a newer file had that this version skipped: {@code skipped} counts it
      * all, {@code notes} names the first {@link #MAX_NOTES}.
      */
-    public record Imported(List<HostResult> rows, List<String> notes, int skipped) {
+    public record Imported(List<HostResult> rows, List<String> notes, int skipped, @Nullable String domain,
+            @Nullable DomainCard card) {
+
+        public Imported(List<HostResult> rows, List<String> notes, int skipped) {
+            this(rows, notes, skipped, null, null);
+        }
     }
 
     private final Instant now;
@@ -152,7 +158,28 @@ public final class ResultsImport {
                 rows.add(row);
             }
         }
-        return new Imported(rows, List.copyOf(notes), skipped);
+        String domain = root.get("domain") instanceof JsonPrimitive d && d.isString()
+                ? HostNames.normalize(d.getAsString()).orElse(null) : null;
+        return new Imported(rows, List.copyOf(notes), skipped, domain, card(root));
+    }
+
+    /** The domain card of the file; a part that is not a plain count or text is left out. */
+    private static @Nullable DomainCard card(JsonObject root) {
+        if (!(root.get("domain_card") instanceof JsonObject c)) {
+            return null;
+        }
+        String risk = c.get("risk") instanceof JsonPrimitive r && r.isString() ? Json.oneLine(r.getAsString()) : null;
+        Long found = number(c.get("subdomains_found"));
+        Long checked = number(c.get("subdomains_checked"));
+        DomainCard card = new DomainCard(number(c.get("emails")), number(c.get("urls")), risk,
+                found == null ? null : (int) Math.min(found, Integer.MAX_VALUE),
+                checked == null ? null : (int) Math.min(checked, Integer.MAX_VALUE));
+        return card.isEmpty() ? null : card;
+    }
+
+    private static @Nullable Long number(@Nullable JsonElement e) {
+        return e instanceof JsonPrimitive p && p.isNumber() && p.getAsString().matches("\\d{1,15}") ? Long.valueOf(p.getAsString())
+                : null;
     }
 
     /** Strict JSON, one value and nothing after it; null when the text is not that. */
@@ -364,12 +391,20 @@ public final class ResultsImport {
     }
 
     /** The server's priority of a subdomain, 0 to 3, or null when the file has none. */
-    private static @Nullable Integer priority(JsonObject o, String at) throws Refused {
+    private @Nullable Integer priority(JsonObject o, String at) throws Refused {
         if (!present(o, "priority")) {
             return null;
         }
-        long p = count(o, "priority", at, HostResult.MAX_PRIORITY);
-        return (int) p;
+        try {
+            return (int) count(o, "priority", at, HostResult.MAX_PRIORITY);
+        } catch (Refused e) {
+            // A newer file may score hosts differently: that field is skipped, the row is kept.
+            if (!tolerant) {
+                throw e;
+            }
+            note(e.getMessage() + ", left out");
+            return null;
+        }
     }
 
     /** An optional true or false; absent counts as false. */

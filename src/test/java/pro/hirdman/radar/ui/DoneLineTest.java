@@ -68,6 +68,8 @@ class DoneLineTest {
         assertEquals(status, line.label.getText());
         assertTrue(line.freshButton.isVisible());
         assertEquals("Fresh check", line.freshButton.getText());
+        assertTrue(line.freshButton.getToolTipText().contains("Hosts checked in the last 24 h are not sent again"));
+        assertFalse(line.freshButton.getToolTipText().contains("\u2014"));
         line.freshButton.doClick(0);
         assertEquals(List.of("example.com"), asked);
     }

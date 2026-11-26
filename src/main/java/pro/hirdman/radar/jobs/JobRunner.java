@@ -425,7 +425,8 @@ public final class JobRunner {
             accept(c, check);
         }
         DomainCard card = DomainCard.of(scan.dbStats(), scan.summary(), scan.subdomainLimit());
-        if (!card.isEmpty()) {
+        // When every row here is newer than the saved scan, so is the card the rows came with.
+        if (!card.isEmpty() && newer < scan.checks().size()) {
             store.card(domain, card);
         }
         int leaks = (int) c.rows.values().stream().filter(HostResult::hasLeaks).count();
@@ -462,8 +463,27 @@ public final class JobRunner {
             String text = StatusText.largePerimeter(c.limit.count(), c.limit.discovered(), listRest(c, domain));
             event(c, "Hirdman Radar: large perimeter of " + domain + ": " + text);
             tail = ". Large perimeter: " + text;
+        } else {
+            listPriorities(c, domain);
         }
         finish(c, rescan && c.savedScan, tail);
+    }
+
+    /**
+     * One cached /subdomains call after a scan, for the priority of every row (Type column). It uses no hosts of the hourly
+     * limit; a failure, or a Private project ticked meanwhile, only leaves the rows without a priority.
+     */
+    private void listPriorities(Run c, String domain) throws Stop, InterruptedException {
+        checkCancelled(c);
+        if (offNow()) {
+            return;
+        }
+        try {
+            Listing found = under(domain, send(c, r -> r.subdomains(domain, false), null));
+            store.found(domain, found.hosts(), found.priorities());
+        } catch (ApiException e) {
+            event(c, "Hirdman Radar: the priority of the subdomains of " + domain + " could not be asked: " + e.getMessage());
+        }
     }
 
     /** Lists the subdomains a large scan left unchecked as "Not checked yet"; one try, a failure only logs. */

@@ -121,4 +121,12 @@ class DomainCardTest {
             assertEquals(1, s.all().size(), header);
         }
     }
+
+    @Test
+    void hostsTheAccountCheckCouldNotReachAreNotCounted() {
+        DomainCard c = DomainCard.of(null, new Done(400, 150), new SubdomainLimit(400, 612));
+        assertEquals("example.com: 612 subdomains found, 250 checked.", c.line("example.com"));
+        assertEquals("example.com: 12 subdomains found, 0 checked.", DomainCard.of(null, new Done(12, 99), null).line("example.com"));
+        assertEquals("example.com: 12 subdomains found, 9 checked.", DomainCard.of(null, new Done(12, 3), null).line("example.com"));
+    }
 }

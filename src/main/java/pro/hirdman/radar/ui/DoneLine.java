@@ -71,7 +71,9 @@ final class DoneLine {
                 label.setText(j.status());
                 freshDomain = j.domain();
                 freshButton.setText(StatusText.isNoSavedScan(j.status()) ? "Find and check" : "Fresh check");
-                freshButton.setToolTipText("Check " + j.domain() + " now. Sends the domain name to the radar server.");
+                freshButton.setToolTipText("Check " + j.domain() + " now. Sends the domain name to the radar server. Hosts checked in the"
+                        + " last 24 h are not sent again, so rows from a saved scan under a day old stay and only new or"
+                        + " failed subdomains are checked. Tick Rescan and use Find and check to scan again.");
                 freshButton.setVisible(true);
                 panel.setVisible(true);
             }

@@ -54,7 +54,7 @@ public sealed interface ServerEvent {
             @Nullable String risk) implements ServerEvent {
 
         /** The longest risk word kept: the server uses one short word. */
-        static final int MAX_RISK = 20;
+        public static final int MAX_RISK = 20;
 
         public DbStats {
             String r = Json.oneLine(risk);
