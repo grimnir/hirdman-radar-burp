@@ -12,6 +12,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import pro.hirdman.radar.api.ServerEvent.Check;
@@ -69,7 +71,13 @@ class ProjectStoreTest {
         }
         default -> Fakes.DEFAULT;
     });
-    final ProjectStore project = new ProjectStore(data, errors::add, this::error);
+    /** The store's clock, in nanoseconds. */
+    final AtomicLong nanos = new AtomicLong(1_000);
+    final ProjectStore project = new ProjectStore(data, errors::add, this::error, nanos::get);
+
+    void minutes(long m) {
+        nanos.addAndGet(java.time.Duration.ofMinutes(m).toNanos());
+    }
 
     @AfterEach
     void tearDown() {
@@ -415,5 +423,32 @@ class ProjectStoreTest {
     void periodIsThirtySeconds() {
         // A save writes only the domains that changed; finished jobs and unload save at once.
         assertEquals(30, ProjectStore.EVERY.toSeconds());
+    }
+
+    @Test
+    void aSaveThatKeepsFailingIsLoggedOnceThenEveryTenMinutesAndItsEndOnce() {
+        AtomicInteger changes = new AtomicInteger();
+        project.addStateListener(changes::incrementAndGet);
+        ResultStore s = project.load();
+        check(s, "example.com", "a.example.com");
+        writeFailure = new IllegalStateException("read-only project");
+        assertFalse(project.savingFails());
+        for (int i = 0; i < 12; i++) {
+            project.tick();
+            minutes(1);
+        }
+        assertTrue(project.savingFails());
+        assertEquals(List.of("Hirdman Radar: results could not be saved",
+                "Hirdman Radar: results could not be saved, still failing, 11 times"), errors);
+        assertEquals(1, causes.size(), "one stack, not one a tick");
+        int failing = changes.get();
+        writeFailure = null;
+        project.tick();
+        project.tick();
+        assertFalse(project.savingFails());
+        assertEquals("Hirdman Radar: results are saved again", errors.get(2));
+        assertEquals(3, errors.size());
+        assertEquals(failing + 1, changes.get(), "the tab hears that saving works again");
+        assertEquals(List.of(EXAMPLE), written);
     }
 }

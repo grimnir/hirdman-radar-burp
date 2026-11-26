@@ -13,6 +13,7 @@ import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.function.ToIntFunction;
+import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import pro.hirdman.radar.api.ConnectionSettings;
 import pro.hirdman.radar.api.Radar;
@@ -113,6 +114,7 @@ public final class HirdmanRadar implements BurpExtension {
                 createIssues, siteMap::addSelected, new BurpOrganizer(api)::send,
                 () -> BurpSiteMap.inScopeHosts(api.siteMap(), api.scope()::isInScope), settings::verifyTls, suiteFrame));
         tabRef.set(tab);
+        project.addStateListener(() -> SwingUtilities.invokeLater(() -> tab.showSaving(project.savingFails())));
         api.userInterface().registerSuiteTab("Hirdman Radar", tab);
         api.userInterface().registerContextMenuItemsProvider(new RadarMenu(queue, tab, suiteFrame, projectSwitch::off,
                 tab::reveal));
@@ -122,7 +124,8 @@ public final class HirdmanRadar implements BurpExtension {
 
         NewHostBatcher batcher = new NewHostBatcher(Duration.ofSeconds(60), Duration.ofHours(24),
                 store::lastChecked, () -> settings.snapshot().serverHost());
-        TrafficWatcher traffic = new TrafficWatcher(batcher, settings::watchTraffic, queue, log::logToError, new LoginWatch(store));
+        TrafficWatcher traffic = new TrafficWatcher(batcher, settings::watchTraffic, queue, log::logToError, log::logToError,
+                new LoginWatch(store));
         api.http().registerHttpHandler(traffic);
         api.proxy().registerResponseHandler(new ProxyHighlight(store, settings::highlightProxy, log::logToError));
         RadarPayloads.all(store::all, api.scope()::isInScope).forEach(api.intruder()::registerPayloadGeneratorProvider);

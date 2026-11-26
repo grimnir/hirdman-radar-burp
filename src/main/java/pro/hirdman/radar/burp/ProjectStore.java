@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
@@ -13,6 +14,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.function.LongSupplier;
 import org.jspecify.annotations.Nullable;
 import pro.hirdman.radar.Threads;
 import pro.hirdman.radar.model.HostResult;
@@ -50,12 +52,30 @@ public final class ProjectStore {
      */
     private final Map<String, String> moved = new ConcurrentHashMap<>();
     private @Nullable ScheduledExecutorService timer;
+    private final RepeatedFailure saveFailure;
+    private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
 
     /** {@code errors} takes notes about saved data, {@code failures} unexpected exceptions with their stack. */
     public ProjectStore(PersistedObject data, Consumer<String> errors, BiConsumer<String, Throwable> failures) {
+        this(data, errors, failures, System::nanoTime);
+    }
+
+    ProjectStore(PersistedObject data, Consumer<String> errors, BiConsumer<String, Throwable> failures, LongSupplier nanoTime) {
         this.data = data;
         this.errors = errors;
         this.failures = failures;
+        this.saveFailure = new RepeatedFailure("Hirdman Radar: results could not be saved",
+                "Hirdman Radar: results are saved again", errors, failures, nanoTime);
+    }
+
+    /** Hears when saving starts or stops failing; on the thread that saved. */
+    public void addStateListener(Runnable onChange) {
+        listeners.add(onChange);
+    }
+
+    /** Whether the last save failed: Burp would not write the project, so results are not kept there. */
+    public boolean savingFails() {
+        return saveFailure.failing();
     }
 
     /** Reads the saved results and watches them for changes from then on. Data it could not read is kept aside first. */
@@ -206,8 +226,9 @@ public final class ProjectStore {
                 }
             }
         }
-        if (failure != null) {
-            failures.accept("Hirdman Radar: results could not be saved", failure);
+        // Burp refusing every save (a read-only project, a full disk) would otherwise log a stack every 30 s.
+        if (failure != null ? saveFailure.failed(failure) : saveFailure.worked()) {
+            listeners.forEach(Runnable::run);
         }
     }
 }

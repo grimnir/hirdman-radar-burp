@@ -19,6 +19,7 @@ import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.LongSupplier;
 import org.jspecify.annotations.Nullable;
 import pro.hirdman.radar.Threads;
 import pro.hirdman.radar.jobs.Job;
@@ -48,22 +49,26 @@ public final class TrafficWatcher implements HttpHandler {
     private final Consumer<HttpResponseReceived> responses;
     private final Function<HttpRequestToBeSent, RequestToBeSentAction> passRequest;
     private final Function<HttpResponseReceived, ResponseReceivedAction> passResponse;
+    private final RepeatedFailure drainFailure;
     private @Nullable ScheduledExecutorService timer;
     private volatile @Nullable Job last;
 
     /**
-     * {@code enabled} is read at most once a second on the request path and at every drain. {@code responses} gets every
-     * response except the plugin's own, on Burp's threads, whatever {@code enabled} says: it only looks and sends nothing.
+     * {@code enabled} is read at most once a second on the request path and at every drain. {@code notes} takes log lines
+     * without a stack, {@code error} failures with theirs. {@code responses} gets every response except the plugin's own, on
+     * Burp's threads, whatever {@code enabled} says: it only looks and sends nothing.
      */
-    public TrafficWatcher(NewHostBatcher batcher, BooleanSupplier enabled, JobQueue queue, BiConsumer<String, Throwable> error,
-            Consumer<HttpResponseReceived> responses) {
-        this(batcher, enabled, queue, error, responses, RequestToBeSentAction::continueWith, ResponseReceivedAction::continueWith);
+    public TrafficWatcher(NewHostBatcher batcher, BooleanSupplier enabled, JobQueue queue, Consumer<String> notes,
+            BiConsumer<String, Throwable> error, Consumer<HttpResponseReceived> responses) {
+        this(batcher, enabled, queue, notes, error, responses, RequestToBeSentAction::continueWith,
+                ResponseReceivedAction::continueWith, System::nanoTime);
     }
 
-    /** The pass-through factories work only inside Burp, so tests hand in their own. */
-    TrafficWatcher(NewHostBatcher batcher, BooleanSupplier enabled, JobQueue queue, BiConsumer<String, Throwable> error,
-            Consumer<HttpResponseReceived> responses, Function<HttpRequestToBeSent, RequestToBeSentAction> passRequest,
-            Function<HttpResponseReceived, ResponseReceivedAction> passResponse) {
+    /** The pass-through factories work only inside Burp, so tests hand in their own, and a clock. */
+    TrafficWatcher(NewHostBatcher batcher, BooleanSupplier enabled, JobQueue queue, Consumer<String> notes,
+            BiConsumer<String, Throwable> error, Consumer<HttpResponseReceived> responses,
+            Function<HttpRequestToBeSent, RequestToBeSentAction> passRequest,
+            Function<HttpResponseReceived, ResponseReceivedAction> passResponse, LongSupplier nanoTime) {
         this.batcher = batcher;
         this.enabled = enabled;
         this.watching = new CachedFlag(enabled, SETTING_CACHE);
@@ -72,6 +77,8 @@ public final class TrafficWatcher implements HttpHandler {
         this.responses = responses;
         this.passRequest = passRequest;
         this.passResponse = passResponse;
+        this.drainFailure = new RepeatedFailure("Hirdman Radar: traffic check failed", "Hirdman Radar: traffic check works again",
+                notes, error, nanoTime);
     }
 
     @Override
@@ -141,13 +148,15 @@ public final class TrafficWatcher implements HttpHandler {
         return timer != null && !timer.isShutdown();
     }
 
-    /** One timer tick; an exception here would stop the timer for good, so it is logged instead. */
+    /** One timer tick; an exception here would stop the timer for good, so it is logged instead, quietly when it repeats. */
     void drainSafely(Instant now) {
         try {
             drainNow(now);
         } catch (RuntimeException e) {
-            error.accept("Hirdman Radar: traffic check failed", e);
+            drainFailure.failed(e);
+            return;
         }
+        drainFailure.worked();
     }
 
     void drainNow(Instant now) {

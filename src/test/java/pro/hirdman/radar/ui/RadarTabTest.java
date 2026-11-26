@@ -1070,4 +1070,15 @@ class RadarTabTest {
             hold.countDown();
         }
     }
+
+    @Test
+    void aFailingSaveShowsBesideTheServerLineUntilItWorksAgain() {
+        assertFalse(tab().savingWarning.isVisible());
+        tab().showSaving(true);
+        assertTrue(tab().savingWarning.isVisible());
+        assertEquals("Results are not being saved to the project", tab().savingWarning.getText());
+        assertSame(tab().server.tlsWarning.getParent(), tab().savingWarning.getParent(), "next to the server line");
+        tab().showSaving(false);
+        assertFalse(tab().savingWarning.isVisible());
+    }
 }

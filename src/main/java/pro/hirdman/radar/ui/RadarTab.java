@@ -10,6 +10,7 @@ import java.awt.CardLayout;
 import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
+import java.awt.Font;
 import java.awt.HeadlessException;
 import java.awt.Toolkit;
 import java.awt.datatransfer.StringSelection;
@@ -81,6 +82,7 @@ public final class RadarTab extends JPanel {
     /** The footer link: the site with source tags, so visits from Burp can be told apart. */
     static final String SITE_LINK = Link.tagged(SITE);
     static final String WORKING = "Results appear here as hosts are checked.";
+    static final String NOT_SAVED = "Results are not being saved to the project";
     static final String FIND_TIP = "List the subdomains of the domain without checking them. "
             + "Sends only the domain name to the radar server.";
     static final String CHECK_TIP = "Find the subdomains of the domain and check them for leaks. Sends the domain name to the "
@@ -147,6 +149,8 @@ public final class RadarTab extends JPanel {
     final WrapText emptyLabel = new WrapText(EMPTY);
     final JButton showAllButton = new JButton("Show all");
     final ServerStatus server;
+    /** Shown while Burp refuses to save the results: they are lost when Burp closes. */
+    final JLabel savingWarning = label(NOT_SAVED);
     final JCheckBox projectBox = new JCheckBox("Private project: send nothing to the radar server");
     final JLabel projectHelp = label("(?)");
     final JButton link = new Link("hirdman.pro");
@@ -435,6 +439,11 @@ public final class RadarTab extends JPanel {
         JPanel notes = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
         notes.add(server.releaseLink);
         notes.add(server.tlsWarning);
+        savingWarning.setFont(savingWarning.getFont().deriveFont(Font.BOLD));
+        savingWarning.setToolTipText("Burp did not take the last save of the results: the project file may be read-only or the "
+                + "disk full. Results checked since then are lost when Burp closes. Details are in the extension's Errors tab.");
+        savingWarning.setVisible(false);
+        notes.add(savingWarning);
         line.add(notes, BorderLayout.EAST);
         JPanel row = new JPanel(new BorderLayout(12, 0));
         row.add(line, BorderLayout.CENTER);
@@ -718,6 +727,11 @@ public final class RadarTab extends JPanel {
         } catch (HeadlessException | IllegalStateException e) {
             log.error("Hirdman Radar: the clipboard is not available: " + e);
         }
+    }
+
+    /** Whether saving results to the project fails; on the EDT. */
+    public void showSaving(boolean fails) {
+        savingWarning.setVisible(fails);
     }
 
     /** Called by the job queue from any thread. */

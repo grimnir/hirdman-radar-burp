@@ -71,16 +71,18 @@ class TrafficWatcherTest {
     NewHostBatcher batcher = new NewHostBatcher(Duration.ofSeconds(60), Duration.ofHours(24), h -> Optional.empty(),
             () -> "scan.hirdman.pro");
     TrafficWatcher watcher;
+    /** The watcher's clock for repeated failures, in nanoseconds. */
+    final java.util.concurrent.atomic.AtomicLong nanos = new java.util.concurrent.atomic.AtomicLong(1_000);
 
     TrafficWatcher watcher() {
         if (watcher == null) {
-            watcher = new TrafficWatcher(batcher, enabled::get, queue, this::error, r -> responses.accept(r), r -> {
+            watcher = new TrafficWatcher(batcher, enabled::get, queue, errors::add, this::error, r -> responses.accept(r), r -> {
                 passed.add(r);
                 return sent;
             }, r -> {
                 passed.add(r);
                 return received;
-            });
+            }, nanos::get);
         }
         return watcher;
     }
@@ -219,6 +221,30 @@ class TrafficWatcherTest {
         watcher().drainSafely(T0);
         assertEquals(List.of("Hirdman Radar: traffic check failed"), errors);
         assertEquals("store broke", causes.get(0).getMessage());
+    }
+
+    @Test
+    void aDrainThatKeepsFailingIsLoggedOnceThenEveryTenMinutesAndItsEndOnce() {
+        AtomicBoolean broken = new AtomicBoolean(true);
+        batcher = new NewHostBatcher(Duration.ofSeconds(60), Duration.ofHours(24), h -> {
+            if (broken.get()) {
+                throw new IllegalStateException("store broke");
+            }
+            return Optional.empty();
+        }, () -> "scan.hirdman.pro");
+        for (int i = 0; i < 11; i++) {
+            watcher().handleHttpRequestToBeSent(request("a.example.com", true, ToolType.PROXY));
+            watcher().drainSafely(T0.plusSeconds(60L * i));
+            nanos.addAndGet(Duration.ofMinutes(1).toNanos());
+        }
+        assertEquals(List.of("Hirdman Radar: traffic check failed",
+                "Hirdman Radar: traffic check failed, still failing, 11 times"), errors);
+        assertEquals(1, causes.size());
+        broken.set(false);
+        watcher().drainSafely(T0.plusSeconds(60L * 11));
+        watcher().drainSafely(T0.plusSeconds(60L * 12));
+        assertEquals("Hirdman Radar: traffic check works again", errors.get(2));
+        assertEquals(3, errors.size());
     }
 
     @Test

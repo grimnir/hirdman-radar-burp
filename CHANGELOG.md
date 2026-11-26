@@ -32,6 +32,12 @@ All notable changes to this project are documented here. The format follows
 - Saved results are read from the project as a stream instead of as one
   tree: a project with many results opens with a fraction of the memory it
   took before, and reading stops at the row limit.
+- When Burp does not accept a save of the results (a read-only project, a full
+  disk), the tab says "Results are not being saved to the project" next to the
+  server line until a save works again. The Errors tab gets the first failure
+  with its details, then one line every 10 minutes while it lasts, and one
+  line when saving works again, instead of a full error every 30 seconds. The
+  check of new hosts seen in traffic logs its failures the same way.
 - A release carries a software bill of materials (CycloneDX JSON) next to the
   jar, signed like the jar, and its notes are taken from this file.
 
