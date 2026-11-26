@@ -390,4 +390,111 @@ class ResultsJsonTest {
         assertTrue(ResultsJson.read(json, errors::add).all().isEmpty());
         assertEquals(List.of("Hirdman Radar: skipped 1 saved rows that could not be read"), errors);
     }
+
+    static final String ROW = "{\"host\":\"%s.example.com\",\"domain\":\"example.com\",\"status\":\"CLEAN\"}";
+
+    static String rows(int n) {
+        List<String> out = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            out.add(ROW.formatted("h" + i));
+        }
+        return String.join(",", out);
+    }
+
+    static List<String> hosts(ResultStore s) {
+        return s.all().stream().map(HostResult::host).toList();
+    }
+
+    @Test
+    void aBlockCutShortAddsNoRowAtAll() {
+        // Rows are kept until the whole block has been read: a cut block loads nothing, as before.
+        for (String cut : List.of("{\"v\":3,\"texts\":[],\"hosts\":[" + rows(3), "{\"v\":3,\"texts\":[],\"hosts\":[" + rows(3) + "]",
+                "{\"v\":3,\"texts\":[],\"hosts\":[" + rows(3) + ",{\"host\":\"x.exa", "{\"v\":3,\"texts\":[],\"hosts\":[" + rows(3) + "]} x")) {
+            List<String> errors = new ArrayList<>();
+            ResultStore s = new ResultStore();
+            s.found("other.org", List.of("a.other.org"));
+            ResultsJson.readInto(s, cut, errors::add);
+            assertEquals(List.of("a.other.org"), hosts(s), cut);
+            assertEquals(List.of("Hirdman Radar: saved results could not be read, starting empty"), errors, cut);
+        }
+    }
+
+    @Test
+    void readingStopsAtTheRowLimitWithoutReadingTheRest() {
+        // Past the limit nothing more is parsed, so even a broken tail is not reached.
+        String json = "{\"v\":3,\"texts\":[],\"hosts\":[" + rows(5) + ",{broken";
+        List<String> errors = new ArrayList<>();
+        ResultStore s = new ResultStore();
+        ResultsJson.readInto(s, json, errors::add, Integer.MAX_VALUE, 3);
+        assertEquals(List.of("h0.example.com", "h1.example.com", "h2.example.com"), hosts(s));
+        assertEquals(List.of("Hirdman Radar: the project holds more saved rows than the plugin loads (3), the rest were left out"),
+                errors);
+    }
+
+    @Test
+    void fieldsLoadInAnyOrder() {
+        String json = "{\"hosts\":[{\"host\":\"a.example.com\",\"domain\":\"example.com\",\"status\":\"CHECKED\","
+                + "\"findings\":[{\"kind\":\"stealer_logs\",\"name\":\"N\",\"background\":1}]},"
+                + "{\"host\":\"b.example.com\",\"domain\":\"example.com\",\"status\":\"QUEUED\"}],"
+                + "\"later\":{\"x\":[1,2]},\"texts\":[\"<p>a</p>\",\"<p>b</p>\"],\"header\":{},\"v\":3}";
+        List<String> errors = new ArrayList<>();
+        ResultStore s = ResultsJson.read(json, errors::add);
+        assertEquals(List.of("a.example.com", "b.example.com"), hosts(s));
+        assertEquals("<p>b</p>", s.host("a.example.com").orElseThrow().findings().get(0).background());
+        // Read as format 3 although "v" came last: the unknown status loads as Not checked yet.
+        assertEquals(HostStatus.FOUND, s.host("b.example.com").orElseThrow().status());
+        assertTrue(errors.isEmpty(), errors.toString());
+    }
+
+    @Test
+    void aVersionOrTextsAfterTheRowsReadThemAgain() {
+        // The plugin writes v, texts, hosts; a second "texts" after the rows is the one that counts, as in any JSON reader.
+        String json = "{\"v\":2,\"texts\":[\"old\"],\"hosts\":[{\"host\":\"a.example.com\",\"domain\":\"example.com\","
+                + "\"status\":\"CHECKED\",\"findings\":[{\"kind\":\"k\",\"name\":\"N\",\"background\":0}]},"
+                + "{\"host\":\"b.example.com\",\"domain\":\"example.com\",\"status\":\"QUEUED\"}],"
+                + "\"texts\":[\"new\"],\"v\":3}";
+        List<String> errors = new ArrayList<>();
+        ResultStore s = ResultsJson.read(json, errors::add);
+        assertEquals("new", s.host("a.example.com").orElseThrow().findings().get(0).background());
+        assertEquals(HostStatus.FOUND, s.host("b.example.com").orElseThrow().status());
+        assertTrue(errors.isEmpty(), errors.toString());
+    }
+
+    @Test
+    void theLastHostsListCounts() {
+        String json = "{\"v\":3,\"texts\":[],\"hosts\":[" + ROW.formatted("first") + "],\"hosts\":[" + ROW.formatted("last") + "]}";
+        assertEquals(List.of("last.example.com"), hosts(ResultsJson.read(json, e -> { })));
+        String notList = "{\"v\":3,\"texts\":[],\"hosts\":[" + ROW.formatted("first") + "],\"hosts\":5}";
+        List<String> errors = new ArrayList<>();
+        assertTrue(ResultsJson.read(notList, errors::add).all().isEmpty());
+        assertEquals(List.of("Hirdman Radar: saved results could not be read, starting empty"), errors);
+    }
+
+    @Test
+    void aNewerBlockIsNotReadWhereverItsVersionStands() {
+        for (String json : List.of("{\"v\":4,\"hosts\":[" + rows(2) + "]}", "{\"hosts\":[" + rows(2) + "],\"v\":4}")) {
+            List<String> errors = new ArrayList<>();
+            assertTrue(ResultsJson.read(json, errors::add).all().isEmpty(), json);
+            assertEquals(List.of("Hirdman Radar: saved results are from a newer plugin, starting empty"), errors, json);
+        }
+    }
+
+    @Test
+    void longTextsOutsideTheRowsDoNotMatter() {
+        String name = "n".repeat(ResultsJson.MAX_STRING + 1);
+        String json = "{\"v\":3,\"note\":\"" + name + "\",\"header\":{\"" + name + "\":1},\"hosts\":[" + rows(1) + "]}";
+        List<String> errors = new ArrayList<>();
+        assertEquals(List.of("h0.example.com"), hosts(ResultsJson.read(json, errors::add)));
+        assertTrue(errors.isEmpty(), errors.toString());
+    }
+
+    @Test
+    void aRowNestedTooDeeplyMakesTheBlockUnreadable() {
+        // The JSON reader stops at a nesting depth of 255, so a forged row cannot exhaust the stack.
+        String deep = "[".repeat(300) + "]".repeat(300);
+        String json = "{\"v\":3,\"texts\":[],\"hosts\":[" + rows(1) + ",{\"host\":\"a.example.com\",\"x\":" + deep + "}]}";
+        List<String> errors = new ArrayList<>();
+        assertTrue(ResultsJson.read(json, errors::add).all().isEmpty());
+        assertEquals(List.of("Hirdman Radar: saved results could not be read, starting empty"), errors);
+    }
 }

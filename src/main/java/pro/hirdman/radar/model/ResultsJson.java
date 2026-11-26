@@ -2,9 +2,16 @@ package pro.hirdman.radar.model;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
+import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
+import com.google.gson.Strictness;
+import com.google.gson.stream.JsonReader;
+import com.google.gson.stream.JsonToken;
+import com.google.gson.stream.MalformedJsonException;
+import java.io.IOException;
+import java.io.StringReader;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
@@ -133,70 +140,212 @@ public final class ResultsJson {
             errors.accept("Hirdman Radar: saved results are too large to load (" + json.length() + " characters), starting empty");
             return;
         }
-        JsonObject root = object(json);
-        if (root == null) {
+        Block block = new Block(maxRows - store.size());
+        try {
+            block.read(json);
+        } catch (IOException | RuntimeException e) {
             errors.accept(UNREADABLE);
             return;
         }
-        int version = index(root.get("v"));
-        if (version > VERSION) {
+        if (block.version > VERSION) {
             errors.accept(NEWER);
             return;
         }
-        if (version < 1 || !(root.get("hosts") instanceof JsonArray rows)) {
+        if (block.version < 1 || !block.hostsArray) {
             errors.accept(UNREADABLE);
             return;
         }
-        List<String> texts = root.get("texts") instanceof JsonArray a
-                ? a.asList().stream().map(e -> e instanceof JsonPrimitive p && p.isString() && p.getAsString().length() <= MAX_STRING
-                        ? p.getAsString() : null).toList()
-                : List.of();
-        int skipped = 0;
-        int room = maxRows - store.size();
-        boolean full = false;
-        for (JsonElement el : rows) {
-            Optional<HostResult> row = tooLong(el) ? Optional.empty() : row(el, texts, version >= 3);
-            if (row.isEmpty()) {
-                skipped++;
-            } else if (room <= 0) {
-                full = true;
-                break;
-            } else {
-                store.put(row.get());
-                room--;
-            }
+        block.rows.forEach(store::put);
+        if (block.skipped > 0) {
+            errors.accept("Hirdman Radar: skipped " + block.skipped + " saved rows that could not be read");
         }
-        if (skipped > 0) {
-            errors.accept("Hirdman Radar: skipped " + skipped + " saved rows that could not be read");
-        }
-        if (full) {
+        if (block.full) {
             errors.accept("Hirdman Radar: the project holds more saved rows than the plugin loads (" + maxRows
                     + "), the rest were left out");
         }
     }
 
-    /** Whether any string in the saved row is longer than {@link #MAX_STRING}. */
-    private static boolean tooLong(JsonElement el) {
-        if (el instanceof JsonPrimitive p) {
-            return p.isString() && p.getAsString().length() > MAX_STRING;
+    /**
+     * One saved block, read as a stream: the text is never held as a tree, only one row at a time. The plugin writes v,
+     * texts, hosts in that order and its rows are read in one pass; rows that come before their version or texts are read in
+     * a second pass. Rows are kept until the whole block has been read, so a broken block adds none. Reading stops at the
+     * row limit.
+     */
+    private static final class Block {
+
+        private final int room;
+        int version = -1;
+        private @Nullable List<String> texts;
+        /** How many "hosts" keys the block has; the last one counts, as in any JSON reader. */
+        private int hostsKeys;
+        boolean hostsArray;
+        /** Whether {@link #rows} came from the last hosts list, with the version and texts that are final. */
+        private boolean rowsRead;
+        final List<HostResult> rows = new ArrayList<>();
+        int skipped;
+        boolean full;
+
+        Block(int room) {
+            this.room = room;
         }
-        if (el instanceof JsonArray a) {
-            return a.asList().stream().anyMatch(ResultsJson::tooLong);
+
+        void read(String json) throws IOException {
+            JsonReader in = reader(json);
+            if (in.peek() != JsonToken.BEGIN_OBJECT) {
+                throw new MalformedJsonException("not an object");
+            }
+            in.beginObject();
+            while (in.hasNext()) {
+                String name = in.nextName();
+                switch (name) {
+                    case "v" -> {
+                        version = in.peek() == JsonToken.NUMBER ? index(in.nextString()) : skip(in);
+                        rowsRead = false;
+                    }
+                    case "texts" -> {
+                        texts = texts(in);
+                        rowsRead = false;
+                    }
+                    case "hosts" -> {
+                        hostsKeys++;
+                        hostsArray = in.peek() == JsonToken.BEGIN_ARRAY;
+                        rowsRead = hostsArray && readable() && texts != null;
+                        if (rowsRead) {
+                            readRows(in);
+                            if (full) {
+                                return;
+                            }
+                        } else {
+                            in.skipValue();
+                        }
+                    }
+                    default -> in.skipValue();
+                }
+            }
+            in.endObject();
+            if (in.peek() != JsonToken.END_DOCUMENT) {
+                throw new MalformedJsonException("more after the block");
+            }
+            if (!rowsRead && hostsArray && readable()) {
+                again(json);
+            }
         }
-        return el instanceof JsonObject o && o.entrySet().stream()
-                .anyMatch(e -> e.getKey().length() > MAX_STRING || tooLong(e.getValue()));
+
+        private boolean readable() {
+            return version >= 1 && version <= VERSION;
+        }
+
+        /** The second pass: straight to the last hosts list, now that the version and texts are known. */
+        private void again(String json) throws IOException {
+            JsonReader in = reader(json);
+            in.beginObject();
+            int seen = 0;
+            while (in.hasNext()) {
+                if (in.nextName().equals("hosts") && ++seen == hostsKeys) {
+                    readRows(in);
+                    return;
+                }
+                in.skipValue();
+            }
+        }
+
+        private void readRows(JsonReader in) throws IOException {
+            rows.clear();
+            skipped = 0;
+            List<String> known = texts == null ? List.of() : texts;
+            in.beginArray();
+            while (in.hasNext()) {
+                boolean[] tooLong = {false};
+                JsonElement el = element(in, tooLong);
+                Optional<HostResult> row = tooLong[0] ? Optional.empty() : row(el, known, version >= 3);
+                if (row.isEmpty()) {
+                    skipped++;
+                } else if (rows.size() >= room) {
+                    full = true;
+                    return;
+                } else {
+                    rows.add(row.get());
+                }
+            }
+            in.endArray();
+        }
+    }
+
+    /** Lenient on purpose: the plugin wrote this data itself, and a soft reader keeps older data loading. */
+    private static JsonReader reader(String json) {
+        JsonReader in = new JsonReader(new StringReader(json));
+        in.setStrictness(Strictness.LENIENT);
+        return in;
+    }
+
+    private static int skip(JsonReader in) throws IOException {
+        in.skipValue();
+        return -1;
+    }
+
+    /** The shared texts; one past {@link #MAX_STRING}, or not a string, is no text. */
+    private static List<String> texts(JsonReader in) throws IOException {
+        if (in.peek() != JsonToken.BEGIN_ARRAY) {
+            in.skipValue();
+            return List.of();
+        }
+        List<String> out = new ArrayList<>();
+        in.beginArray();
+        while (in.hasNext()) {
+            if (in.peek() == JsonToken.STRING) {
+                String s = in.nextString();
+                out.add(s.length() <= MAX_STRING ? s : null);
+            } else {
+                in.skipValue();
+                out.add(null);
+            }
+        }
+        in.endArray();
+        return out;
     }
 
     /**
-     * The top-level JSON object, or null for anything else. Read leniently on purpose: the plugin wrote this data itself, and
-     * a soft reader keeps older data loading. The import of a file from anyone is strict ({@link pro.hirdman.radar.export.ResultsImport}).
+     * One value as a small tree. A string or name longer than {@link #MAX_STRING} sets {@code tooLong[0]}, and the rest of the
+     * value is then skipped unread. The reader's nesting limit bounds the depth.
      */
-    private static @Nullable JsonObject object(String json) {
-        try {
-            return JsonParser.parseString(json) instanceof JsonObject o ? o : null;
-        } catch (RuntimeException e) {
-            return null;
+    private static JsonElement element(JsonReader in, boolean[] tooLong) throws IOException {
+        if (tooLong[0]) {
+            in.skipValue();
+            return JsonNull.INSTANCE;
         }
+        return switch (in.peek()) {
+            case BEGIN_ARRAY -> array(in, tooLong);
+            case BEGIN_OBJECT -> object(in, tooLong);
+            case STRING -> {
+                String s = in.nextString();
+                tooLong[0] = s.length() > MAX_STRING;
+                yield new JsonPrimitive(s);
+            }
+            // A number keeps its text as written, so "1E0" is no plain index.
+            default -> JsonParser.parseReader(in);
+        };
+    }
+
+    private static JsonArray array(JsonReader in, boolean[] tooLong) throws IOException {
+        JsonArray a = new JsonArray();
+        in.beginArray();
+        while (in.hasNext()) {
+            a.add(element(in, tooLong));
+        }
+        in.endArray();
+        return a;
+    }
+
+    private static JsonObject object(JsonReader in, boolean[] tooLong) throws IOException {
+        JsonObject o = new JsonObject();
+        in.beginObject();
+        while (in.hasNext()) {
+            String name = in.nextName();
+            tooLong[0] |= name.length() > MAX_STRING;
+            o.add(name, element(in, tooLong));
+        }
+        in.endObject();
+        return o;
     }
 
     /** {@code tolerant}: an unknown status loads as {@link HostStatus#FOUND} instead of losing the row. */
@@ -237,8 +386,11 @@ public final class ResultsJson {
 
     /** A version or a text number: plain digits only, so exponents, fractions and huge values give -1. */
     private static int index(@Nullable JsonElement e) {
-        return e instanceof JsonPrimitive p && p.isNumber() && p.getAsString().matches("\\d{1,9}")
-                ? Integer.parseInt(p.getAsString()) : -1;
+        return e instanceof JsonPrimitive p && p.isNumber() ? index(p.getAsString()) : -1;
+    }
+
+    private static int index(String number) {
+        return number.matches("\\d{1,9}") ? Integer.parseInt(number) : -1;
     }
 
     /** The text itself (version 1) or its number in {@code texts}; anything else is no text. */

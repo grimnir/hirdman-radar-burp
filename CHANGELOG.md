@@ -29,6 +29,9 @@ All notable changes to this project are documented here. The format follows
   infostealer, subdomain and credentials.
 - Four settings have shorter names, with the explanation moved into their
   descriptions. The names are final from now on.
+- Saved results are read from the project as a stream instead of as one
+  tree: a project with many results opens with a fraction of the memory it
+  took before, and reading stops at the row limit.
 - A release carries a software bill of materials (CycloneDX JSON) next to the
   jar, signed like the jar, and its notes are taken from this file.
 
