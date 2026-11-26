@@ -29,13 +29,17 @@ public final class BodyReader {
             return new String(body, StandardCharsets.UTF_8);
         }
         if (!encoding.equals("gzip")) {
-            throw new Transport.Unreadable("answer compressed with " + named + ", which was not asked for");
+            throw new Transport.Unreadable("answer compressed with " + (named.length() > 64 ? named.substring(0, 64) : named) + ", which was not asked for");
+        }
+        if (body.length < 2 || body[0] != 0x1f || body[1] != (byte) 0x8b) {
+            // Burp may have inflated the answer and kept the header; a damaged real gzip still has the magic bytes.
+            return new String(body, StandardCharsets.UTF_8);
         }
         return new String(inflate(body), StandardCharsets.UTF_8);
     }
 
     private static byte[] inflate(byte[] gzip) throws IOException {
-        ByteArrayOutputStream out = new ByteArrayOutputStream(Math.min(gzip.length * 8, Transport.MAX_BODY));
+        ByteArrayOutputStream out = new ByteArrayOutputStream(Math.min(gzip.length * 4, 1 << 20));
         byte[] buffer = new byte[16 * 1024];
         try (InputStream in = new GZIPInputStream(new ByteArrayInputStream(gzip))) {
             int n;

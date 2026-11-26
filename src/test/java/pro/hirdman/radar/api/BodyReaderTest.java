@@ -65,8 +65,24 @@ public class BodyReaderTest {
     }
 
     @Test
-    void notGzipAtAllIsUnreadable() {
-        assertThrows(Transport.Unreadable.class, () -> BodyReader.read("{}".getBytes(StandardCharsets.UTF_8), "gzip"));
+    void aBodyBurpAlreadyInflatedIsPlainEvenWithTheGzipHeader() throws IOException {
+        // No gzip magic bytes: the header is stale, the bytes are the document.
+        assertEquals("{}", BodyReader.read("{}".getBytes(StandardCharsets.UTF_8), "gzip"));
+        assertEquals("{", BodyReader.read("{".getBytes(StandardCharsets.UTF_8), "gzip"));
+    }
+
+    @Test
+    void aDamagedGzipBodyWithTheMagicBytesIsStillUnreadable() {
+        byte[] damaged = {0x1f, (byte) 0x8b, 8, 0, 1, 2, 3};
+        assertThrows(Transport.Unreadable.class, () -> BodyReader.read(damaged, "gzip"));
+    }
+
+    @Test
+    void aLongEncodingNameIsCutInTheMessage() {
+        String long64 = "x".repeat(500);
+        Transport.Unreadable e = assertThrows(Transport.Unreadable.class,
+                () -> BodyReader.read("{}".getBytes(StandardCharsets.UTF_8), long64));
+        assertEquals("answer compressed with " + "x".repeat(64) + ", which was not asked for", e.getMessage());
     }
 
     @Test

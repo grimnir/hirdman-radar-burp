@@ -87,6 +87,8 @@ public sealed interface ServerEvent {
             }
         }
 
+        // BreachSource names are outside this count: at most 10 per row, one line of 300 characters each, and the
+        // page they come in is held to 8 MB.
         /** Characters of the texts this check will keep: the findings that survive one per kind. */
         public long textChars() {
             return Finding.onePerKind(findings).stream().mapToLong(Finding::chars).sum();

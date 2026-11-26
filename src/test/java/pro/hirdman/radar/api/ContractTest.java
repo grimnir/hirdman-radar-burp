@@ -2,7 +2,9 @@ package pro.hirdman.radar.api;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.google.gson.JsonArray;
@@ -15,6 +17,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -73,6 +76,28 @@ class ContractTest {
         };
     }
 
+    /** What must not depend on an optional field: the parse with the optional values left out. */
+    static Object shape(Object parsed) {
+        if (parsed instanceof Optional<?> o) {
+            return o.map(ContractTest::shape).orElse("DROPPED");
+        }
+        if (parsed instanceof ServerEvent.Check c) {
+            return List.of(c.root(), c.domain(), c.hcCorpFound(), c.hcOriginFound(), c.dbEmailCount(), c.dbUrlCount(),
+                    c.stealerCount(), c.checked(), c.breachSources(),
+                    c.findings().stream().map(f -> List.of(String.valueOf(f.kind()), String.valueOf(f.severity()),
+                            String.valueOf(f.name()), String.valueOf(f.detail()), String.valueOf(f.background()),
+                            String.valueOf(f.remediation()))).toList());
+        }
+        if (parsed instanceof Meta m) {
+            return List.of(m.apiVersion(), m.minPluginVersion(), m.keyName(), m.limits().maxHosts(), m.limits().hostsPerSec(),
+                    m.limits().hostsPerHour(), m.notes().database(), m.notes().coverage(), m.notes().countsOnly());
+        }
+        if (parsed instanceof List<?> l) {
+            return l.stream().map(ContractTest::shape).toList();
+        }
+        return parsed;
+    }
+
     static JsonElement copy(JsonElement e) {
         return e.deepCopy();
     }
@@ -125,7 +150,9 @@ class ContractTest {
         Map<String, JsonObject> all = fixtures();
         assertEquals(5, all.size(), "examples in " + DIR + ": " + all.keySet());
         for (Map.Entry<String, JsonObject> f : all.entrySet()) {
-            assertNotNull(parse(f.getKey(), f.getValue()), f.getKey());
+            Object parsed = parse(f.getKey(), f.getValue());
+            assertNotNull(parsed, f.getKey());
+            assertNotEquals("DROPPED", shape(parsed), f.getKey() + " was dropped");
         }
     }
 
@@ -143,6 +170,18 @@ class ContractTest {
         assertFalse(check.wasReplayed());
         assertEquals(4, check.stealerCount());
         assertEquals("stealer_logs", check.findings().get(0).kind());
+        JobPage page = new RadarClient(ConnectionSettings.of("https://scan.hirdman.pro"),
+                (m, u, h, b, t) -> new Reply(200, Map.of(), all.get("get-api-v1-jobs-id-after-n").toString()))
+                .poll("j1", 0);
+        assertEquals(2, page.next());
+        assertFalse(page.done());
+        assertEquals(List.of("queued", "scan_started"), page.events().stream().map(JobEvent::event).toList());
+        assertEquals(new ServerEvent.Queued(1, 40), ServerEvent.parse(page.events().get(0)).orElseThrow());
+        assertEquals(new ServerEvent.ScanStarted(null, false), ServerEvent.parse(page.events().get(1)).orElseThrow());
+        SubdomainList list = (SubdomainList) parse("get-api-v1-subdomains-domain-x-rescan-true",
+                all.get("get-api-v1-subdomains-domain-x-rescan-true"));
+        assertEquals(new SubdomainList("example.com", List.of(new SubdomainList.Subdomain("vpn.example.com", 3),
+                new SubdomainList.Subdomain("blog.example.com", 0)), List.of("crtsh")), list);
         assertEquals(List.of(ApiException.Kind.HTTP, 429, "hourly limit without a key: 300 hosts per hour"),
                 parse("errors-and-retries", all.get("errors-and-retries")));
     }
@@ -165,6 +204,7 @@ class ContractTest {
     void everyOptionalFieldMayBeMissingOneAtATime() throws Exception {
         Set<String> seen = new TreeSet<>();
         for (Map.Entry<String, JsonObject> f : fixtures().entrySet()) {
+            Object baseline = parse(f.getKey(), f.getValue());
             List<JsonObject> holders = new ArrayList<>();
             holders(f.getValue(), holders);
             for (int h = 0; h < holders.size(); h++) {
@@ -177,12 +217,30 @@ class ContractTest {
                     List<JsonObject> copies = new ArrayList<>();
                     holders(cut, copies);
                     copies.get(h).remove(field);
-                    assertNotNull(parse(f.getKey(), cut), f.getKey() + " without " + field);
+                    Object without = parse(f.getKey(), cut);
+                    assertEquals(shape(baseline), shape(without), f.getKey() + " without " + field);
+                    effect(field, without);
                 }
             }
         }
         // A field no example holds would pass without a check.
         assertEquals(new TreeSet<>(OPTIONAL), seen);
+    }
+
+    /** A missing optional field reads as "not sent", not as zero or as a broken event. */
+    static void effect(String field, Object parsed) {
+        Instant now = Instant.parse("2026-11-26T00:00:00Z");
+        switch (field) {
+            case "hosts_left" -> assertNull(((Meta) parsed).limits().hostsLeft());
+            case "announcement" -> assertNull(((Meta) parsed).notes().announcement());
+            case "latest_plugin_version" -> assertNull(((Meta) parsed).latestPluginVersion());
+            case "release_url" -> assertNull(((Meta) parsed).releaseUrl());
+            case "replayed" -> assertFalse(((ServerEvent.Check) ((Optional<?>) parsed).orElseThrow()).wasReplayed());
+            case "scanned_at" -> assertEquals(now,
+                    ((ServerEvent.Check) ((Optional<?>) parsed).orElseThrow()).checkedAt(now));
+            case "review" -> assertNull(((ServerEvent.Check) ((Optional<?>) parsed).orElseThrow()).findings().get(0).review());
+            default -> { }
+        }
     }
 
     @Test
