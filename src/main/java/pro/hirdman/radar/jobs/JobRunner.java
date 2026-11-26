@@ -628,15 +628,19 @@ public final class JobRunner {
         }
     }
 
-    /** Runs one call off the worker thread and waits for it; a cancel or an interrupt stops the wait at once. */
+    /**
+     * Runs one call off the worker thread and waits for it; a cancel or an interrupt stops the wait at once. A call
+     * with {@code lateAnswer} is left to finish instead of being interrupted, so its answer is not lost.
+     */
     private <T> T send(Run c, ApiCall<T> call, @Nullable Consumer<T> lateAnswer)
             throws ApiException, Stop, InterruptedException {
         Radar r = c.radar;
         AtomicBoolean abandoned = new AtomicBoolean();
+        @Nullable Consumer<T> late = lateAnswer == null ? null : once(lateAnswer);
         FutureTask<T> task = new FutureTask<>(() -> {
             T value = call.call(r);
-            if (abandoned.get() && lateAnswer != null) {
-                lateAnswer.accept(value);
+            if (abandoned.get() && late != null) {
+                late.accept(value);
             }
             return value;
         });
@@ -647,13 +651,13 @@ public final class JobRunner {
                     return task.get(CANCEL_CHECK.toNanos(), TimeUnit.NANOSECONDS);
                 } catch (TimeoutException e) {
                     if (c.token.cancelled()) {
-                        abandon(task, abandoned, lateAnswer);
+                        abandon(task, abandoned, late);
                         throw new Stop();
                     }
                 }
             }
         } catch (InterruptedException e) {
-            abandon(task, abandoned, lateAnswer);
+            abandon(task, abandoned, late);
             throw e;
         } catch (ExecutionException e) {
             Throwable cause = e.getCause();
@@ -670,10 +674,14 @@ public final class JobRunner {
         }
     }
 
-    /** Stops waiting for a call; an answer that has just come is still handed to {@code lateAnswer}. */
+    /**
+     * Stops waiting for a call; an answer that has just come is still handed to {@code lateAnswer}. Such a call is
+     * not interrupted: Burp's stack may end an interrupted request with an error, and the answer would be lost. It
+     * comes within the request timeout. Unload still interrupts it, through {@link #close}.
+     */
     private static <T> void abandon(FutureTask<T> task, AtomicBoolean abandoned, @Nullable Consumer<T> lateAnswer) {
         abandoned.set(true);
-        if (task.cancel(true) || lateAnswer == null) {
+        if (task.cancel(lateAnswer == null) || lateAnswer == null) {
             return;
         }
         try {
@@ -681,6 +689,16 @@ public final class JobRunner {
         } catch (ExecutionException | CancellationException | InterruptedException e) {
             // No answer to hand over; get() on a finished task never waits.
         }
+    }
+
+    /** The answer reaches {@code to} once, whichever of the call and the cancel hands it over. */
+    private static <T> Consumer<T> once(Consumer<T> to) {
+        AtomicBoolean given = new AtomicBoolean();
+        return value -> {
+            if (given.compareAndSet(false, true)) {
+                to.accept(value);
+            }
+        };
     }
 
     private void retryOrFail(Run c, ApiException e, boolean poll) throws Stop, InterruptedException {

@@ -1282,4 +1282,46 @@ class JobRunnerTest {
         JobQueueTest.waitUntil(() -> radar.deleted.contains("j9"));
         r.close();
     }
+
+    @Test
+    void aCancelDuringTheStartLetsTheAnswerComeAndDeletesTheJob() throws Exception {
+        // Burp's stack may answer an interrupt with an IOException: the start must not be interrupted, or the id of a
+        // job the server already made is lost and the job keeps a slot and spends the hourly limit.
+        java.util.concurrent.CountDownLatch inStart = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch answer = new java.util.concurrent.CountDownLatch(1);
+        List<String> sent = new CopyOnWriteArrayList<>();
+        pro.hirdman.radar.api.Transport transport = (method, url, headers, body, timeout) -> {
+            sent.add(method + " " + url.getPath());
+            if (url.getPath().endsWith("/meta")) {
+                return new pro.hirdman.radar.api.Reply(200, java.util.Map.of(), "{\"api_version\":1,\"min_plugin_version\":"
+                        + "\"0.1.0\",\"key_name\":\"anonymous\",\"limits\":{\"max_hosts\":50,\"hosts_per_sec\":1.5,"
+                        + "\"hosts_per_hour\":300},\"notes\":{\"database\":\"d\",\"coverage\":\"c\",\"counts_only\":\"o\"}}");
+            }
+            if (method.equals("POST")) {
+                inStart.countDown();
+                try {
+                    answer.await();
+                } catch (InterruptedException e) {
+                    throw new java.io.IOException("interrupted");
+                }
+                return new pro.hirdman.radar.api.Reply(202, java.util.Map.of(), "{\"job_id\":\"j9\"}");
+            }
+            return new pro.hirdman.radar.api.Reply(204, java.util.Map.of(), "");
+        };
+        Radar client = new pro.hirdman.radar.api.RadarClient(
+                new pro.hirdman.radar.api.ConnectionSettings(URI.create("https://scan.hirdman.pro")), transport);
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newCachedThreadPool();
+        JobRunner r = new JobRunner(server -> client, store, gate, (d, job) -> { }, () -> options, events::add,
+                errors::add, () -> 0.5, clock::get, pool);
+        Job j = domainJob();
+        Thread worker = new Thread(() -> r.run(j, j.token()));
+        worker.start();
+        assertTrue(inStart.await(5, java.util.concurrent.TimeUnit.SECONDS));
+        j.markCancelled(false);
+        worker.join(5000);
+        assertTrue(!worker.isAlive(), "the cancel does not wait for the answer");
+        answer.countDown();
+        JobQueueTest.waitUntil(() -> sent.contains("DELETE /api/v1/jobs/j9"));
+        r.close();
+    }
 }

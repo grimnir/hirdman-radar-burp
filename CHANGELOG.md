@@ -58,6 +58,13 @@ All notable changes to this project are documented here. The format follows
   start before checks of new hosts seen in traffic and re-checks that were
   queued earlier. A waiting job says which job it waits for.
 
+### Fixed
+
+- Cancelling a job while its server job is being created no longer leaves
+  that server job running: the plugin waits for its id in the background and
+  deletes it, so it does not keep checking hosts of the hourly limit or hold
+  one of the two job slots of your address for up to a minute.
+
 ### Upgrading
 
 - These settings were renamed, so their values return to the defaults:
