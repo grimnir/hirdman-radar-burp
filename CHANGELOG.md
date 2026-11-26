@@ -62,6 +62,10 @@ All notable changes to this project are documented here. The format follows
   starts ("Retry at 14:05"), instead of a time left that was set once and went
   stale. After the computer slept, such a wait ends as soon as its time has
   passed, instead of waiting out the rest.
+- After a quiet spell, the first result of a running check shows up to 2
+  seconds sooner: the plugin no longer pauses after an empty page the server
+  held open, only after a page with results (as the API asks) or an empty
+  page that came back at once.
 
 ### Fixed
 

@@ -521,6 +521,69 @@ class JobRunnerTest {
         assertEquals(List.of(0, 0), radar.pollAfters);
     }
 
+    /** The radar, with every poll taking {@code took} by the test clock, as a long poll the server holds. */
+    Radar pollsTaking(Duration took) {
+        return new Radar() {
+            @Override
+            public Meta meta() throws ApiException {
+                return radar.meta();
+            }
+
+            @Override
+            public SubdomainList subdomains(String domain, boolean rescan) throws ApiException {
+                return radar.subdomains(domain, rescan);
+            }
+
+            @Override
+            public String startJob(JobRequest request) throws ApiException {
+                return radar.startJob(request);
+            }
+
+            @Override
+            public JobPage poll(String jobId, int after) throws ApiException {
+                clock.addAndGet(took.toNanos());
+                return radar.poll(jobId, after);
+            }
+
+            @Override
+            public void deleteJob(String jobId, Duration timeout) throws ApiException {
+                radar.deleteJob(jobId, timeout);
+            }
+        };
+    }
+
+    @Test
+    void anEmptyPageTheServerHeldIsFollowedByTheNextPollAtOnce() {
+        // The server holds an empty page up to 20 s; the 2 s pause is owed only after a page with events.
+        radar.polls.add(page(0, false));
+        radar.polls.add(page(0, false));
+        radar.polls.add(page(2, true, rootCheck("example.com"), done(0, 0)));
+        Job j = domainJob();
+        runner(() -> pollsTaking(Duration.ofSeconds(20))).run(j, j.token());
+        assertEquals(JobState.DONE, j.state(), j.status());
+        assertEquals(List.of(), pauses);
+        assertEquals(List.of(0, 0, 0), radar.pollAfters);
+    }
+
+    @Test
+    void aPageWithEventsIsFollowedByAPauseHoweverLongItTook() {
+        radar.polls.add(page(1, false, started()));
+        radar.polls.add(page(0, false));
+        radar.polls.add(page(2, true, rootCheck("example.com"), done(0, 0)));
+        Job j = domainJob();
+        runner(() -> pollsTaking(Duration.ofSeconds(5))).run(j, j.token());
+        assertEquals(List.of(JobRunner.POLL_PAUSE), pauses);
+    }
+
+    @Test
+    void anEmptyPageAnsweredInUnderASecondIsFollowedByAPause() {
+        radar.polls.add(page(0, false));
+        radar.polls.add(page(2, true, rootCheck("example.com"), done(0, 0)));
+        Job j = domainJob();
+        runner(() -> pollsTaking(Duration.ofMillis(999))).run(j, j.token());
+        assertEquals(List.of(JobRunner.POLL_PAUSE), pauses);
+    }
+
     @Test
     void rateLimitWaitsAddUpOverTheJob() {
         String hourly = "{\"error\":\"hourly limit without a key: 300 hosts per hour\"}";

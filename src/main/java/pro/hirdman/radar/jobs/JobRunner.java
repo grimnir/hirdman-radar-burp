@@ -81,6 +81,8 @@ public final class JobRunner {
     private static final String FAILED = " failed: ";
 
     static final Duration POLL_PAUSE = Duration.ofSeconds(2);
+    /** An empty page faster than this was not held by the server, so the next poll waits {@link #POLL_PAUSE}. */
+    static final Duration HELD_PAGE = Duration.ofSeconds(1);
     /** Malformed events written to the Errors tab per job; the rest are counted, not logged. */
     static final int MALFORMED_LOGGED = 3;
     static final String FOREIGN = "Hirdman Radar: the server answered for hosts this job did not ask about; they were ignored (";
@@ -502,7 +504,9 @@ public final class JobRunner {
         String runError = null;
         boolean sawDone = false;
         while (true) {
+            long asked = nanoTime.getAsLong();
             JobPage page = poll(c, id, after);
+            boolean held = nanoTime.getAsLong() - asked >= HELD_PAGE.toNanos();
             if (page == null) {
                 c.token.serverJob(null);
                 return new Lost();
@@ -555,8 +559,11 @@ public final class JobRunner {
             if (nanoTime.getAsLong() - started > MAX_SERVER_JOB.toNanos()) {
                 throw unexpected(c, "the server job ran over " + MAX_SERVER_JOB.toHours() + " hours");
             }
-            // Also after an empty page: the server holds one for up to 20 s, a broken one may answer at once.
-            sleeper.sleep(POLL_PAUSE, c.job);
+            // The API asks for a pause after a page with events. The server holds an empty page for up to 20 s, so
+            // after one the next poll goes at once, unless the page came back at once from a broken server.
+            if (!page.events().isEmpty() || !held) {
+                sleeper.sleep(POLL_PAUSE, c.job);
+            }
         }
     }
 
