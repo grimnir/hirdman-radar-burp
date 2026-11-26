@@ -1,6 +1,7 @@
 package pro.hirdman.radar.ui;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Duration;
@@ -65,5 +66,11 @@ class ScopeCheckTest {
                 new ScopeCheck(List.of(), 0, 3).nothing());
         assertEquals("Nothing to check: 1 in-scope host was checked in the last 24 h. 1 internal host name (such as .local or"
                 + " .corp) is not sent.", new ScopeCheck(List.of(), 1, 1).nothing());
+    }
+
+    @Test
+    void aPlanWithoutHostsIsEmpty() {
+        assertTrue(new ScopeCheck(List.of(), 2, 1).isEmpty());
+        assertFalse(new ScopeCheck(List.of("a.example.com"), 0, 0).isEmpty());
     }
 }

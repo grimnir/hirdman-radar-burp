@@ -73,4 +73,16 @@ class StatusTextTest {
                 + " Tick Rescan to scan again.", StatusText.nothingNew("example.com"));
         assertEquals(". Only new subdomains and failed checks were sent. Tick Rescan to scan again.", StatusText.REPEAT);
     }
+
+    @Test
+    void recheckAndHourlyLimitAndLargePerimeterLines() {
+        assertEquals("Retry in 40 s", StatusText.recheckIn(Duration.ofSeconds(40)));
+        assertEquals("Done: 120 hosts, 9 with leaks, 40 not checked yet, 3 failed",
+                StatusText.doneAtHourlyLimit(120, 9, 40, 3, false));
+        assertEquals("Done: 120 hosts, 9 with leaks, 40 not checked yet" + StatusText.SAVED_SCAN,
+                StatusText.doneAtHourlyLimit(120, 9, 40, 0, true));
+        assertEquals("the 500 most important of 900 subdomains were checked; the rest are listed as Not checked yet.",
+                StatusText.largePerimeter(500, 900, true));
+        assertEquals("the 500 most important of 900 subdomains were checked.", StatusText.largePerimeter(500, 900, false));
+    }
 }

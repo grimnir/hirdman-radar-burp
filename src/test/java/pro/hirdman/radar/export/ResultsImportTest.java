@@ -504,4 +504,31 @@ class ResultsImportTest {
         assertEquals(notJson, refusal(ok + " {}"));
         assertEquals(notJson, refusal("# comment\n" + ok));
     }
+
+    @Test
+    void theLimitsThemselvesAreAccepted() throws Exception {
+        String blank = " ".repeat(ResultsImport.MAX_CHARS);
+        assertEquals("the file is empty", refusal(blank));
+        assertEquals(2, ResultsImport.parse(export(List.of(leaky, clean)), NOW, 2).rows().size());
+        String note = "n".repeat(ResultsImport.MAX_TEXT);
+        assertEquals(4, ResultsImport.parse(edited(root -> root.addProperty("note", note)), NOW).rows().size());
+        assertEquals("note is too long", refusal(edited(root -> root.addProperty("note", note + "n"))));
+    }
+
+    @Test
+    void aCountReachesTheIntLimitAndNotOneMore() throws Exception {
+        HostResult top = ResultsImport.parse(edited(root -> host(root, 0).addProperty("stealer", Integer.MAX_VALUE)), NOW).rows().get(0);
+        assertEquals(Integer.MAX_VALUE, top.stealer());
+        assertEquals("host 1 (vpn.example.com): stealer is not a whole number of 0 or more",
+                refusal(edited(root -> host(root, 0).addProperty("stealer", Integer.MAX_VALUE + 1L))));
+    }
+
+    @Test
+    void aNameInAMessageIsCutPastFortyCharacters() {
+        String forty = "!".repeat(40);
+        String edge = refusal(edited(root -> host(root, 0).addProperty("domain", forty)));
+        assertTrue(edge.contains("\"" + forty + "\" is not a host name"), edge);
+        String cut = refusal(edited(root -> host(root, 0).addProperty("domain", forty + "!")));
+        assertTrue(cut.contains("\"" + forty + "...\" is not a host name"), cut);
+    }
 }

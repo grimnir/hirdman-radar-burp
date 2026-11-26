@@ -355,4 +355,39 @@ class ResultsJsonTest {
         assertEquals(soon, s.host("c.example.com").orElseThrow().checkedAt());
         assertEquals(List.of("Hirdman Radar: skipped 2 saved rows that could not be read"), errors);
     }
+
+    @Test
+    void theLimitsThemselvesStillLoad() {
+        List<String> errors = new ArrayList<>();
+        String json = ResultsJson.write(sample());
+        ResultStore s = new ResultStore();
+        int rows = sample().all().size();
+        ResultsJson.readInto(s, json, errors::add, json.length(), rows);
+        assertEquals(rows, s.all().size());
+        assertTrue(errors.isEmpty(), errors.toString());
+    }
+
+    @Test
+    void aTextOfExactlyTheStringLimitIsKept() {
+        String name = "n".repeat(ResultsJson.MAX_STRING);
+        String json = "{\"v\":3,\"hosts\":[{\"host\":\"a.example.com\",\"domain\":\"example.com\",\"status\":\"CHECKED\","
+                + "\"findings\":[{\"kind\":\"k\",\"severity\":\"high\",\"name\":\"" + name + "\",\"background\":0}],"
+                + "\"" + name + "\":1}],\"texts\":[\"" + name + "\"]}";
+        List<String> errors = new ArrayList<>();
+        ResultStore s = ResultsJson.read(json, errors::add);
+        HostResult a = s.host("a.example.com").orElseThrow();
+        // The finding cuts its texts shorter, but the saved text itself was read.
+        assertTrue(a.findings().get(0).background().startsWith("nnn"));
+        assertTrue(errors.isEmpty(), errors.toString());
+    }
+
+    @Test
+    void anUnknownFieldNameOverTheStringLimitSkipsTheRow() {
+        String key = "k".repeat(ResultsJson.MAX_STRING + 1);
+        String json = "{\"v\":3,\"hosts\":[{\"host\":\"a.example.com\",\"domain\":\"example.com\",\"status\":\"CLEAN\","
+                + "\"" + key + "\":1}]}";
+        List<String> errors = new ArrayList<>();
+        assertTrue(ResultsJson.read(json, errors::add).all().isEmpty());
+        assertEquals(List.of("Hirdman Radar: skipped 1 saved rows that could not be read"), errors);
+    }
 }
