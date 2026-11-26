@@ -11,28 +11,43 @@ import static pro.hirdman.radar.jobs.FakeRadar.page;
 import static pro.hirdman.radar.jobs.FakeRadar.rootCheck;
 import static pro.hirdman.radar.jobs.FakeRadar.unreachable;
 
+import java.io.IOException;
 import java.net.URI;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import pro.hirdman.radar.api.ApiException;
+import pro.hirdman.radar.api.ConnectionSettings;
 import pro.hirdman.radar.api.JobEvent;
 import pro.hirdman.radar.api.JobPage;
 import pro.hirdman.radar.api.JobRequest;
 import pro.hirdman.radar.api.Meta;
 import pro.hirdman.radar.api.Radar;
+import pro.hirdman.radar.api.RadarClient;
+import pro.hirdman.radar.api.Reply;
 import pro.hirdman.radar.api.ServerEvent.Check;
 import pro.hirdman.radar.api.SubdomainList;
+import pro.hirdman.radar.api.Transport;
+import pro.hirdman.radar.config.Options;
 import pro.hirdman.radar.model.HostResult;
 import pro.hirdman.radar.model.HostStatus;
 import pro.hirdman.radar.model.ResultStore;
+import pro.hirdman.radar.model.Risk;
 
 @Timeout(10)
 class JobRunnerTest {
@@ -85,7 +100,7 @@ class JobRunnerTest {
     @Test
     void aProjectTurnedOffFailsTheJobBeforeAnyRequest() {
         options = new JobRunner.RunOptions(URI.create("https://scan.hirdman.pro"), null, false, 5, true, true);
-        java.util.concurrent.atomic.AtomicInteger asked = new java.util.concurrent.atomic.AtomicInteger();
+        AtomicInteger asked = new AtomicInteger();
         Job j = domainJob();
         assertEquals(List.of(), runner(() -> {
             asked.incrementAndGet();
@@ -185,14 +200,14 @@ class JobRunnerTest {
     @Test
     void runOptionsComeFromTheSettings() {
         assertEquals(new JobRunner.RunOptions(URI.create("https://radar.example.com:8443"), null, true, 3, false),
-                JobRunner.RunOptions.of(new pro.hirdman.radar.config.Options("https://radar.example.com:8443/", true, false,
-                        pro.hirdman.radar.model.Risk.LOW, true, false, false, 3, true)));
+                JobRunner.RunOptions.of(new Options("https://radar.example.com:8443/", true, false,
+                        Risk.LOW, true, false, false, 3, true)));
         assertEquals(new JobRunner.RunOptions(null, "Server URL must start with https://", false, 5, true),
-                JobRunner.RunOptions.of(new pro.hirdman.radar.config.Options("http://radar.example.com", true, false,
-                        pro.hirdman.radar.model.Risk.LOW, true, false, true, 5, false)));
+                JobRunner.RunOptions.of(new Options("http://radar.example.com", true, false,
+                        Risk.LOW, true, false, true, 5, false)));
         assertEquals(new JobRunner.RunOptions(URI.create("https://radar.example.com"), null, false, 3, false, true),
-                JobRunner.RunOptions.of(new pro.hirdman.radar.config.Options("https://radar.example.com", true, false,
-                        pro.hirdman.radar.model.Risk.LOW, true, false, false, 3, false, true)));
+                JobRunner.RunOptions.of(new Options("https://radar.example.com", true, false,
+                        Risk.LOW, true, false, false, 3, false, true)));
     }
 
     @Test
@@ -352,7 +367,7 @@ class JobRunnerTest {
         radar.polls.add(page(51, true, plus(checks(all.subList(0, 50)), done(50, 0))));
         radar.polls.add(page(11, true, plus(checks(all.subList(50, 60)), done(10, 0))));
         Job j = job(JobKind.CHECK_HOSTS, null, all, false);
-        TestClock wall = new TestClock(Instant.parse("2026-11-26T13:25:30Z"), java.time.ZoneOffset.UTC);
+        TestClock wall = new TestClock(Instant.parse("2026-11-26T13:25:30Z"), ZoneOffset.UTC);
         new JobRunner(server -> radar, store, gate, (d, job) -> pauses.add(d), () -> options, events::add, errors::add,
                 () -> 0.5, clock::get, Runnable::run, wall).run(j, j.token());
         assertTrue(statuses.contains("Hourly limit reached. Continues at 14:05."), statuses.toString());
@@ -487,7 +502,7 @@ class JobRunnerTest {
 
     @Test
     void metaIsAskedAgainAfterAnHour() {
-        TestClock wall = new TestClock(Instant.parse("2026-11-26T10:00:00Z"), java.time.ZoneOffset.UTC);
+        TestClock wall = new TestClock(Instant.parse("2026-11-26T10:00:00Z"), ZoneOffset.UTC);
         MetaGate hourly = new MetaGate(wall);
         JobRunner r = new JobRunner(server -> radar, store, hourly, (d, job) -> pauses.add(d), () -> options, events::add,
                 errors::add, () -> 0.5, clock::get, Runnable::run);
@@ -1254,7 +1269,7 @@ class JobRunnerTest {
 
     @Test
     void theServerJobIsKeptWithItsClientWhileItRuns() {
-        java.util.concurrent.atomic.AtomicReference<CancelToken.ServerJob> live = new java.util.concurrent.atomic.AtomicReference<>();
+        AtomicReference<CancelToken.ServerJob> live = new AtomicReference<>();
         Job j = domainJob();
         radar.polls.add(page(1, false, started()));
         radar.polls.add(page(2, true, rootCheck("example.com"), done(0, 0)));
@@ -1343,9 +1358,9 @@ class JobRunnerTest {
 
     @Test
     void aCancelEndsTheWaitForAHangingPoll() throws Exception {
-        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
         radar.polls.add(new FakeRadar.Hang(release, page(1, true, rootCheck("example.com"), done(0, 0))));
-        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newCachedThreadPool();
+        ExecutorService pool = Executors.newCachedThreadPool();
         JobRunner r = new JobRunner(server -> radar, store, gate, (d, job) -> { }, () -> options, events::add, errors::add,
                 () -> 0.5, clock::get, pool);
         Job j = domainJob();
@@ -1364,8 +1379,8 @@ class JobRunnerTest {
 
     @Test
     void aStartLeftBehindByACancelIsDeletedWhenItsIdComes() throws Exception {
-        java.util.concurrent.CountDownLatch inStart = new java.util.concurrent.CountDownLatch(1);
-        java.util.concurrent.CountDownLatch answer = new java.util.concurrent.CountDownLatch(1);
+        CountDownLatch inStart = new CountDownLatch(1);
+        CountDownLatch answer = new CountDownLatch(1);
         Radar slowStart = new Radar() {
             @Override
             public Meta meta() throws ApiException {
@@ -1401,13 +1416,13 @@ class JobRunnerTest {
                 radar.deleteJob(jobId, timeout);
             }
         };
-        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newCachedThreadPool();
+        ExecutorService pool = Executors.newCachedThreadPool();
         JobRunner r = new JobRunner(server -> slowStart, store, gate, (d, job) -> { }, () -> options, events::add,
                 errors::add, () -> 0.5, clock::get, pool);
         Job j = domainJob();
         Thread worker = new Thread(() -> r.run(j, j.token()));
         worker.start();
-        assertTrue(inStart.await(5, java.util.concurrent.TimeUnit.SECONDS));
+        assertTrue(inStart.await(5, TimeUnit.SECONDS));
         j.markCancelled(false);
         worker.join(5000);
         assertTrue(!worker.isAlive());
@@ -1421,13 +1436,13 @@ class JobRunnerTest {
     void aCancelDuringTheStartLetsTheAnswerComeAndDeletesTheJob() throws Exception {
         // Burp's stack may answer an interrupt with an IOException: the start must not be interrupted, or the id of a
         // job the server already made is lost and the job keeps a slot and spends the hourly limit.
-        java.util.concurrent.CountDownLatch inStart = new java.util.concurrent.CountDownLatch(1);
-        java.util.concurrent.CountDownLatch answer = new java.util.concurrent.CountDownLatch(1);
+        CountDownLatch inStart = new CountDownLatch(1);
+        CountDownLatch answer = new CountDownLatch(1);
         List<String> sent = new CopyOnWriteArrayList<>();
-        pro.hirdman.radar.api.Transport transport = (method, url, headers, body, timeout) -> {
+        Transport transport = (method, url, headers, body, timeout) -> {
             sent.add(method + " " + url.getPath());
             if (url.getPath().endsWith("/meta")) {
-                return new pro.hirdman.radar.api.Reply(200, java.util.Map.of(), "{\"api_version\":1,\"min_plugin_version\":"
+                return new Reply(200, Map.of(), "{\"api_version\":1,\"min_plugin_version\":"
                         + "\"0.1.0\",\"key_name\":\"anonymous\",\"limits\":{\"max_hosts\":50,\"hosts_per_sec\":1.5,"
                         + "\"hosts_per_hour\":300},\"notes\":{\"database\":\"d\",\"coverage\":\"c\",\"counts_only\":\"o\"}}");
             }
@@ -1436,21 +1451,21 @@ class JobRunnerTest {
                 try {
                     answer.await();
                 } catch (InterruptedException e) {
-                    throw new java.io.IOException("interrupted");
+                    throw new IOException("interrupted");
                 }
-                return new pro.hirdman.radar.api.Reply(202, java.util.Map.of(), "{\"job_id\":\"j9\"}");
+                return new Reply(202, Map.of(), "{\"job_id\":\"j9\"}");
             }
-            return new pro.hirdman.radar.api.Reply(204, java.util.Map.of(), "");
+            return new Reply(204, Map.of(), "");
         };
-        Radar client = new pro.hirdman.radar.api.RadarClient(
-                new pro.hirdman.radar.api.ConnectionSettings(URI.create("https://scan.hirdman.pro")), transport);
-        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newCachedThreadPool();
+        Radar client = new RadarClient(
+                new ConnectionSettings(URI.create("https://scan.hirdman.pro")), transport);
+        ExecutorService pool = Executors.newCachedThreadPool();
         JobRunner r = new JobRunner(server -> client, store, gate, (d, job) -> { }, () -> options, events::add,
                 errors::add, () -> 0.5, clock::get, pool);
         Job j = domainJob();
         Thread worker = new Thread(() -> r.run(j, j.token()));
         worker.start();
-        assertTrue(inStart.await(5, java.util.concurrent.TimeUnit.SECONDS));
+        assertTrue(inStart.await(5, TimeUnit.SECONDS));
         j.markCancelled(false);
         worker.join(5000);
         assertTrue(!worker.isAlive(), "the cancel does not wait for the answer");
