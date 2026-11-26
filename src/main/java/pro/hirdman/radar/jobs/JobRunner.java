@@ -95,6 +95,8 @@ public final class JobRunner {
     static final String UNEXPECTED = RetryPolicy.MALFORMED;
     /** Limits against a server that floods the project: rows per job, the life of a server job, silent pages. */
     static final int MAX_ROWS = 1000;
+    /** Characters of finding texts one job may keep; the real texts of 1000 hosts come to about 10 MB. */
+    static final long MAX_TEXT_CHARS = 16L * 1024 * 1024;
     static final Duration MAX_SERVER_JOB = Duration.ofHours(2);
     static final int MAX_EMPTY_PAGES = 200;
 
@@ -249,6 +251,8 @@ public final class JobRunner {
         int malformed;
         /** Hosts left out as checked in the last 24 h. */
         int skipped;
+        /** Characters of finding texts kept so far. */
+        long textChars;
         /** Rows written by this run, by host. */
         final Map<String, HostResult> rows = new LinkedHashMap<>();
         /** Set once a refused batch made the run ask for the limits again; it happens once per run. */
@@ -647,6 +651,10 @@ public final class JobRunner {
             c.cutHosts.add(host.get());
             store.skipped(c.job.domain(), host.get()).ifPresent(row -> c.rows.put(row.host(), row));
             return;
+        }
+        c.textChars += check.textChars();
+        if (c.textChars > MAX_TEXT_CHARS) {
+            throw unexpected(c, "the server sent more than " + MAX_TEXT_CHARS / (1024 * 1024) + " MB of finding texts");
         }
         store.apply(c.job.domain(), check, Instant.now()).ifPresent(row -> c.rows.put(row.host(), row));
     }

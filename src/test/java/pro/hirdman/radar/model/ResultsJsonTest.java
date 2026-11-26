@@ -382,6 +382,18 @@ class ResultsJsonTest {
     }
 
     @Test
+    void anOldRowWithRepeatedKindsLoadsWithOneFindingPerKind() {
+        String json = "{\"v\":3,\"hosts\":[{\"host\":\"a.example.com\",\"domain\":\"example.com\",\"status\":\"CHECKED\","
+                + "\"findings\":[{\"kind\":\"stealer_logs\",\"severity\":\"high\",\"name\":\"First\"},"
+                + "{\"kind\":\"stealer_logs\",\"severity\":\"low\",\"name\":\"Again\"},"
+                + "{\"kind\":\"work_accounts\",\"severity\":\"high\",\"name\":\"Work\"}]}]}";
+        List<String> errors = new ArrayList<>();
+        HostResult a = ResultsJson.read(json, errors::add).host("a.example.com").orElseThrow();
+        assertEquals(List.of("First", "Work"), a.findings().stream().map(f -> f.name()).toList());
+        assertTrue(errors.isEmpty(), errors.toString());
+    }
+
+    @Test
     void anUnknownFieldNameOverTheStringLimitSkipsTheRow() {
         String key = "k".repeat(ResultsJson.MAX_STRING + 1);
         String json = "{\"v\":3,\"hosts\":[{\"host\":\"a.example.com\",\"domain\":\"example.com\",\"status\":\"CLEAN\","

@@ -1378,6 +1378,48 @@ class JobRunnerTest {
         assertTrue(errors.contains("Hirdman Radar: example.com: the server sent checks of more than 1000 hosts"), errors.toString());
     }
 
+    /** A check whose four findings each carry the longest texts the plugin keeps. */
+    static JobEvent heavyCheck(String host) {
+        StringBuilder f = new StringBuilder();
+        for (String kind : List.of("stealer_logs", "work_accounts", "personal_accounts", "breached_db_records")) {
+            f.append(f.isEmpty() ? "" : ",").append("{\"kind\":\"").append(kind).append("\",\"severity\":\"high\",")
+                    .append("\"name\":\"n\",\"detail\":\"").append("d".repeat(2000)).append("\",\"background\":\"")
+                    .append("b".repeat(10_000)).append("\",\"remediation\":\"").append("r".repeat(10_000)).append("\"}");
+        }
+        return ev("subdomain_check", "{\"domain\":\"" + host + "\",\"stealer_count\":4,\"hc_checked\":true,\"findings\":["
+                + f + "]}");
+    }
+
+    @Test
+    void aJobKeepsAtMostSixteenMegabytesOfFindingTexts() {
+        // About 88,000 characters per host: 16 MB is over after 191st of them.
+        List<String> many = hosts(0, 300);
+        radar.polls.add(page(300, false, many.stream().map(JobRunnerTest::heavyCheck).toArray(JobEvent[]::new)));
+        Job j = domainJob();
+        run(j);
+        assertEquals("Failed: Unexpected answer from the server", j.status());
+        assertEquals(190, store.all().size());
+        assertEquals(List.of("j1"), radar.deleted);
+        assertTrue(errors.contains("Hirdman Radar: example.com: the server sent more than 16 MB of finding texts"),
+                errors.toString());
+    }
+
+    @Test
+    void repeatedKindsDoNotCountAgainstTheTextBudget() {
+        // Four repeats of one kind are one finding: 300 hosts of 22,000 characters stay far under 16 MB.
+        String one = "{\"kind\":\"stealer_logs\",\"severity\":\"high\",\"name\":\"n\",\"detail\":\"d\"}";
+        List<JobEvent> events = new ArrayList<>();
+        for (String h : hosts(0, 300)) {
+            events.add(ev("subdomain_check", "{\"domain\":\"" + h + "\",\"stealer_count\":4,\"hc_checked\":true,"
+                    + "\"findings\":[" + one + "," + one + "," + one + "," + one + "]}"));
+        }
+        radar.polls.add(page(300, true, plus(events.toArray(JobEvent[]::new), done(300, 0))));
+        Job j = domainJob();
+        run(j);
+        assertEquals(JobState.DONE, j.state(), j.status());
+        assertEquals(1, store.all().get(0).findings().size());
+    }
+
     @Test
     void aHostJobMayHaveMoreRowsThanTheLimitIfItAskedForThem() {
         List<String> many = hosts(0, JobRunner.MAX_ROWS + 50);

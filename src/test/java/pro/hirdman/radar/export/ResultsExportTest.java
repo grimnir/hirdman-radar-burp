@@ -21,7 +21,7 @@ class ResultsExportTest {
     static final Instant AT = Instant.parse("2026-11-17T20:00:00Z");
 
     static Finding f(String name, String severity) {
-        return new Finding("stealer", severity, "firm", name, "<p>Found <b>3</b> records.</p>", "<p>Why.</p>", "<p>Fix.</p>");
+        return new Finding("kind-" + name, severity, "firm", name, "<p>Found <b>3</b> records.</p>", "<p>Why.</p>", "<p>Fix.</p>");
     }
 
     final HostResult leaky = new HostResult("vpn.example.com", "example.com", HostStatus.CHECKED, 12, 3, 1, 40,
@@ -59,7 +59,7 @@ class ResultsExportTest {
         assertEquals("Infostealer records linked to host", finding.get("name").getAsString());
         assertEquals("high", finding.get("severity").getAsString());
         assertEquals("firm", finding.get("confidence").getAsString());
-        assertEquals("stealer", finding.get("kind").getAsString());
+        assertEquals("kind-Infostealer records linked to host", finding.get("kind").getAsString());
         assertEquals(4, finding.size(), "server texts stay out: " + finding);
         assertEquals("2024-03", h.get("latest_breach").getAsString());
         JsonObject source = h.getAsJsonArray("breach_sources").get(1).getAsJsonObject();

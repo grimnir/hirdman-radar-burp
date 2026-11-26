@@ -8,6 +8,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- A host keeps one finding per kind, and the long detail text is cut to
+  2000 characters. A job that receives more than 16 MB of finding texts from
+  the server stops as an unexpected answer, so one job cannot fill the memory
+  or make the project too large to load. Saved rows with repeated kinds are
+  reduced to one finding per kind when the project opens.
 - The server's answers are read as UTF-8, so a source name with non-Latin
   letters shows correctly in the table, issues and exports.
 - The plugin asks the server for compressed answers (`Accept-Encoding: gzip`).

@@ -1,5 +1,6 @@
 package pro.hirdman.radar.model;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -7,6 +8,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import pro.hirdman.radar.api.ServerEvent.Finding;
 
 class HostResultTest {
 
@@ -27,10 +29,21 @@ class HostResultTest {
     }
 
     @Test
+    void aRowKeepsOneFindingPerKindAndTheFirstWins() {
+        Finding first = new Finding("stealer_logs", "high", "tentative", "First", "d1", "b", "r");
+        Finding again = new Finding("stealer_logs", "low", "tentative", "Again", "d2", "b", "r");
+        Finding other = new Finding("work_accounts", "high", "tentative", "Work", "d", "b", "r");
+        Finding future = new Finding("a_new_kind", "info", "tentative", "New", "d", "b", "r");
+        HostResult r = new HostResult("a.example.com", "example.com", HostStatus.CHECKED, 0, 0, 0, 0,
+                List.of(first, again, other, again, future), NOW);
+        assertEquals(List.of(first, other, future), r.findings());
+    }
+
+    @Test
     void aRowKeepsAtMostTenFindings() {
         // The contract has four kinds; a server that sends thousands must not flood the issues and the project.
         List<pro.hirdman.radar.api.ServerEvent.Finding> many = java.util.stream.IntStream.range(0, 50)
-                .mapToObj(i -> new pro.hirdman.radar.api.ServerEvent.Finding("stealer", "high", "firm", "F" + i, "", "", ""))
+                .mapToObj(i -> new pro.hirdman.radar.api.ServerEvent.Finding("kind" + i, "high", "firm", "F" + i, "", "", ""))
                 .toList();
         HostResult r = new HostResult("a.example.com", "example.com", HostStatus.CHECKED, 0, 0, 0, 0, many, NOW);
         org.junit.jupiter.api.Assertions.assertEquals(List.of("F0", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9"),

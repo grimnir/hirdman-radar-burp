@@ -195,7 +195,7 @@ class ServerEventTest {
         String big = "x".repeat(20_000);
         ServerEvent.Finding f = new ServerEvent.Finding("stealer", "high", "firm", "n".repeat(1000), big, big, big);
         assertEquals(300, f.name().length());
-        assertEquals(10_000, f.detail().length());
+        assertEquals(2000, f.detail().length());
         assertEquals(10_000, f.background().length());
         assertEquals(10_000, f.remediation().length());
         ServerEvent.Finding empty = new ServerEvent.Finding(null, null, null, null, null, null, null);
@@ -204,5 +204,22 @@ class ServerEventTest {
         assertEquals("short", new ServerEvent.Finding("k", "s", "c", "short", "d", "b", "r").name());
         assertEquals("n".repeat(299), new ServerEvent.Finding("k", "s", "c", "n".repeat(299), "d", "b", "r").name());
         assertEquals("n".repeat(300), new ServerEvent.Finding("k", "s", "c", "n".repeat(300), "d", "b", "r").name());
+    }
+
+    @Test
+    void onePerKindKeepsTheFirstAndDropsNulls() {
+        ServerEvent.Finding a = new ServerEvent.Finding("stealer_logs", "high", "c", "A", "d", "b", "r");
+        ServerEvent.Finding b = new ServerEvent.Finding("stealer_logs", "low", "c", "B", "d", "b", "r");
+        ServerEvent.Finding c = new ServerEvent.Finding("new_kind", "low", "c", "C", "d", "b", "r");
+        assertEquals(List.of(a, c), ServerEvent.Finding.onePerKind(java.util.Arrays.asList(a, null, b, c, b)));
+        assertEquals(List.of(), ServerEvent.Finding.onePerKind(null));
+    }
+
+    @Test
+    void aCheckCountsTheTextsItWillKeep() {
+        ServerEvent.Finding a = new ServerEvent.Finding("k1", "high", "c", "n", "dd", "bbb", "r");
+        ServerEvent.Finding again = new ServerEvent.Finding("k1", "high", "c", "n", "d".repeat(500), "b", "r");
+        ServerEvent.Check check = new ServerEvent.Check(false, "a.example.com", 0, 0, 0, 0, 0, true, List.of(a, again));
+        assertEquals(2 + 4 + 1 + 1 + 2 + 3 + 1, check.textChars());
     }
 }

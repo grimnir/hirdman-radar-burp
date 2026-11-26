@@ -18,7 +18,7 @@ class HostViewTest {
     static final String NOTE = "Counts only: no accounts, passwords, raw records or dumps.";
 
     static Finding finding(String severity, String name) {
-        return new Finding("k", severity, "tentative", name, "", "", "");
+        return new Finding("k-" + name, severity, "tentative", name, "", "", "");
     }
 
     @Test

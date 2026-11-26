@@ -3,8 +3,10 @@ package pro.hirdman.radar.api;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
@@ -85,6 +87,11 @@ public sealed interface ServerEvent {
             }
         }
 
+        /** Characters of the texts this check will keep: the findings that survive one per kind. */
+        public long textChars() {
+            return Finding.onePerKind(findings).stream().mapToLong(Finding::chars).sum();
+        }
+
         public boolean wasReplayed() {
             return Boolean.TRUE.equals(replayed);
         }
@@ -106,6 +113,8 @@ public sealed interface ServerEvent {
 
         /** Issue texts are cut to this length anyway; longer ones are cut before they are kept. */
         static final int MAX_TEXT = 10_000;
+        /** The server's detail is about 300 characters; it is the one text that differs per host. */
+        static final int MAX_DETAIL = 2000;
         static final int MAX_NAME = 300;
 
         // Every finding of a kind repeats these texts; interned, a large project holds one copy of each.
@@ -114,7 +123,7 @@ public sealed interface ServerEvent {
             severity = shared(severity);
             confidence = shared(confidence);
             name = shared(cut(name, MAX_NAME));
-            detail = cut(detail, MAX_TEXT);
+            detail = cut(detail, MAX_DETAIL);
             background = shared(cut(background, MAX_TEXT));
             remediation = shared(cut(remediation, MAX_TEXT));
             review = shared(Json.oneLine(review));
@@ -123,6 +132,25 @@ public sealed interface ServerEvent {
         public Finding(@Nullable String kind, @Nullable String severity, @Nullable String confidence, @Nullable String name,
                 @Nullable String detail, @Nullable String background, @Nullable String remediation) {
             this(kind, severity, confidence, name, detail, background, remediation, null);
+        }
+
+        /** One finding per kind, the first one of each; a repeated kind is dropped. Nulls are dropped too. */
+        public static List<Finding> onePerKind(@Nullable List<Finding> findings) {
+            if (findings == null) {
+                return List.of();
+            }
+            Set<@Nullable String> kinds = new HashSet<>();
+            return findings.stream().filter(f -> f != null && kinds.add(f.kind())).toList();
+        }
+
+        /** Characters this finding holds, for the budget of a job. */
+        int chars() {
+            return length(kind) + length(severity) + length(confidence) + length(name) + length(detail) + length(background)
+                    + length(remediation) + length(review);
+        }
+
+        private static int length(@Nullable String s) {
+            return s == null ? 0 : s.length();
         }
 
         private static @Nullable String shared(@Nullable String s) {

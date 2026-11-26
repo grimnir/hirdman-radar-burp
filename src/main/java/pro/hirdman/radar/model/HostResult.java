@@ -46,13 +46,14 @@ public record HostResult(String host, String domain, HostStatus status, int stea
 
     /** The server sends the top 10; a project file is held to the same. */
     static final int MAX_SOURCES = 10;
-    /** The contract has four kinds; more would flood the issues and the project file. */
+    /** The contract has four kinds; more kinds would flood the issues and the project file. */
     static final int MAX_FINDINGS = 10;
     /** A successful check this recent is not sent again unless asked. */
     public static final Duration FRESH_FOR = Duration.ofHours(24);
 
     public HostResult {
-        findings = findings == null ? List.of() : findings.stream().filter(Objects::nonNull).limit(MAX_FINDINGS).toList();
+        // One finding per kind, so a server that repeats a kind cannot multiply the texts of a row.
+        findings = Finding.onePerKind(findings).stream().limit(MAX_FINDINGS).toList();
         sources = sources == null ? List.of() : sources.stream()
                 .filter(s -> s != null && s.name() != null && !s.name().isEmpty()).limit(MAX_SOURCES).toList();
     }
