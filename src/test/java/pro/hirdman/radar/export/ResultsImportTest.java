@@ -338,6 +338,27 @@ class ResultsImportTest {
     }
 
     @Test
+    void aFileOfANewerSchemaKeepsARowWhoseLoginPageTypeIsUnknownWithoutIt() throws Exception {
+        String json = edited(root -> {
+            root.addProperty("schema", 3);
+            host(root, 0).getAsJsonObject("login_page").addProperty("type", "okta_sso");
+        });
+        ResultsImport.Imported in = ResultsImport.parse(json, NOW);
+        assertEquals(4, in.rows().size());
+        assertNull(in.rows().get(0).login());
+        assertEquals(leaky.sources(), in.rows().get(0).sources());
+        assertEquals(clean, in.rows().get(1));
+        assertEquals(1, in.skipped());
+        assertEquals(List.of("host 1 (vpn.example.com): login_page is not one this version knows, left out"), in.notes());
+        assertEquals("host 1 (vpn.example.com): login_page: type is not text", refusal(edited(root -> {
+            root.addProperty("schema", 3);
+            host(root, 0).getAsJsonObject("login_page").add("type", new JsonArray());
+        })));
+        assertEquals("host 1 (vpn.example.com): login_page is not one the plugin writes", refusal(edited(root ->
+                host(root, 0).getAsJsonObject("login_page").addProperty("type", "okta_sso"))));
+    }
+
+    @Test
     void aFileOfSchema2StillRefusesWhatItDoesNotKnow() {
         assertEquals("host 1 (vpn.example.com): unknown status \"archived\"",
                 refusal(edited(root -> host(root, 0).addProperty("status", "archived"))));
