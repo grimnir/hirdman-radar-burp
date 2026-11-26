@@ -38,10 +38,11 @@ class ServerStatusTest {
     final java.util.concurrent.atomic.AtomicLong now = new java.util.concurrent.atomic.AtomicLong();
     final java.util.concurrent.atomic.AtomicBoolean verifyTls = new java.util.concurrent.atomic.AtomicBoolean(true);
     final List<String> opened = new ArrayList<>();
+    boolean bapp;
 
     ServerStatus status(Executor background) {
         if (status == null) {
-            status = new ServerStatus(options::get, verifyTls::get, gate, () -> radar, background, log, opened::add, now::get);
+            status = new ServerStatus(options::get, verifyTls::get, gate, () -> radar, background, log, opened::add, now::get, bapp);
         }
         return status;
     }
@@ -65,6 +66,25 @@ class ServerStatusTest {
         assertFalse(status().tryAgainButton.isVisible());
         assertEquals("Counts only, from the server. Partial check, about a third of a full HIRDMAN review.", status().footerLabel.getText());
         assertEquals(META, gate.last().orElseThrow());
+    }
+
+    @Test
+    void aBappInstallIsToldToUpdateInTheBappStore() throws Exception {
+        bapp = true;
+        radar.answer.set(new Meta(1, "0.1.0", "anonymous", new Meta.Limits(50, 1.5, 0), META.notes(), "99.0.0", null));
+        status().check();
+        drainEdt();
+        assertEquals(ServerLine.UPDATE_IN_BAPP, status().label.getText());
+        assertFalse(status().releaseLink.isVisible());
+    }
+
+    @Test
+    void aJarInstallKeepsTheReleaseLink() throws Exception {
+        radar.answer.set(new Meta(1, "0.1.0", "anonymous", new Meta.Limits(50, 1.5, 0), META.notes(), "99.0.0", null));
+        status().check();
+        drainEdt();
+        assertEquals(ServerLine.MOVE_TO_BAPP, status().label.getText());
+        assertTrue(status().releaseLink.isVisible());
     }
 
     @Test

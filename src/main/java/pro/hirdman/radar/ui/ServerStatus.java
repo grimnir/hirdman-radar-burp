@@ -44,6 +44,7 @@ final class ServerStatus {
     private final Executor background;
     private final TabLog log;
     private final LongSupplier nanoTime;
+    private final boolean bapp;
     private @Nullable String watchedUrl;
     private boolean watchedOff;
     private boolean checked;
@@ -54,10 +55,10 @@ final class ServerStatus {
 
     /**
      * A /meta answer that reaches {@code gate}, from this check or from a job, updates the line on the EDT; {@code browse}
-     * opens the release page and runs in the background.
+     * opens the release page and runs in the background; {@code bapp}: the plugin comes from the BApp Store.
      */
     ServerStatus(Supplier<Options> options, BooleanSupplier verifyTls, MetaGate gate, Supplier<Radar> radar, Executor background,
-            TabLog log, Consumer<String> browse, LongSupplier nanoTime) {
+            TabLog log, Consumer<String> browse, LongSupplier nanoTime, boolean bapp) {
         this.options = options;
         this.verifyTls = verifyTls;
         this.gate = gate;
@@ -65,6 +66,7 @@ final class ServerStatus {
         this.background = background;
         this.log = log;
         this.nanoTime = nanoTime;
+        this.bapp = bapp;
         tryAgainButton.addActionListener(e -> check());
         tryAgainButton.setVisible(false);
         releaseLink.setVisible(false);
@@ -164,7 +166,7 @@ final class ServerStatus {
         if (o.offForProject() || o.serverUrlProblem().isPresent() || !ConnectionSettings.of(o.serverUrl()).server().equals(server)) {
             return;
         }
-        show(ServerLine.passed(m, Version.current(), o.serverHost()));
+        show(ServerLine.passed(m, Version.current(), o.serverHost(), bapp));
         footerLabel.setText(ServerLine.footer(m));
     }
 

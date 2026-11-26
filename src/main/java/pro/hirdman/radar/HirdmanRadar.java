@@ -44,6 +44,7 @@ import pro.hirdman.radar.traffic.NewHostBatcher;
 import pro.hirdman.radar.ui.Browser;
 import pro.hirdman.radar.ui.Edt;
 import pro.hirdman.radar.ui.RadarTab;
+import pro.hirdman.radar.ui.Shortcuts;
 
 /** Burp entry point: builds the parts and hands them to Burp. Decisions live in the tested classes. */
 public final class HirdmanRadar implements BurpExtension {
@@ -119,7 +120,8 @@ public final class HirdmanRadar implements BurpExtension {
         RadarTab tab = Edt.call(() -> {
             RadarTab t = new RadarTab(api, store, queue, gate, settings::snapshot, projectSwitch, radar, createIssues,
                     siteMap::addSelected, new BurpOrganizer(api)::send,
-                    () -> BurpSiteMap.inScopeHosts(api.siteMap(), api.scope()::isInScope), settings::verifyTls, suiteFrame);
+                    () -> BurpSiteMap.inScopeHosts(api.siteMap(), api.scope()::isInScope), settings::verifyTls, suiteFrame,
+                    new Shortcuts(api.extension().isBapp()));
             t.showLoad(true, false);
             return t;
         });

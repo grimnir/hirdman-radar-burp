@@ -20,6 +20,8 @@ record ServerLine(String text, boolean tryAgain, @Nullable String linkText, @Nul
     static final String COUNTS_ONLY = ResultsExport.NOTE;
     static final String PARTIAL = "Partial check, about a third of a full HIRDMAN review.";
     static final String RELEASES = "https://github.com/grimnir/hirdman-radar-burp/releases/latest";
+    static final String UPDATE_IN_BAPP = "A newer version is out. Update it in Extensions > BApp Store when it appears there.";
+    static final String MOVE_TO_BAPP = "If you move to the BApp Store version, unload this jar first.";
     static final String DEFAULT_HOST = "scan.hirdman.pro";
     private static final int MAX_VERSION = 20;
 
@@ -33,11 +35,20 @@ record ServerLine(String text, boolean tryAgain, @Nullable String linkText, @Nul
 
     /** Names {@code host} when it is not the default server; a newer release and the server's announcement are optional. */
     static ServerLine passed(Meta m, String pluginVersion, @Nullable String host) {
+        return passed(m, pluginVersion, host, false);
+    }
+
+    /**
+     * {@code bapp}: the plugin was installed from the BApp Store, so an update comes through it and the jar is not offered.
+     */
+    static ServerLine passed(Meta m, String pluginVersion, @Nullable String host, boolean bapp) {
         String page = releasePage(m.releaseUrl());
         String need = version(m.minPluginVersion());
         if (need != null && !Version.atLeast(pluginVersion, need)) {
-            return new ServerLine("This plugin is older than the server expects (" + need + "). Download the new version from "
-                    + "the releases page or the BApp Store.", false, "Releases page", page);
+            String older = "This plugin is older than the server expects (" + need + "). ";
+            return bapp ? new ServerLine(older + UPDATE_IN_BAPP, false)
+                    : new ServerLine(older + "Download the new version from the releases page. " + MOVE_TO_BAPP, false,
+                            "Releases page", page);
         }
         List<String> parts = new ArrayList<>();
         if (host != null && !host.equals(DEFAULT_HOST)) {
@@ -48,12 +59,13 @@ record ServerLine(String text, boolean tryAgain, @Nullable String linkText, @Nul
         if (note != null && !note.isEmpty()) {
             parts.add(note);
         }
-        String text = String.join(" ", parts);
         String latest = version(m.latestPluginVersion());
         if (latest != null && !latest.isEmpty() && !Version.atLeast(pluginVersion, latest)) {
-            return new ServerLine(text, false, "Hirdman Radar " + latest + " is available", page);
+            parts.add(bapp ? UPDATE_IN_BAPP : MOVE_TO_BAPP);
+            String text = String.join(" ", parts);
+            return bapp ? new ServerLine(text, false) : new ServerLine(text, false, "Hirdman Radar " + latest + " is available", page);
         }
-        return new ServerLine(text, false);
+        return new ServerLine(String.join(" ", parts), false);
     }
 
     static ServerLine failed(ApiException e, String host) {

@@ -2,6 +2,7 @@ package pro.hirdman.radar.ui;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -28,8 +29,8 @@ class ServerLineTest {
     @Test
     void olderPluginIsTold() {
         ServerLine l = ServerLine.passed(meta("0.2.0", 300, "x"), "0.1.0");
-        assertEquals("This plugin is older than the server expects (0.2.0). Download the new version from the releases page "
-                + "or the BApp Store.", l.text());
+        assertEquals("This plugin is older than the server expects (0.2.0). Download the new version from the releases page. "
+                + ServerLine.MOVE_TO_BAPP, l.text());
         assertFalse(l.tryAgain());
         assertEquals("Releases page", l.linkText());
         assertEquals(ServerLine.RELEASES, l.linkUrl());
@@ -44,7 +45,7 @@ class ServerLineTest {
     @Test
     void aNewerReleaseIsOfferedQuietly() {
         ServerLine l = ServerLine.passed(release("0.2.0", "https://example.org/r", null), "0.1.0");
-        assertEquals("", l.text());
+        assertEquals(ServerLine.MOVE_TO_BAPP, l.text());
         assertEquals("Hirdman Radar 0.2.0 is available", l.linkText());
         assertEquals("https://example.org/r", l.linkUrl());
         assertEquals(ServerLine.RELEASES, ServerLine.passed(release("0.2.0", null, null), "0.1.0").linkUrl());
@@ -66,6 +67,30 @@ class ServerLineTest {
                 new Meta.Notes("db", "cov", "c", "Maintenance\non Sunday."), null, null), "0.1.0");
         assertTrue(l.text().endsWith(" Maintenance on Sunday."), l.text());
         assertEquals("", ServerLine.passed(release(null, null, " "), "0.1.0").text());
+    }
+
+    @Test
+    void aBappInstallIsSentToTheBappStoreNotToTheJar() {
+        ServerLine older = ServerLine.passed(meta("0.2.0", 300, "x"), "0.1.0", "scan.hirdman.pro", true);
+        assertEquals("This plugin is older than the server expects (0.2.0). " + ServerLine.UPDATE_IN_BAPP, older.text());
+        assertEquals("A newer version is out. Update it in Extensions > BApp Store when it appears there.", ServerLine.UPDATE_IN_BAPP);
+        assertNull(older.linkText());
+        assertNull(older.linkUrl());
+        ServerLine newer = ServerLine.passed(release("0.2.0", "https://example.org/r", null), "0.1.0", "scan.hirdman.pro", true);
+        assertEquals(ServerLine.UPDATE_IN_BAPP, newer.text());
+        assertNull(newer.linkUrl());
+        assertFalse(newer.text().contains("jar"));
+        // Nothing new: no update text for either install.
+        assertEquals("", ServerLine.passed(release("0.1.0", null, null), "0.1.0", "scan.hirdman.pro", true).text());
+    }
+
+    @Test
+    void aJarInstallKeepsTheReleaseLinkAndSaysHowToMoveToBapp() {
+        ServerLine newer = ServerLine.passed(release("0.2.0", "https://example.org/r", null), "0.1.0", "scan.hirdman.pro", false);
+        assertEquals("If you move to the BApp Store version, unload this jar first.", ServerLine.MOVE_TO_BAPP);
+        assertEquals(ServerLine.MOVE_TO_BAPP, newer.text());
+        assertEquals("Hirdman Radar 0.2.0 is available", newer.linkText());
+        assertEquals("https://example.org/r", newer.linkUrl());
     }
 
     @Test

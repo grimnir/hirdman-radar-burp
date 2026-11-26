@@ -210,15 +210,24 @@ public final class RadarTab extends JPanel {
     public RadarTab(MontoyaApi api, ResultStore store, JobQueue queue, MetaGate gate, Supplier<Options> options,
             ProjectSwitch projectSwitch, Supplier<Radar> radar, @Nullable ToIntFunction<List<HostResult>> report,
             Function<List<String>, String> addToSiteMap, Function<List<HostResult>, String> toOrganizer,
-            Supplier<List<String>> scopeHosts, BooleanSupplier verifyTls, Supplier<Component> dialogParent) {
+            Supplier<List<String>> scopeHosts, BooleanSupplier verifyTls, Supplier<Component> dialogParent, Shortcuts shortcuts) {
         this(api, store, queue, gate, options, projectSwitch, radar, report, addToSiteMap, toOrganizer, scopeHosts, verifyTls,
-                dialogParent, RadarTab::inBackground);
+                dialogParent, shortcuts, RadarTab::inBackground);
     }
 
     RadarTab(MontoyaApi api, ResultStore store, JobQueue queue, MetaGate gate, Supplier<Options> options,
             ProjectSwitch projectSwitch, Supplier<Radar> radar, @Nullable ToIntFunction<List<HostResult>> report,
             Function<List<String>, String> addToSiteMap, Function<List<HostResult>, String> toOrganizer,
             Supplier<List<String>> scopeHosts, BooleanSupplier verifyTls, Supplier<Component> dialogParent, Executor background) {
+        this(api, store, queue, gate, options, projectSwitch, radar, report, addToSiteMap, toOrganizer, scopeHosts, verifyTls,
+                dialogParent, Shortcuts.NONE, background);
+    }
+
+    RadarTab(MontoyaApi api, ResultStore store, JobQueue queue, MetaGate gate, Supplier<Options> options,
+            ProjectSwitch projectSwitch, Supplier<Radar> radar, @Nullable ToIntFunction<List<HostResult>> report,
+            Function<List<String>, String> addToSiteMap, Function<List<HostResult>, String> toOrganizer,
+            Supplier<List<String>> scopeHosts, BooleanSupplier verifyTls, Supplier<Component> dialogParent, Shortcuts shortcuts,
+            Executor background) {
         super(new BorderLayout(0, 6));
         this.api = api;
         this.dialogParent = dialogParent;
@@ -246,7 +255,7 @@ public final class RadarTab extends JPanel {
         Consumer<String> tell = m -> message.accept(m);
         SendConfirm ask = q -> confirm.ask(q);
         this.server = new ServerStatus(options, verifyTls, gate, radar, background, log, url -> Link.browse(url, log),
-                System::nanoTime);
+                System::nanoTime, shortcuts.bapp());
         this.export = new ExportActions(model, store, options, inScope, background, log, tell, t -> clipboard.accept(t),
                 dialogParent, api.userInterface()::applyThemeToComponent);
         this.scopeCheck = new ScopeCheckButton(options, store, queue, scopeHosts, server::limitsNow, background, log, tell, ask);

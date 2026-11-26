@@ -29,6 +29,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- The "new version" line knows where the plugin came from. Installed from the
+  BApp Store, it says to update in Extensions > BApp Store and shows no jar
+  link. Installed from a jar, it keeps the releases link and adds how to move
+  to the BApp Store version without a second copy.
 - After a domain scan the plugin asks the server once for the subdomain list
   (no hosts of the hourly limit) so the Type column is filled for every row.
 - The domain card counts as checked only the hosts whose account check ran.
