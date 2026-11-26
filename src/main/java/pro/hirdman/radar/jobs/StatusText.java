@@ -46,9 +46,12 @@ public final class StatusText {
     public static String savedScan(@Nullable Instant at, int hosts, int withLeaks, int newerKept) {
         String from = at == null ? "Saved scan"
                 : "Saved scan from " + DateTimeFormatter.ISO_LOCAL_DATE.withZone(ZoneOffset.UTC).format(at);
-        return from + ", nothing was checked now. " + summary(hosts, withLeaks, 0, 0)
-                + (newerKept > 0 ? ". " + hosts(newerKept) + " checked more recently " + (newerKept == 1 ? "was" : "were")
-                        + " left as " + (newerKept == 1 ? "it was" : "they were") : "") + ".";
+        String newer = "";
+        if (newerKept > 0) {
+            newer = ". " + hosts(newerKept) + " checked more recently " + (newerKept == 1 ? "was" : "were") + " left as "
+                    + (newerKept == 1 ? "it was" : "they were");
+        }
+        return from + ", nothing was checked now. " + summary(hosts, withLeaks, 0, 0) + newer + ".";
     }
 
     /** Done status when the server has no saved scan of the domain: nothing was checked, and a check is one click away. */

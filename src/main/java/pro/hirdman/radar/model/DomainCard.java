@@ -20,7 +20,10 @@ public record DomainCard(@Nullable Long emails, @Nullable Long urls, @Nullable S
     public DomainCard {
         emails = emails == null ? null : Math.max(0, emails);
         urls = urls == null ? null : Math.max(0, urls);
-        risk = risk == null || risk.isBlank() ? null : risk.strip().substring(0, Math.min(risk.strip().length(), MAX_RISK));
+        if (risk != null) {
+            String word = risk.strip();
+            risk = word.isEmpty() ? null : word.substring(0, Math.min(word.length(), MAX_RISK));
+        }
         found = found == null ? null : Math.max(0, found);
         checked = checked == null ? null : Math.max(0, checked);
         if (found != null && checked != null && found < checked) {
@@ -33,8 +36,12 @@ public record DomainCard(@Nullable Long emails, @Nullable Long urls, @Nullable S
      * subdomain_limit event, each null when the server did not send it.
      */
     public static DomainCard of(@Nullable DbStats db, @Nullable Done done, @Nullable SubdomainLimit limit) {
-        Integer checked = done != null && done.totalSubdomains() > 0 ? Integer.valueOf(done.totalSubdomains())
-                : limit != null ? Integer.valueOf(limit.count()) : null;
+        Integer checked = null;
+        if (done != null && done.totalSubdomains() > 0) {
+            checked = done.totalSubdomains();
+        } else if (limit != null) {
+            checked = limit.count();
+        }
         Integer found = limit != null ? Integer.valueOf(limit.discovered()) : checked;
         return new DomainCard(db == null ? null : db.emailCount(), db == null ? null : db.urlCount(),
                 db == null ? null : db.risk(), found, checked);
@@ -54,8 +61,14 @@ public record DomainCard(@Nullable Long emails, @Nullable Long urls, @Nullable S
      */
     public String line(String domain) {
         StringJoiner parts = new StringJoiner(" ");
-        String counts = emails != null && urls != null ? count(emails, "email") + " and " + count(urls, "URL")
-                : emails != null ? count(emails, "email") : urls != null ? count(urls, "URL") : null;
+        String counts = null;
+        if (emails != null && urls != null) {
+            counts = count(emails, "email") + " and " + count(urls, "URL");
+        } else if (emails != null) {
+            counts = count(emails, "email");
+        } else if (urls != null) {
+            counts = count(urls, "URL");
+        }
         String level = risk == null ? null : "risk " + risk.substring(0, 1).toUpperCase(Locale.ROOT) + risk.substring(1);
         if (counts != null) {
             parts.add(counts + " in breached databases" + (level == null ? "" : ", " + level) + ".");
