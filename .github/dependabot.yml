@@ -1,11 +1,30 @@
 version: 2
 updates:
-  # A library bump also needs gradle/verification-metadata.xml regenerated, see CONTRIBUTING.md.
+  # A library bump also needs gradle/verification-metadata.xml regenerated: run the "Dependency metadata"
+  # workflow on the pull request's branch, see CONTRIBUTING.md. Read its hash diff before merging.
   - package-ecosystem: gradle
     directory: /
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    ignore:
+      # The minimum Burp version moves only on purpose, with the README, the badge and the CHANGELOG.
+      - dependency-name: "net.portswigger.burp.extensions:montoya-api"
+    groups:
+      # One metadata rebuild closes the whole group.
+      errorprone:
+        patterns:
+          - "com.google.errorprone:*"
+          - "com.uber.nullaway:*"
+          - "net.ltgt.errorprone"
+      junit:
+        patterns:
+          - "org.junit*"
+      pitest:
+        patterns:
+          - "info.solidsoft.pitest"
+          - "info.solidsoft.gradle.pitest:*"
+          - "org.pitest:*"
 
   - package-ecosystem: github-actions
     directory: /

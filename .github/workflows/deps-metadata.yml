@@ -1,0 +1,119 @@
+# Rebuilds gradle/verification-metadata.xml on an empty Gradle cache for a branch (a Dependabot pull request)
+# and commits it there. The owner starts it by hand; it never merges, and a human reads the hash diff first
+# (it is in the job summary and in the commit).
+#
+# Two jobs, so that the code of the branch never runs with a token that can write: "rebuild" builds with a
+# read-only token and passes on one file, "commit" only copies that file and pushes.
+name: Dependency metadata
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: Branch of the pull request, for example dependabot/gradle/junit-6.2.0
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: deps-metadata-${{ inputs.branch }}
+  cancel-in-progress: false
+
+jobs:
+  rebuild:
+    if: github.actor == github.repository_owner
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      BRANCH: ${{ inputs.branch }}
+      # An empty cache, so that every checksum comes from a download.
+      GRADLE_USER_HOME: ${{ github.workspace }}/../gradle-empty-home
+    steps:
+      - name: Refuse the default branch
+        run: |
+          if [ "$BRANCH" = "${{ github.event.repository.default_branch }}" ]; then
+            echo "::error::Run this on the branch of a dependency update, not on the default branch"
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.branch }}
+          persist-credentials: false
+
+      - uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Write the verification metadata
+        run: >
+          ./gradlew -Pmutation --no-daemon --no-configuration-cache
+          --write-verification-metadata sha256
+          test jar jacocoTestReport pitest cyclonedxDirectBom dependencies buildEnvironment
+          -Porg.gradle.java.installations.fromEnv=JAVA_HOME_21_X64
+          -Porg.gradle.java.installations.auto-download=false
+
+      - name: Show the diff
+        id: diff
+        run: |
+          {
+            echo "### Changes to gradle/verification-metadata.xml on $BRANCH"
+            echo
+            git diff --stat -- gradle/verification-metadata.xml
+            echo
+            echo '```diff'
+            git diff -- gradle/verification-metadata.xml | head -c 400000
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if git diff --quiet -- gradle/verification-metadata.xml; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.diff.outputs.changed == 'true'
+        with:
+          name: verification-metadata
+          path: gradle/verification-metadata.xml
+          if-no-files-found: error
+
+    outputs:
+      changed: ${{ steps.diff.outputs.changed }}
+
+  commit:
+    needs: rebuild
+    if: github.actor == github.repository_owner && needs.rebuild.outputs.changed == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: write
+    env:
+      BRANCH: ${{ inputs.branch }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.branch }}
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: verification-metadata
+          path: ${{ runner.temp }}/metadata
+
+      - name: Commit it to the branch
+        run: |
+          cp "$RUNNER_TEMP/metadata/verification-metadata.xml" gradle/verification-metadata.xml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add gradle/verification-metadata.xml
+          git commit -m "Rebuild verification-metadata.xml on an empty cache"
+          git push origin "HEAD:refs/heads/$BRANCH"
+          # A push made with the workflow token starts no CI run: start it by hand, on the same branch.
+          gh workflow run ci.yml --ref "$BRANCH"
+          echo "Committed to $BRANCH. Read the diff above, wait for CI, then merge by hand." >> "$GITHUB_STEP_SUMMARY"
