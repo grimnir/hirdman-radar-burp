@@ -15,7 +15,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
@@ -26,6 +25,7 @@ import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.DoubleSupplier;
 import java.util.function.Function;
@@ -323,15 +323,38 @@ public final class JobRunner {
         fail(c, CRASHED);
     }
 
-    /** The server's limits, asked again once the last answer is an hour old. */
+    /**
+     * The server's limits, asked again once the last answer is an hour old. A refresh that fails keeps the old answer:
+     * a server whose /meta fails while its jobs work does not fail every job.
+     */
     private Meta meta(Run c) throws Stop, InterruptedException {
         Optional<Meta> known = gate.fresh(c.server);
-        return known.isPresent() ? known.get() : askMeta(c);
+        if (known.isPresent()) {
+            return known.get();
+        }
+        Optional<Meta> old = gate.lastFor(c.server);
+        if (old.isEmpty()) {
+            return askMeta(c);
+        }
+        checkCancelled(c);
+        checkPrivate(c);
+        try {
+            // One try, no retries and no failed job: the old answer is still good enough.
+            return passed(c, old, send(c, Radar::meta, null));
+        } catch (ApiException e) {
+            gate.refreshFailed(c.server);
+            event(c, "Hirdman Radar: the server's limits could not be asked again (" + e.getMessage()
+                    + "); the last ones are used");
+            return old.get();
+        }
     }
 
     private Meta askMeta(Run c) throws Stop, InterruptedException {
-        Optional<Meta> before = gate.lastFor(c.server);
-        Meta m = call(c, Radar::meta);
+        return passed(c, gate.lastFor(c.server), call(c, Radar::meta));
+    }
+
+    /** Records a /meta answer; an old-plugin note is logged once per minimum version. */
+    private Meta passed(Run c, Optional<Meta> before, Meta m) {
         gate.passed(c.server, m);
         String need = m.minPluginVersion();
         boolean noted = before.isPresent() && Objects.equals(before.get().minPluginVersion(), need);
@@ -694,12 +717,11 @@ public final class JobRunner {
     private <T> T send(Run c, ApiCall<T> call, @Nullable Consumer<T> lateAnswer)
             throws ApiException, Stop, InterruptedException {
         Radar r = c.radar;
-        AtomicBoolean abandoned = new AtomicBoolean();
-        @Nullable Consumer<T> late = lateAnswer == null ? null : once(lateAnswer);
+        @Nullable LateAnswer<T> late = lateAnswer == null ? null : new LateAnswer<>(lateAnswer);
         FutureTask<T> task = new FutureTask<>(() -> {
             T value = call.call(r);
-            if (abandoned.get() && late != null) {
-                late.accept(value);
+            if (late != null) {
+                late.answered(value);
             }
             return value;
         });
@@ -710,13 +732,13 @@ public final class JobRunner {
                     return task.get(CANCEL_CHECK.toNanos(), TimeUnit.NANOSECONDS);
                 } catch (TimeoutException e) {
                     if (c.token.cancelled()) {
-                        abandon(task, abandoned, late);
+                        abandon(task, late);
                         throw new Stop();
                     }
                 }
             }
         } catch (InterruptedException e) {
-            abandon(task, abandoned, late);
+            abandon(task, late);
             throw e;
         } catch (ExecutionException e) {
             Throwable cause = e.getCause();
@@ -734,19 +756,55 @@ public final class JobRunner {
     }
 
     /**
-     * Stops waiting for a call; an answer that has just come is still handed to {@code lateAnswer}. Such a call is
+     * Stops waiting for a call; its answer, come or still to come, goes to the late-answer handler. Such a call is
      * not interrupted: Burp's stack may end an interrupted request with an error, and the answer would be lost. It
      * comes within the request timeout. Unload still interrupts it, through {@link #close}.
      */
-    private static <T> void abandon(FutureTask<T> task, AtomicBoolean abandoned, @Nullable Consumer<T> lateAnswer) {
-        abandoned.set(true);
-        if (task.cancel(lateAnswer == null) || lateAnswer == null) {
+    private static <T> void abandon(FutureTask<T> task, @Nullable LateAnswer<T> late) {
+        if (late == null) {
+            task.cancel(true);
             return;
         }
-        try {
-            lateAnswer.accept(task.get());
-        } catch (ExecutionException | CancellationException | InterruptedException e) {
-            // No answer to hand over; get() on a finished task never waits.
+        task.cancel(false);
+        late.abandon();
+    }
+
+    /**
+     * Hands the answer of an abandoned call over exactly once, whichever comes first: the answer or the abandon. The
+     * answer is stored before the abandon flag is read and the flag set before the answer is read, so one of the two
+     * always sees the other; the result of the task itself is not relied on.
+     */
+    static final class LateAnswer<T> {
+        private final Consumer<T> to;
+        private final AtomicReference<@Nullable T> value = new AtomicReference<>();
+        private final AtomicBoolean abandoned = new AtomicBoolean();
+        private final AtomicBoolean given = new AtomicBoolean();
+
+        LateAnswer(Consumer<T> to) {
+            this.to = to;
+        }
+
+        /** The call's answer, on the call's thread. */
+        void answered(T answer) {
+            value.set(answer);
+            if (abandoned.get()) {
+                give(answer);
+            }
+        }
+
+        /** The run no longer waits for the answer. */
+        void abandon() {
+            abandoned.set(true);
+            T answer = value.get();
+            if (answer != null) {
+                give(answer);
+            }
+        }
+
+        private void give(T answer) {
+            if (given.compareAndSet(false, true)) {
+                to.accept(answer);
+            }
         }
     }
 
@@ -755,16 +813,6 @@ public final class JobRunner {
         String message = e.serverMessage();
         return e.kind() == ApiException.Kind.HTTP && e.status() == 400 && message != null
                 && message.startsWith("too many hosts");
-    }
-
-    /** The answer reaches {@code to} once, whichever of the call and the cancel hands it over. */
-    private static <T> Consumer<T> once(Consumer<T> to) {
-        AtomicBoolean given = new AtomicBoolean();
-        return value -> {
-            if (given.compareAndSet(false, true)) {
-                to.accept(value);
-            }
-        };
     }
 
     private void retryOrFail(Run c, ApiException e, boolean poll) throws Stop, InterruptedException {

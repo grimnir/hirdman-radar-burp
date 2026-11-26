@@ -526,6 +526,84 @@ class JobRunnerTest {
                 "the same note is not logged every hour");
     }
 
+    /** A runner whose gate answered /meta (max_hosts 20) an hour and a minute ago. */
+    JobRunner afterAnHour(TestClock wall, MetaGate hourly) {
+        hourly.passed(options.server(), new Meta(1, "0.1.0", "anonymous", new Meta.Limits(20, 1.5, 300), null));
+        wall.advance(Duration.ofMinutes(61));
+        return new JobRunner(server -> radar, store, hourly, (d, job) -> pauses.add(d), () -> options, events::add,
+                errors::add, () -> 0.5, clock::get, Runnable::run);
+    }
+
+    @Test
+    void aFailedHourlyRefreshKeepsTheOldLimits() {
+        // A server that fails /meta (an upgrade, a bad answer) while /jobs works must not fail every job.
+        TestClock wall = new TestClock(Instant.parse("2026-11-26T10:00:00Z"), ZoneOffset.UTC);
+        MetaGate hourly = new MetaGate(wall);
+        JobRunner r = afterAnHour(wall, hourly);
+        radar.metas.add(http(500, ""));
+        List<String> all = hosts(0, 30);
+        radar.polls.add(page(21, true, plus(checks(all.subList(0, 20)), done(20, 0))));
+        radar.polls.add(page(11, true, plus(checks(all.subList(20, 30)), done(10, 0))));
+        Job j = job(JobKind.CHECK_HOSTS, null, all, false);
+        r.run(j, j.token());
+        assertEquals(JobState.DONE, j.state(), j.status());
+        assertEquals(List.of(20, 10), radar.started.stream().map(x -> x.hosts().size()).toList(), "the old max_hosts");
+        assertEquals(1, radar.calls.stream().filter("meta"::equals).count(), "one try, no retries");
+        assertEquals(List.of(), pauses.stream().filter(d -> !d.equals(JobRunner.POLL_PAUSE)).toList());
+
+        // The next jobs do not ask again at once, but a few minutes later.
+        radar.subdomains.add(new SubdomainList("example.com", List.of(), List.of()));
+        Job find = job(JobKind.FIND_SUBDOMAINS, "example.com", List.of(), false);
+        r.run(find, find.token());
+        assertEquals(JobState.DONE, find.state(), find.status());
+        assertEquals(1, radar.calls.stream().filter("meta"::equals).count());
+        wall.advance(MetaGate.RETRY_FAILED);
+        radar.subdomains.add(new SubdomainList("example.com", List.of(), List.of()));
+        Job again = job(JobKind.FIND_SUBDOMAINS, "example.com", List.of(), false);
+        r.run(again, again.token());
+        assertEquals(2, radar.calls.stream().filter("meta"::equals).count());
+        assertEquals(JobState.DONE, again.state(), again.status());
+    }
+
+    @Test
+    void aMalformedHourlyRefreshKeepsTheOldLimitsForASubdomainSearch() {
+        TestClock wall = new TestClock(Instant.parse("2026-11-26T10:00:00Z"), ZoneOffset.UTC);
+        MetaGate hourly = new MetaGate(wall);
+        JobRunner r = afterAnHour(wall, hourly);
+        radar.metas.add(ApiException.malformed("limits in /meta out of range", null));
+        radar.subdomains.add(new SubdomainList("example.com", List.of(new SubdomainList.Subdomain("vpn.example.com", 3)),
+                List.of()));
+        Job find = job(JobKind.FIND_SUBDOMAINS, "example.com", List.of(), false);
+        r.run(find, find.token());
+        assertEquals(JobState.DONE, find.state(), find.status());
+        assertEquals(20, hourly.last().orElseThrow().limits().maxHosts());
+    }
+
+    @Test
+    void withoutAnEarlierAnswerAFailingMetaStillFailsTheJob() {
+        radar.metas.add(http(500, ""));
+        radar.metas.add(http(500, ""));
+        radar.metas.add(http(500, ""));
+        radar.metas.add(http(500, ""));
+        radar.metas.add(http(500, ""));
+        Job j = domainJob();
+        run(j);
+        assertEquals(JobState.FAILED, j.state());
+        assertEquals(5, radar.calls.stream().filter("meta"::equals).count());
+    }
+
+    @Test
+    void aPrivateProjectSendsNoRefresh() {
+        TestClock wall = new TestClock(Instant.parse("2026-11-26T10:00:00Z"), ZoneOffset.UTC);
+        MetaGate hourly = new MetaGate(wall);
+        JobRunner r = afterAnHour(wall, hourly);
+        options = new JobRunner.RunOptions(URI.create("https://scan.hirdman.pro"), null, false, 5, true, true);
+        Job j = domainJob();
+        r.run(j, j.token());
+        assertEquals(OFF, j.status());
+        assertEquals(List.of(), radar.calls);
+    }
+
     static final String TOO_MANY = "{\"error\":\"too many hosts: 50 (max 20)\",\"code\":\"bad_request\"}";
 
     @Test

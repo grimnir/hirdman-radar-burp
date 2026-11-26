@@ -19,11 +19,15 @@ import pro.hirdman.radar.api.Meta;
 public final class MetaGate {
 
     static final Duration MAX_AGE = Duration.ofHours(1);
+    /** After a failed refresh the old answer serves this long before a job asks again. */
+    static final Duration RETRY_FAILED = Duration.ofMinutes(5);
 
     private final Clock clock;
     private @Nullable URI server;
     private @Nullable Meta meta;
     private @Nullable Instant at;
+    /** Set after a failed refresh: until then the old answer counts as fresh. */
+    private @Nullable Instant keepUntil;
     private final List<BiConsumer<URI, Meta>> listeners = new CopyOnWriteArrayList<>();
 
     public MetaGate() {
@@ -43,6 +47,7 @@ public final class MetaGate {
             server = s;
             meta = m;
             at = clock.instant();
+            keepUntil = null;
         }
         listeners.forEach(l -> l.accept(s, m));
     }
@@ -56,14 +61,26 @@ public final class MetaGate {
         return s.equals(server) ? Optional.ofNullable(meta) : Optional.empty();
     }
 
-    /** The last answer from {@code s} if it is less than an hour old; a clock set back makes it old. */
+    /**
+     * The last answer from {@code s} if it is less than an hour old, or kept after a failed refresh; a clock set back
+     * makes it old.
+     */
     public synchronized Optional<Meta> fresh(URI s) {
         Instant when = at;
         if (when == null) {
             return Optional.empty();
         }
-        Duration age = Duration.between(when, clock.instant());
-        return age.isNegative() || age.compareTo(MAX_AGE) >= 0 ? Optional.empty() : lastFor(s);
+        Instant now = clock.instant();
+        Duration age = Duration.between(when, now);
+        boolean kept = keepUntil != null && now.isBefore(keepUntil) && !now.isBefore(when);
+        return kept || (!age.isNegative() && age.compareTo(MAX_AGE) < 0) ? lastFor(s) : Optional.empty();
+    }
+
+    /** A refresh of the answer from {@code s} failed: the old one serves a few more minutes, so jobs do not each ask. */
+    public synchronized void refreshFailed(URI s) {
+        if (s.equals(server) && meta != null) {
+            keepUntil = clock.instant().plus(RETRY_FAILED);
+        }
     }
 
     public void addListener(Consumer<Meta> onMeta) {
