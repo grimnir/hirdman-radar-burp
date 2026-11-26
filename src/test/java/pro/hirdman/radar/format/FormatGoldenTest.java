@@ -6,12 +6,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import burp.api.montoya.persistence.PersistedObject;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Function;
-import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import pro.hirdman.radar.api.ServerEvent.Finding;
 import pro.hirdman.radar.burp.Fakes;
@@ -33,7 +33,7 @@ class FormatGoldenTest {
 
     static List<HostResult> sorted(List<HostResult> rows) {
         List<HostResult> copy = new ArrayList<>(rows);
-        copy.sort(java.util.Comparator.comparing(HostResult::host));
+        copy.sort(Comparator.comparing(HostResult::host));
         return copy;
     }
 
@@ -93,7 +93,7 @@ class FormatGoldenTest {
         Function<HostResult, HostResult> asExported = r -> new HostResult(r.host(), r.domain(), r.status(), r.stealer(),
                 r.work(), r.personal(), r.dbRecords(),
                 r.findings().stream().map(f -> new Finding(f.kind(), f.severity(), f.confidence(), f.name(), null, null, null))
-                        .collect(Collectors.toList()),
+                        .toList(),
                 r.checkedAt(), r.sources(), r.login(), false, r.previous());
         assertEquals(FormatSample.rows().stream().map(asExported).toList(), in.rows());
     }
@@ -107,7 +107,6 @@ class FormatGoldenTest {
     void csvGoldenKeepsTheHeaderOf020() {
         String header = Goldens.read("export-0.3.csv").lines().findFirst().orElse("");
         assertTrue(header.startsWith(CSV_HEADER_020), header);
-        assertFalse(header.isEmpty());
     }
 
     @Test
