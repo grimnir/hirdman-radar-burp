@@ -1,6 +1,7 @@
 package pro.hirdman.radar.ui;
 
 import java.time.Duration;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import pro.hirdman.radar.api.ApiException;
@@ -8,6 +9,7 @@ import pro.hirdman.radar.api.JobPage;
 import pro.hirdman.radar.api.JobRequest;
 import pro.hirdman.radar.api.Meta;
 import pro.hirdman.radar.api.Radar;
+import pro.hirdman.radar.api.SavedScan;
 import pro.hirdman.radar.api.SubdomainList;
 
 /** A radar that only answers /meta: with {@link #answer}, or by throwing it when it is an exception. */
@@ -35,6 +37,11 @@ final class TestRadar implements Radar {
 
     @Override
     public SubdomainList subdomains(String domain, boolean rescan) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public Optional<SavedScan> latest(String domain, String maxAge) {
         throw new UnsupportedOperationException();
     }
 

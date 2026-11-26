@@ -257,6 +257,44 @@ class JobQueueTest {
     }
 
     @Test
+    void aSavedScanDoesNotWaitForARunningCheckAndStartsNoServerJob() throws Exception {
+        CountDownLatch release = new CountDownLatch(1);
+        JobQueue q = fakeTimeQueue();
+        Job check = holdWorker(q, release);
+        Job saved = q.submit(JobKind.SAVED_SCAN, "b.com", List.of(), false);
+        waitUntil(() -> saved.state() == JobState.DONE);
+        assertEquals(JobState.RUNNING, check.state());
+        assertEquals(1, radar.started.size());
+        assertEquals("No saved scan of b.com in the last 7 days. Nothing was checked.", saved.status());
+        assertEquals("Saved scan: b.com", saved.displayName());
+        release.countDown();
+        waitUntil(() -> check.state() == JobState.DONE);
+    }
+
+    @Test
+    void aPausedQueueStartsNoSavedScan() throws Exception {
+        JobQueue q = fakeTimeQueue();
+        q.pause();
+        Job saved = q.submit(JobKind.SAVED_SCAN, "a.com", List.of(), false);
+        Thread.sleep(200);
+        assertEquals(JobState.WAITING, saved.state());
+        assertEquals(List.of(), radar.calls);
+        q.resume();
+        waitUntil(() -> saved.state() == JobState.DONE);
+        assertEquals(List.of("latest a.com 7d"), radar.calls);
+    }
+
+    @Test
+    void aSavedScanAndACheckOfTheSameDomainAreDifferentJobs() {
+        JobQueue q = fakeTimeQueue();
+        q.pause();
+        Job saved = q.submit(JobKind.SAVED_SCAN, "a.com", List.of(), false);
+        Job check = q.submit(JobKind.FIND_AND_CHECK, "a.com", List.of(), false);
+        assertNotSame(saved, check);
+        assertSame(saved, q.submit(JobKind.SAVED_SCAN, "a.com", List.of(), false));
+    }
+
+    @Test
     void aPausedQueueStartsNoSubdomainSearch() throws Exception {
         JobQueue q = fakeTimeQueue();
         q.pause();

@@ -8,6 +8,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- *Show saved scan (free)* next to *Find and check* shows the server's last
+  saved scan of the domain, up to 7 days old, in seconds. Nothing is checked
+  and no hosts of the hourly limit are used. The line above the Jobs strip
+  says "Saved scan from <date>, nothing was checked now" and offers *Fresh
+  check*; when the server has no saved scan it says so and offers *Find and
+  check*. The button is never pressed for you, and a Private project blocks it
+  like every other request.
 - A domain card above the results table sums up the last scan of the domain in
   one line: emails and URLs in breached databases with the risk, and how many
   subdomains were found and checked. Parts the server does not send are left

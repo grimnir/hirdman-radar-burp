@@ -358,4 +358,66 @@ class RadarClientTest {
         assertEquals(ApiException.Kind.MALFORMED, e.kind());
         assertTrue(e.getMessage().contains("compressed with br"), e.getMessage());
     }
+
+    /** The shape of the document's /domain/latest example, with its ellipses filled in. */
+    static final String LATEST = """
+            {"scan_id":"c0ffee","domain":"example.com","status":"completed","scanned_at":"2026-11-18T09:12:40Z","replayed":true,
+             "db_stats":{"domain":"example.com","email_count":120,"url_count":45,"total":165,"risk":"high"},
+             "domain_check":{"domain":"example.com","hc_checked":true,"db_email_count":9,"findings":[]},
+             "subdomains":[{"domain":"vpn.example.com","hc_checked":true,"scanned_at":"2026-11-18T09:10:02Z","stealer_count":2,
+               "findings":[{"kind":"stealer_logs","severity":"high","confidence":"tentative","name":"Host found in infostealer logs"}]}],
+             "subdomain_limit":{"count":1,"discovered":212,"message":"x"},
+             "summary":{"total_subdomains":1,"total_stealer_logs":9,"unchecked_hosts":0}}
+            """;
+
+    @Test
+    void latestAsksForTheStoredScanWithoutAKey() throws Exception {
+        server.reply(200, LATEST);
+        SavedScan scan = client.latest("example.com", "7d").orElseThrow();
+        FakeServer.Recorded r = server.requests().get(0);
+        assertEquals("GET", r.method());
+        assertEquals("/api/v1/domain/latest", r.path());
+        assertEquals("domain=example.com&max_age=7d", r.query());
+        assertFalse(r.headers().containsKey("x-api-key"));
+        assertEquals("example.com", scan.domain());
+        assertEquals(java.time.Instant.parse("2026-11-18T09:12:40Z"), scan.scanned().orElseThrow());
+        assertEquals(120L, scan.dbStats().emailCount());
+        assertEquals(212, scan.subdomainLimit().discovered());
+        assertEquals(1, scan.summary().totalSubdomains());
+    }
+
+    @Test
+    void theChecksOfAStoredScanAreReplaysWithTheRootMarked() throws Exception {
+        server.reply(200, LATEST.replace("\"domain_check\":{\"domain\":\"example.com\"",
+                "\"domain_check\":{\"root\":false,\"domain\":\"example.com\""));
+        List<ServerEvent.Check> checks = client.latest("example.com", "7d").orElseThrow().checks();
+        assertEquals(2, checks.size());
+        assertTrue(checks.get(0).root());
+        assertEquals("2026-11-18T09:12:40Z", checks.get(0).scannedAt(), "the root has the time the scan finished");
+        assertFalse(checks.get(1).root());
+        assertEquals("2026-11-18T09:10:02Z", checks.get(1).scannedAt());
+        assertTrue(checks.stream().allMatch(ServerEvent.Check::wasReplayed));
+    }
+
+    @Test
+    void latestAnswers404AsNoSavedScanAndOtherErrorsAsErrors() throws Exception {
+        server.reply(404, "{\"error\":\"no stored scan of example.com in the last 7d\"}");
+        assertTrue(client.latest("example.com", "7d").isEmpty());
+        server.reply(503, "{\"error\":\"scan history does not answer\",\"code\":\"unavailable\"}", "Retry-After", "30");
+        assertEquals(503, fails(() -> client.latest("example.com", "7d")).status());
+        server.reply(429, "{\"error\":\"rate\"}", "Retry-After", "10");
+        assertEquals(429, fails(() -> client.latest("example.com", "7d")).status());
+        server.reply(200, "[1]");
+        assertEquals(ApiException.Kind.MALFORMED, fails(() -> client.latest("example.com", "7d")).kind());
+    }
+
+    @Test
+    void aStoredScanThatSaysLessStillReads() throws Exception {
+        server.reply(200, "{\"domain\":\"example.com\",\"status\":\"completed\"}");
+        SavedScan scan = client.latest("example.com", "7d").orElseThrow();
+        assertEquals(List.of(), scan.checks());
+        assertTrue(scan.scanned().isEmpty());
+        server.reply(200, "{\"scanned_at\":\"yesterday\",\"subdomains\":[null]}");
+        assertTrue(client.latest("example.com", "7d").orElseThrow().scanned().isEmpty());
+    }
 }

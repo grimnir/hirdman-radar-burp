@@ -89,6 +89,8 @@ public final class RadarTab extends JPanel {
             + "Sends only the domain name to the radar server.";
     static final String CHECK_TIP = "Find the subdomains of the domain and check them for leaks. Sends the domain name to the "
             + "radar server; a repeat check also sends the subdomains that are new or not checked in the last 24 h.";
+    static final String SAVED_TIP = "Show the server's last saved scan of the domain, up to 7 days old, without checking anything"
+            + " now. Free: it takes no hosts from your hourly limit. Sends only the domain name to the radar server.";
     static final String RESCAN_TIP = "Scan the domain again instead of sending only its new subdomains and failed checks. "
             + "A domain is rescanned at most once an hour; until then the saved scan is shown. Hosts checked in the last 24 h "
             + "are not checked again. Unticks itself once the job is queued.";
@@ -129,6 +131,7 @@ public final class RadarTab extends JPanel {
     final JTextField domainField = new JTextField(24);
     final JButton findButton = new JButton("Find subdomains");
     final JButton checkButton = new JButton("Find and check");
+    final JButton savedButton = new JButton("Show saved scan (free)");
     final JCheckBox rescanBox = new JCheckBox("Rescan");
     final JLabel domainLabel = new JLabel("Domain");
     final WrapText domainHint = new WrapText("");
@@ -254,6 +257,7 @@ public final class RadarTab extends JPanel {
         add(south(), BorderLayout.SOUTH);
         buildRowMenu();
 
+        doneLine.onFresh = this::freshCheck;
         store.addListener(rowUpdates::mark);
         // The limits of a new /meta answer decide how many hosts "Check the most important" names.
         gate.addListener(m -> SwingUtilities.invokeLater(this::showRest));
@@ -279,12 +283,15 @@ public final class RadarTab extends JPanel {
         checkButton.setToolTipText(CHECK_TIP);
         domainField.addActionListener(e -> submit(JobKind.FIND_AND_CHECK));
         checkButton.addActionListener(e -> submit(JobKind.FIND_AND_CHECK));
+        savedButton.setToolTipText(SAVED_TIP);
+        savedButton.addActionListener(e -> submit(JobKind.SAVED_SCAN));
         findButton.addActionListener(e -> submit(JobKind.FIND_SUBDOMAINS));
         JPanel row = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
         row.add(domainLabel);
         row.add(domainField);
         row.add(findButton);
         row.add(checkButton);
+        row.add(savedButton);
         row.add(rescanBox);
         row.add(Box.createHorizontalStrut(12));
         row.add(scopeCheck.button);
@@ -651,13 +658,25 @@ public final class RadarTab extends JPanel {
             showHint("", null);
         }
         domainField.setText(domain);
-        Job job = queue.submit(kind, domain, List.of(), rescanBox.isSelected());
+        // A saved scan is never rescanned: it sends no check.
+        Job job = queue.submit(kind, domain, List.of(), kind != JobKind.SAVED_SCAN && rescanBox.isSelected());
         hintJob = host ? job : null;
         hintKind = kind;
         // A click that joins an active job without a rescan leaves the box ticked: nothing was rescanned.
         if (job.rescan()) {
             rescanBox.setSelected(false);
         }
+        model.setDomain(domain);
+        refreshDomains(store.domains());
+        jobUpdates.mark();
+    }
+
+    /** The "Fresh check" after a saved scan: the normal check of the domain, which the user asks for. */
+    private void freshCheck(String domain) {
+        if (sayIfPrivate()) {
+            return;
+        }
+        queue.submit(JobKind.FIND_AND_CHECK, domain, List.of(), false);
         model.setDomain(domain);
         refreshDomains(store.domains());
         jobUpdates.mark();

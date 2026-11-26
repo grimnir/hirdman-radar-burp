@@ -25,8 +25,8 @@ import pro.hirdman.radar.api.Radar;
 
 /**
  * Plugin job queue on background threads, never on the Swing thread. Jobs with hosts run one at a time, so at most one
- * server job is live; subdomain searches (one GET each, no server job) have a worker of their own. Among jobs with
- * hosts, those the user asks for go before traffic checks and re-checks.
+ * server job is live; subdomain searches and saved scans (one GET each, no server job) have a worker of their own.
+ * Among jobs with hosts, those the user asks for go before traffic checks and re-checks.
  */
 public final class JobQueue {
 
@@ -35,7 +35,8 @@ public final class JobQueue {
         HOSTS, SUBDOMAINS;
 
         static Lane of(Job job) {
-            return job.kind() == JobKind.FIND_SUBDOMAINS ? SUBDOMAINS : HOSTS;
+            // A subdomain search and a saved scan are one GET each, with no server job.
+            return job.kind() == JobKind.FIND_SUBDOMAINS || job.kind() == JobKind.SAVED_SCAN ? SUBDOMAINS : HOSTS;
         }
     }
 

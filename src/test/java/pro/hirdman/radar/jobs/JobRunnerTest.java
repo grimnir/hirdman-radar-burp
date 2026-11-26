@@ -20,6 +20,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -41,7 +42,9 @@ import pro.hirdman.radar.api.Meta;
 import pro.hirdman.radar.api.Radar;
 import pro.hirdman.radar.api.RadarClient;
 import pro.hirdman.radar.api.Reply;
+import pro.hirdman.radar.api.ServerEvent;
 import pro.hirdman.radar.api.ServerEvent.Check;
+import pro.hirdman.radar.api.SavedScan;
 import pro.hirdman.radar.api.SubdomainList;
 import pro.hirdman.radar.api.Transport;
 import pro.hirdman.radar.config.Options;
@@ -739,6 +742,11 @@ class JobRunnerTest {
             }
 
             @Override
+            public Optional<SavedScan> latest(String domain, String maxAge) throws ApiException {
+                return radar.latest(domain, maxAge);
+            }
+
+            @Override
             public String startJob(JobRequest request) throws ApiException {
                 return radar.startJob(request);
             }
@@ -868,6 +876,11 @@ class JobRunnerTest {
             @Override
             public SubdomainList subdomains(String domain, boolean rescan) throws ApiException {
                 return radar.subdomains(domain, rescan);
+            }
+
+            @Override
+            public Optional<SavedScan> latest(String domain, String maxAge) throws ApiException {
+                return radar.latest(domain, maxAge);
             }
 
             @Override
@@ -1555,6 +1568,11 @@ class JobRunnerTest {
             }
 
             @Override
+            public Optional<SavedScan> latest(String domain, String maxAge) throws ApiException {
+                return radar.latest(domain, maxAge);
+            }
+
+            @Override
             public String startJob(JobRequest request) {
                 inStart.countDown();
                 // Burp's client does not stop on an interrupt: the answer still comes.
@@ -1706,5 +1724,124 @@ class JobRunnerTest {
         radar.polls.add(page(2, true, check("a.example.com", true), done(1, 0)));
         run(job(JobKind.CHECK_HOSTS, null, List.of("a.example.com"), false));
         assertEquals(before, store.card("example.com").orElseThrow());
+    }
+
+    static SavedScan saved(String finished, String... hosts) {
+        List<ServerEvent.Check> subs = java.util.Arrays.stream(hosts).map(h -> new ServerEvent.Check(false, h, 0, 0, 3, 4, 2, true,
+                List.of(new ServerEvent.Finding("stealer_logs", "high", "tentative", "Host found in infostealer logs", "d", "b",
+                        "r")), List.of(), "2026-11-18T09:10:02Z", true)).toList();
+        return new SavedScan("example.com", "completed", finished, new ServerEvent.DbStats("example.com", 120L, 45L, 165L, "high"),
+                new ServerEvent.Check(true, "example.com", 0, 0, 100, 20, 0, true, List.of(), List.of(), null, true), subs,
+                null, new ServerEvent.Done(hosts.length, 0));
+    }
+
+    Job savedJob() {
+        return job(JobKind.SAVED_SCAN, "example.com", List.of(), false);
+    }
+
+    @Test
+    void aSavedScanFillsTheTableWithReplayedRowsAndTheCardAndChecksNothing() {
+        radar.latests.add(Optional.of(saved("2026-11-18T09:12:40Z", "vpn.example.com", "mail.example.com")));
+        Job j = savedJob();
+        assertEquals(List.of(), run(j));
+        assertEquals(JobState.DONE, j.state());
+        assertEquals("Saved scan from 2026-11-18, nothing was checked now. 3 hosts, 2 with leaks.", j.status());
+        assertEquals(List.of("latest example.com 7d"), radar.calls, "no /meta, no job, no listing");
+        HostResult vpn = store.host("vpn.example.com").orElseThrow();
+        assertTrue(vpn.replayed());
+        assertEquals(java.time.Instant.parse("2026-11-18T09:10:02Z"), vpn.checkedAt());
+        assertEquals(2, vpn.stealer());
+        HostResult root = store.host("example.com").orElseThrow();
+        assertTrue(root.wholeDomain());
+        assertEquals(java.time.Instant.parse("2026-11-18T09:12:40Z"), root.checkedAt());
+        assertEquals("example.com: 120 emails and 45 URLs in breached databases, risk High. 2 subdomains found, 2 checked.",
+                store.card("example.com").orElseThrow().line("example.com"));
+        assertTrue(events.contains("Hirdman Radar: finished saved scan of example.com, 3 hosts, 2 with leaks, nothing was checked now"),
+                events.toString());
+    }
+
+    @Test
+    void noSavedScanIsAnAnswerNotAnError() {
+        Job j = savedJob();
+        run(j);
+        assertEquals(JobState.DONE, j.state());
+        assertEquals("No saved scan of example.com in the last 7 days. Nothing was checked.", j.status());
+        assertTrue(StatusText.isNoSavedScan(j.status()));
+        assertTrue(store.all().isEmpty());
+        assertTrue(errors.isEmpty(), errors.toString());
+    }
+
+    @Test
+    void aRowCheckedMoreRecentlyThanTheSavedScanStays() {
+        store.apply("example.com", new ServerEvent.Check(false, "vpn.example.com", 0, 0, 0, 0, 0, true, List.of()),
+                java.time.Instant.parse("2026-11-19T10:00:00Z"));
+        radar.latests.add(Optional.of(saved("2026-11-18T09:12:40Z", "vpn.example.com", "mail.example.com")));
+        Job j = savedJob();
+        run(j);
+        HostResult vpn = store.host("vpn.example.com").orElseThrow();
+        assertEquals(0, vpn.stealer());
+        assertEquals(java.time.Instant.parse("2026-11-19T10:00:00Z"), vpn.checkedAt());
+        assertEquals(2, store.host("mail.example.com").orElseThrow().stealer());
+        assertEquals("Saved scan from 2026-11-18, nothing was checked now. 3 hosts, 1 with leaks. 1 host checked more recently was"
+                + " left as it was.", j.status());
+    }
+
+    @Test
+    void aSavedLargeScanSaysSo() {
+        SavedScan s = saved("2026-11-18T09:12:40Z", "vpn.example.com");
+        radar.latests.add(Optional.of(new SavedScan(s.domain(), s.status(), s.scannedAt(), s.dbStats(), s.domainCheck(),
+                s.subdomains(), new ServerEvent.SubdomainLimit(400, 612), s.summary())));
+        Job j = savedJob();
+        run(j);
+        assertEquals("Saved scan from 2026-11-18, nothing was checked now. 2 hosts, 1 with leaks. Large perimeter: the 400 most"
+                + " important of 612 subdomains were checked.", j.status());
+        assertEquals(List.of("latest example.com 7d"), radar.calls);
+    }
+
+    @Test
+    void aSavedScanWithHostsOfOtherDomainsIgnoresThem() {
+        radar.latests.add(Optional.of(saved("2026-11-18T09:12:40Z", "vpn.example.com", "evil.other.org")));
+        run(savedJob());
+        assertTrue(store.host("evil.other.org").isEmpty());
+        assertTrue(errors.get(0).startsWith(JobRunner.FOREIGN), errors.toString());
+    }
+
+    @Test
+    void aSavedScanIsRefusedInAPrivateProjectBeforeAnyRequest() {
+        options = new JobRunner.RunOptions(URI.create("https://scan.hirdman.pro"), null, false, 5, true, true);
+        Job j = savedJob();
+        run(j);
+        assertEquals(JobState.FAILED, j.state());
+        assertEquals(OFF, j.status());
+        assertEquals(List.of(), radar.calls);
+    }
+
+    @Test
+    void aSavedScanWaitsOutTheRateLimitLikeAnyCall() {
+        radar.latests.add(http(429, "{\"error\":\"slow down\"}", "Retry-After", "10"));
+        radar.latests.add(Optional.of(saved("2026-11-18T09:12:40Z", "vpn.example.com")));
+        Job j = savedJob();
+        run(j);
+        assertEquals(JobState.DONE, j.state());
+        assertEquals(List.of(Duration.ofSeconds(10)), pauses);
+        assertEquals(List.of("latest example.com 7d", "latest example.com 7d"), radar.calls);
+    }
+
+    @Test
+    void aServerErrorFailsTheSavedScanWithoutMakingJobsOrChecks() {
+        radar.latests.add(http(400, "{\"error\":\"bad max_age\"}"));
+        Job j = savedJob();
+        run(j);
+        assertEquals(JobState.FAILED, j.state());
+        assertTrue(radar.started.isEmpty());
+    }
+
+    @Test
+    void aCancelDuringTheSavedScanCallStopsTheJob() {
+        Job j = savedJob();
+        j.markCancelled(false);
+        run(j);
+        assertEquals(JobState.CANCELLED, j.state());
+        assertEquals(List.of(), radar.calls);
     }
 }

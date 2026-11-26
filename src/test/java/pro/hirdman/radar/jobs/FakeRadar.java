@@ -7,6 +7,7 @@ import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -17,6 +18,7 @@ import pro.hirdman.radar.api.JobRequest;
 import pro.hirdman.radar.api.Meta;
 import pro.hirdman.radar.api.Radar;
 import pro.hirdman.radar.api.Reply;
+import pro.hirdman.radar.api.SavedScan;
 import pro.hirdman.radar.api.SubdomainList;
 
 /** Scripted radar: each method answers from its own queue and every call is recorded. */
@@ -35,6 +37,7 @@ final class FakeRadar implements Radar {
 
     final Deque<Object> metas = new ArrayDeque<>();
     final Deque<Object> subdomains = new ArrayDeque<>();
+    final Deque<Object> latests = new ArrayDeque<>();
     final Deque<Object> starts = new ArrayDeque<>();
     final Deque<Object> polls = new ArrayDeque<>();
     final List<String> calls = new CopyOnWriteArrayList<>();
@@ -109,6 +112,13 @@ final class FakeRadar implements Radar {
             return h.list();
         }
         return (SubdomainList) answer(subdomains, null);
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public Optional<SavedScan> latest(String domain, String maxAge) throws ApiException {
+        calls.add("latest " + domain + " " + maxAge);
+        return (Optional<SavedScan>) answer(latests, Optional.empty());
     }
 
     @Override

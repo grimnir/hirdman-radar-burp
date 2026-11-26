@@ -1211,4 +1211,57 @@ class RadarTabTest {
         tab().flush();
         assertFalse(tab().cardLabel.isVisible());
     }
+
+    @Test
+    void showSavedScanQueuesASavedScanJobAndNeverRescans() {
+        tab().domainField.setText(" Example.com ");
+        tab().rescanBox.setSelected(true);
+        tab().savedButton.doClick(0);
+        Job j = queue.jobs().get(0);
+        assertEquals(JobKind.SAVED_SCAN, j.kind());
+        assertEquals("example.com", j.domain());
+        assertFalse(j.rescan());
+        assertEquals("example.com", tab().model.domain());
+        assertEquals("Show saved scan (free)", tab().savedButton.getText());
+        assertTrue(tab().savedButton.getToolTipText().contains("no hosts from your hourly limit"));
+        assertTrue(tab().rescanBox.isSelected(), "Rescan is for a check, not for a saved scan");
+    }
+
+    @Test
+    void showSavedScanIsNotCalledByTypingOrByTheOtherButtons() {
+        tab().domainField.setText("example.com");
+        tab().checkButton.doClick(0);
+        tab().findButton.doClick(0);
+        assertEquals(List.of(JobKind.FIND_AND_CHECK, JobKind.FIND_SUBDOMAINS), queue.jobs().stream().map(Job::kind).toList());
+    }
+
+    @Test
+    void showSavedScanSendsNothingInAPrivateProject() {
+        Options d = Options.defaults();
+        options.set(new Options(d.serverUrl(), true, true, Risk.LOW, true, false, true, 5, false, true));
+        tab().domainField.setText("example.com");
+        tab().savedButton.doClick(0);
+        assertTrue(queue.jobs().isEmpty());
+        assertEquals(RadarTab.PRIVATE_HINT, tab().domainHint.getText());
+    }
+
+    @Test
+    void theFreshCheckOfASavedScanQueuesTheNormalCheck() {
+        tab().doneLine.onFresh.accept("example.com");
+        Job j = queue.jobs().get(0);
+        assertEquals(JobKind.FIND_AND_CHECK, j.kind());
+        assertEquals("example.com", j.domain());
+        assertFalse(j.rescan());
+    }
+
+    @Test
+    void theFreshCheckIsRefusedInAPrivateProject() {
+        Options d = Options.defaults();
+        options.set(new Options(d.serverUrl(), true, true, Risk.LOW, true, false, true, 5, false, true));
+        List<String> said = new ArrayList<>();
+        tab().message = said::add;
+        tab().doneLine.onFresh.accept("example.com");
+        assertTrue(queue.jobs().isEmpty());
+        assertEquals(List.of(ServerLine.OFF_FOR_PROJECT.text()), said);
+    }
 }

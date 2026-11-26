@@ -14,6 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Optional;
 import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 import pro.hirdman.radar.Version;
@@ -23,6 +24,7 @@ public final class RadarClient implements Radar {
 
     private static final Duration META_TIMEOUT = Duration.ofSeconds(15);
     private static final Duration SUBDOMAINS_TIMEOUT = Duration.ofSeconds(75);
+    private static final Duration LATEST_TIMEOUT = Duration.ofSeconds(30);
     private static final Duration JOB_TIMEOUT = Duration.ofSeconds(30);
     private static final Duration POLL_TIMEOUT = Duration.ofSeconds(30);
     // Job ids end up in URL paths, so only plain tokens are accepted.
@@ -70,6 +72,21 @@ public final class RadarClient implements Radar {
             throw ApiException.malformed("more than " + MAX_SUBDOMAINS + " subdomains", null);
         }
         return list;
+    }
+
+    @Override
+    public Optional<SavedScan> latest(String domain, String maxAge) throws ApiException {
+        String query = "?domain=" + URLEncoder.encode(domain, StandardCharsets.UTF_8) + "&max_age="
+                + URLEncoder.encode(maxAge, StandardCharsets.UTF_8);
+        try {
+            return Optional.of(parse(send("GET", "/api/v1/domain/latest" + query, null, LATEST_TIMEOUT), SavedScan.class));
+        } catch (ApiException e) {
+            // No stored scan within max_age; a server without the endpoint answers the same.
+            if (e.kind() == ApiException.Kind.HTTP && e.status() == 404) {
+                return Optional.empty();
+            }
+            throw e;
+        }
     }
 
     @Override

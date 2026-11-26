@@ -55,4 +55,46 @@ class DoneLineTest {
         assertFalse(line.panel.isVisible());
         assertEquals("Done: example.com, 0 of 1 host with leaks.", DoneLine.text("example.com", 0, 1));
     }
+
+    @Test
+    void aSavedScanShowsItsLineAndAFreshCheckButton() {
+        List<String> asked = new java.util.ArrayList<>();
+        line.onFresh = asked::add;
+        String status = "Saved scan from 2026-11-18, nothing was checked now. 3 hosts, 1 with leaks.";
+        Job saved = TestJobs.job(JobKind.SAVED_SCAN, "example.com", List.of(), JobState.DONE, status);
+        assertFalse(line.freshButton.isVisible());
+        line.show(List.of(saved), store::domain);
+        assertTrue(line.panel.isVisible());
+        assertEquals(status, line.label.getText());
+        assertTrue(line.freshButton.isVisible());
+        assertEquals("Fresh check", line.freshButton.getText());
+        line.freshButton.doClick(0);
+        assertEquals(List.of("example.com"), asked);
+    }
+
+    @Test
+    void noSavedScanOffersTheNormalCheck() {
+        Job none = TestJobs.job(JobKind.SAVED_SCAN, "example.com", List.of(), JobState.DONE,
+                "No saved scan of example.com in the last 7 days. Nothing was checked.");
+        line.show(List.of(none), store::domain);
+        assertEquals("No saved scan of example.com in the last 7 days. Nothing was checked.", line.label.getText());
+        assertEquals("Find and check", line.freshButton.getText());
+        assertTrue(line.freshButton.isVisible());
+    }
+
+    @Test
+    void aDomainCheckAfterASavedScanTakesTheFreshButtonAway() {
+        Job saved = TestJobs.job(JobKind.SAVED_SCAN, "example.com", List.of(), JobState.DONE, "Saved scan, nothing was checked now.");
+        line.show(List.of(saved), store::domain);
+        assertTrue(line.freshButton.isVisible());
+        Job check = TestJobs.job(JobKind.FIND_AND_CHECK, "example.com", List.of(), JobState.DONE, "Done");
+        line.show(List.of(saved, check), store::domain);
+        assertFalse(line.freshButton.isVisible());
+    }
+
+    @Test
+    void aFailedSavedScanShowsNothing() {
+        line.show(List.of(TestJobs.job(JobKind.SAVED_SCAN, "example.com", List.of(), JobState.FAILED, "Failed")), store::domain);
+        assertFalse(line.panel.isVisible());
+    }
 }

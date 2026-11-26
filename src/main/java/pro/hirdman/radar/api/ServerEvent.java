@@ -119,6 +119,12 @@ public sealed interface ServerEvent {
             return Boolean.TRUE.equals(hcChecked);
         }
 
+        /** A check of a stored scan: always a replay, at its own time or else {@code scanFinished}. */
+        Check saved(boolean isRoot, @Nullable String scanFinished) {
+            return new Check(isRoot, domain, hcCorpFound, hcOriginFound, dbEmailCount, dbUrlCount, stealerCount, hcChecked,
+                    findings, breachSources, scannedAt != null ? scannedAt : scanFinished, true);
+        }
+
         Check withRoot(boolean isRoot) {
             return new Check(isRoot, domain, hcCorpFound, hcOriginFound, dbEmailCount, dbUrlCount, stealerCount,
                     hcChecked, findings, breachSources, scannedAt, replayed);

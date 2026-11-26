@@ -45,6 +45,7 @@ import pro.hirdman.radar.api.Json;
 import pro.hirdman.radar.api.MalformedEventException;
 import pro.hirdman.radar.api.Meta;
 import pro.hirdman.radar.api.Radar;
+import pro.hirdman.radar.api.SavedScan;
 import pro.hirdman.radar.api.ServerEvent;
 import pro.hirdman.radar.api.ServerEvent.Check;
 import pro.hirdman.radar.api.SubdomainList;
@@ -173,7 +174,11 @@ public final class JobRunner {
         if (job.domain() == null) {
             return subject(job);
         }
-        return (job.kind() == JobKind.FIND_SUBDOMAINS ? "subdomain search for " : "leak check for ") + job.domain();
+        return switch (job.kind()) {
+            case FIND_SUBDOMAINS -> "subdomain search for ";
+            case SAVED_SCAN -> "saved scan of ";
+            default -> "leak check for ";
+        } + job.domain();
     }
 
     /** How event log lines name a job: its domain, or what it checks. */
@@ -298,15 +303,23 @@ public final class JobRunner {
                     return List.of();
                 }
                 c.runningStatus = StatusText.checking(0, c.toCheck.size(), 0);
+            } else if (job.kind() == JobKind.SAVED_SCAN) {
+                c.runningStatus = StatusText.lookingForSaved();
             } else {
                 c.runningStatus = StatusText.finding();
             }
             running(c);
+            if (job.kind() == JobKind.SAVED_SCAN) {
+                // One GET: it needs no limits and takes nothing from them.
+                showSavedScan(c);
+                return List.of();
+            }
             c.meta = meta(c);
             switch (job.kind()) {
                 case FIND_SUBDOMAINS -> findSubdomains(c);
                 case FIND_AND_CHECK -> checkDomain(c);
                 case CHECK_HOSTS -> checkHosts(c);
+                case SAVED_SCAN -> throw new IllegalStateException("handled before the limits");
             }
             return recheckList(c);
         } catch (Stop s) {
@@ -382,6 +395,48 @@ public final class JobRunner {
         store.found(domain, found.hosts(), found.priorities());
         c.job.update(JobState.DONE, StatusText.doneFound(found.hosts().size()));
         event(c, "Hirdman Radar: finished " + subject(c.job) + ", " + StatusText.hosts(found.hosts().size()));
+    }
+
+    /**
+     * The server's last stored scan of the domain, as replayed rows with the time of their check. A row checked more recently
+     * than the saved one is left as it is. Nothing is checked, so no hosts of the hourly limit are used.
+     */
+    private void showSavedScan(Run c) throws Stop, InterruptedException {
+        String domain = validDomain(c);
+        Optional<SavedScan> found = call(c, r -> r.latest(domain, StatusText.SAVED_MAX_AGE));
+        checkCancelled(c);
+        if (found.isEmpty()) {
+            String status = StatusText.noSavedScan(domain);
+            c.job.update(JobState.DONE, status);
+            event(c, "Hirdman Radar: " + status);
+            return;
+        }
+        SavedScan scan = found.get();
+        Instant now = Instant.now();
+        int newer = 0;
+        for (Check check : scan.checks()) {
+            Optional<HostResult> have = HostNames.normalize(check.domain()).flatMap(store::host).filter(HostResult::checked);
+            if (have.isPresent() && have.get().checkedAt() != null && asked(c, have.get().host())
+                    && !check.checkedAt(now).isAfter(have.get().checkedAt())) {
+                c.rows.put(have.get().host(), have.get());
+                newer++;
+                continue;
+            }
+            accept(c, check);
+        }
+        DomainCard card = DomainCard.of(scan.dbStats(), scan.summary(), scan.subdomainLimit());
+        if (!card.isEmpty()) {
+            store.card(domain, card);
+        }
+        int leaks = (int) c.rows.values().stream().filter(HostResult::hasLeaks).count();
+        String status = StatusText.savedScan(scan.scanned().orElse(null), c.rows.size(), leaks, newer);
+        ServerEvent.SubdomainLimit limit = scan.subdomainLimit();
+        if (limit != null) {
+            status += " Large perimeter: " + StatusText.largePerimeter(limit.count(), limit.discovered(), false);
+        }
+        c.job.update(JobState.DONE, status);
+        event(c, "Hirdman Radar: finished " + what(c.job) + ", " + StatusText.hosts(c.rows.size()) + ", " + leaks
+                + " with leaks, nothing was checked now");
     }
 
     private void checkDomain(Run c) throws Stop, InterruptedException {

@@ -3,6 +3,7 @@ package pro.hirdman.radar.jobs;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import org.jspecify.annotations.Nullable;
 
@@ -32,6 +33,32 @@ public final class StatusText {
 
     public static String serverQueue(int position, int etaSec) {
         return "Server queue: #" + position + ", about " + span(etaSec);
+    }
+
+    public static String lookingForSaved() {
+        return "Looking for a saved scan";
+    }
+
+    /** How far back the plugin asks for a saved scan; the server's own default. */
+    public static final String SAVED_MAX_AGE = "7d";
+
+    /** Done status of a saved scan shown without checking anything; {@code at} is when the scan finished, if known. */
+    public static String savedScan(@Nullable Instant at, int hosts, int withLeaks, int newerKept) {
+        String from = at == null ? "Saved scan"
+                : "Saved scan from " + DateTimeFormatter.ISO_LOCAL_DATE.withZone(ZoneOffset.UTC).format(at);
+        return from + ", nothing was checked now. " + summary(hosts, withLeaks, 0, 0)
+                + (newerKept > 0 ? ". " + hosts(newerKept) + " checked more recently " + (newerKept == 1 ? "was" : "were")
+                        + " left as " + (newerKept == 1 ? "it was" : "they were") : "") + ".";
+    }
+
+    /** Done status when the server has no saved scan of the domain: nothing was checked, and a check is one click away. */
+    public static String noSavedScan(String domain) {
+        return "No saved scan of " + domain + " in the last 7 days. Nothing was checked.";
+    }
+
+    /** Whether a done status is {@link #noSavedScan}. */
+    public static boolean isNoSavedScan(String status) {
+        return status.startsWith("No saved scan of ");
     }
 
     public static String finding() {
