@@ -6,6 +6,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Results are saved in the project in a new format. A later version can add
+  data to it without losing what this version saved: a host with a status this
+  version does not know shows as *Not checked yet*, and the other rows load.
+
+### Upgrading
+
+- Results saved by 0.1.0 or 0.2.0 move to the new format once, the first time
+  the project opens with this version, and the old copies are removed. After
+  that 0.2.0 cannot read the project's results; going back to 0.2.0 is not
+  supported.
+
 ## [0.2.0] - 2026-11-21
 
 ### Added
