@@ -1,6 +1,8 @@
 package pro.hirdman.radar.jobs;
 
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -8,6 +10,7 @@ import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
+import java.util.function.LongSupplier;
 import org.jspecify.annotations.Nullable;
 import pro.hirdman.radar.model.HostNames;
 
@@ -15,6 +18,8 @@ import pro.hirdman.radar.model.HostNames;
 public final class Job {
 
     private static final AtomicLong IDS = new AtomicLong();
+    /** How often a long wait looks at the wall clock, which goes on while the machine sleeps. */
+    static final Duration CLOCK_CHECK = Duration.ofSeconds(10);
 
     private final long id = IDS.incrementAndGet();
     private final JobKind kind;
@@ -216,13 +221,39 @@ public final class Job {
         return wakeRequested;
     }
 
-    synchronized void pause(Duration d) throws InterruptedException {
-        long deadline = System.nanoTime() + d.toNanos();
-        long left;
-        while (!wakeRequested && !token.cancelled() && (left = deadline - System.nanoTime()) > 0) {
-            TimeUnit.NANOSECONDS.timedWait(this, left);
+    void pause(Duration d) throws InterruptedException {
+        pause(d, Clock.systemUTC(), System::nanoTime, CLOCK_CHECK);
+    }
+
+    /**
+     * Waits {@code d} by the monotonic clock or by the wall clock, whichever ends first. The monotonic clock stands
+     * still while the machine sleeps, so after a sleep the wall clock ends the wait; a wall clock set back does not
+     * make it longer. The wall clock is looked at every {@code check}.
+     */
+    synchronized void pause(Duration d, Clock clock, LongSupplier nanoTime, Duration check) throws InterruptedException {
+        long nanoEnd = nanoTime.getAsLong() + d.toNanos();
+        Instant wallEnd = clock.instant().plus(d);
+        while (!wakeRequested && !token.cancelled()) {
+            long left = Math.min(nanoEnd - nanoTime.getAsLong(), nanosUntil(clock, wallEnd));
+            if (left <= 0) {
+                break;
+            }
+            TimeUnit.NANOSECONDS.timedWait(this, Math.min(left, check.toNanos()));
         }
         wakeRequested = false;
+    }
+
+    /** Time left until {@code end} by {@code clock}; zero or less once it has passed. */
+    static long nanosUntil(Clock clock, Instant end) {
+        Instant now = clock.instant();
+        if (!now.isBefore(end)) {
+            return 0;
+        }
+        try {
+            return Duration.between(now, end).toNanos();
+        } catch (ArithmeticException e) {
+            return Long.MAX_VALUE;
+        }
     }
 
     private CancelToken newToken() {

@@ -352,8 +352,10 @@ class JobRunnerTest {
         radar.polls.add(page(51, true, plus(checks(all.subList(0, 50)), done(50, 0))));
         radar.polls.add(page(11, true, plus(checks(all.subList(50, 60)), done(10, 0))));
         Job j = job(JobKind.CHECK_HOSTS, null, all, false);
-        run(j);
-        assertTrue(statuses.contains("Hourly limit reached. Continues in 40 min."), statuses.toString());
+        TestClock wall = new TestClock(Instant.parse("2026-11-26T13:25:30Z"), java.time.ZoneOffset.UTC);
+        new JobRunner(server -> radar, store, gate, (d, job) -> pauses.add(d), () -> options, events::add, errors::add,
+                () -> 0.5, clock::get, Runnable::run, wall).run(j, j.token());
+        assertTrue(statuses.contains("Hourly limit reached. Continues at 14:05."), statuses.toString());
         assertTrue(pauses.contains(Duration.ofSeconds(2400)), pauses.toString());
         assertEquals(JobState.DONE, j.state());
         assertEquals(60, store.all().size());

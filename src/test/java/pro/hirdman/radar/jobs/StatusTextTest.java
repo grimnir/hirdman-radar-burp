@@ -45,9 +45,14 @@ class StatusTextTest {
         assertEquals("Server unavailable (HTTP 502). Retrying in 8 s, attempt 3 of 5.",
                 StatusText.retrying("Server unavailable (HTTP 502)", Duration.ofMillis(7600), 3, 5));
         assertEquals("Rate limited by the server. Waiting 60 s.", StatusText.rateLimited(Duration.ofSeconds(60)));
-        assertEquals("Hourly limit reached. Continues in 40 min.", StatusText.hourlyLimit(Duration.ofSeconds(2400)));
-        assertEquals("Hourly limit reached. Continues in 45 s.", StatusText.hourlyLimit(Duration.ofSeconds(45)));
-        assertEquals("Hourly limit reached. Continues in 2 min.", StatusText.hourlyLimit(Duration.ofSeconds(120)));
+        // The moment, in local time: a duration said once goes stale while the job waits.
+        java.time.ZoneId moscow = java.time.ZoneId.of("Europe/Moscow");
+        assertEquals("Hourly limit reached. Continues at 14:05.",
+                StatusText.hourlyLimit(java.time.Instant.parse("2026-11-26T11:05:00Z"), moscow));
+        assertEquals("Hourly limit reached. Continues at 14:05.",
+                StatusText.hourlyLimit(java.time.Instant.parse("2026-11-26T11:05:59Z"), moscow));
+        assertEquals("Hourly limit reached. Continues at 00:00.",
+                StatusText.hourlyLimit(java.time.Instant.parse("2026-11-26T00:00:30Z"), java.time.ZoneOffset.UTC));
         assertEquals("Busy with other jobs from your address. Waiting 30 s.", StatusText.busy(Duration.ofSeconds(30)));
     }
 
@@ -77,7 +82,8 @@ class StatusTextTest {
 
     @Test
     void recheckAndHourlyLimitAndLargePerimeterLines() {
-        assertEquals("Retry in 40 s", StatusText.recheckIn(Duration.ofSeconds(40)));
+        assertEquals("Retry at 09:07", StatusText.recheckAt(java.time.Instant.parse("2026-11-26T09:07:10Z"),
+                java.time.ZoneOffset.UTC));
         assertEquals("Done: 120 hosts, 9 with leaks, 40 not checked yet, 3 failed",
                 StatusText.doneAtHourlyLimit(120, 9, 40, 3, false));
         assertEquals("Done: 120 hosts, 9 with leaks, 40 not checked yet" + StatusText.SAVED_SCAN,

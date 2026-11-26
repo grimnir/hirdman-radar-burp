@@ -57,6 +57,11 @@ All notable changes to this project are documented here. The format follows
 - Checks you ask for (from the tab, the context menu or the request editor)
   start before checks of new hosts seen in traffic and re-checks that were
   queued earlier. A waiting job says which job it waits for.
+- A job waiting for the hourly limit says when it continues, in local time
+  ("Hourly limit reached. Continues at 14:05."), and a re-check says when it
+  starts ("Retry at 14:05"), instead of a time left that was set once and went
+  stale. After the computer slept, such a wait ends as soon as its time has
+  passed, instead of waiting out the rest.
 
 ### Fixed
 

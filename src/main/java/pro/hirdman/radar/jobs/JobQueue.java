@@ -1,6 +1,9 @@
 package pro.hirdman.radar.jobs;
 
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.Iterator;
@@ -14,6 +17,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 import pro.hirdman.radar.Threads;
@@ -50,6 +54,8 @@ public final class JobQueue {
     private final Consumer<Job> onChange;
     private final Timer timer;
     private final Runnable closeTimer;
+    private final Clock clock;
+    private final LongSupplier nanoTime;
     private final List<Job> jobs = new ArrayList<>();
     private final Thread worker;
     private final Thread subdomainWorker;
@@ -76,10 +82,17 @@ public final class JobQueue {
     }
 
     JobQueue(JobRunner runner, Consumer<Job> onChange, Timer timer, Runnable closeTimer) {
+        this(runner, onChange, timer, closeTimer, Clock.system(ZoneId.systemDefault()), System::nanoTime);
+    }
+
+    JobQueue(JobRunner runner, Consumer<Job> onChange, Timer timer, Runnable closeTimer, Clock clock,
+            LongSupplier nanoTime) {
         this.runner = runner;
         this.onChange = onChange;
         this.timer = timer;
         this.closeTimer = closeTimer;
+        this.clock = clock;
+        this.nanoTime = nanoTime;
         this.worker = Threads.daemon("hirdman-radar-jobs").newThread(() -> work(Lane.HOSTS));
         this.subdomainWorker = Threads.daemon("hirdman-radar-subdomains").newThread(() -> work(Lane.SUBDOMAINS));
         worker.start();
@@ -339,12 +352,31 @@ public final class JobQueue {
             return;
         }
         Job recheck = new Job(JobKind.CHECK_HOSTS, null, hosts, false, true, this::changed);
-        recheck.hold(StatusText.recheckIn(JobRunner.RECHECK_DELAY));
+        long nanoDue = nanoTime.getAsLong() + JobRunner.RECHECK_DELAY.toNanos();
+        Instant wallDue = clock.instant().plus(JobRunner.RECHECK_DELAY);
+        recheck.hold(StatusText.recheckAt(wallDue, clock.getZone()));
         if (add(recheck) != recheck) {
             return;
         }
+        releaseWhenDue(recheck, nanoDue, wallDue);
+    }
+
+    /**
+     * Lets the re-check go once either clock passes its time. The timer counts monotonic time, which stands still
+     * while the machine sleeps, so it wakes at least every {@link Job#CLOCK_CHECK} to look at the wall clock.
+     */
+    private void releaseWhenDue(Job recheck, long nanoDue, Instant wallDue) {
+        if (closed || recheck.state() != JobState.WAITING) {
+            return;
+        }
+        long left = Math.min(nanoDue - nanoTime.getAsLong(), Job.nanosUntil(clock, wallDue));
+        if (left <= 0) {
+            release(recheck);
+            return;
+        }
         try {
-            timer.schedule(() -> release(recheck), JobRunner.RECHECK_DELAY);
+            timer.schedule(() -> releaseWhenDue(recheck, nanoDue, wallDue),
+                    Duration.ofNanos(Math.min(left, Job.CLOCK_CHECK.toNanos())));
         } catch (RejectedExecutionException e) {
             // Unloading: the queue is closed and the job cancelled.
         }

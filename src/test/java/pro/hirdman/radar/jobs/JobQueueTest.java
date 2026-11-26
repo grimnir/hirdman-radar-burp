@@ -42,6 +42,11 @@ class JobQueueTest {
     final JobRunner.RunOptions options = new JobRunner.RunOptions(URI.create("https://scan.hirdman.pro"), null, false, 5, true);
     /** Delayed tasks of the manual timer; they run only when a test runs them. */
     final List<Runnable> timed = new CopyOnWriteArrayList<>();
+    /** Delays asked of the timer. */
+    final List<Duration> delays = new CopyOnWriteArrayList<>();
+    /** The queue's clocks: they move only when a test, or the skipping timer, moves them. */
+    final TestClock wall = new TestClock(Instant.parse("2026-11-26T09:00:00Z"), java.time.ZoneOffset.UTC);
+    final java.util.concurrent.atomic.AtomicLong nanos = new java.util.concurrent.atomic.AtomicLong();
     final AtomicBoolean timerClosed = new AtomicBoolean();
     JobQueue queue;
 
@@ -50,12 +55,14 @@ class JobQueueTest {
                 System::nanoTime, Executors.newCachedThreadPool(Threads.daemon("test-http")));
     }
 
-    /** Delays are recorded and skipped: a delayed task runs at once. */
+    /** Delays are recorded and skipped: both clocks move by the delay and the task runs at once. */
     JobQueue queue(Sleeper sleeper) {
         queue = new JobQueue(runner(sleeper, radar), j -> changes.incrementAndGet(), (task, d) -> {
-            pauses.add(d);
+            delays.add(d);
+            nanos.addAndGet(d.toNanos());
+            wall.advance(d);
             task.run();
-        }, () -> timerClosed.set(true));
+        }, () -> timerClosed.set(true), wall, nanos::get);
         return queue;
     }
 
@@ -66,10 +73,17 @@ class JobQueueTest {
     /** Delays are recorded and their tasks kept in {@link #timed}. */
     JobQueue manualTimerQueue() {
         queue = new JobQueue(runner((d, job) -> pauses.add(d), radar), j -> changes.incrementAndGet(), (task, d) -> {
-            pauses.add(d);
+            delays.add(d);
             timed.add(task);
-        }, () -> timerClosed.set(true));
+        }, () -> timerClosed.set(true), wall, nanos::get);
         return queue;
+    }
+
+    /** Runs the timer tasks due so far; a task may schedule the next one. */
+    void runTimers() {
+        List<Runnable> due = List.copyOf(timed);
+        timed.removeAll(due);
+        due.forEach(Runnable::run);
     }
 
     /**
@@ -512,12 +526,13 @@ class JobQueueTest {
         JobQueue q = manualTimerQueue();
         Job recheck = pendingRecheck(q);
         assertEquals(JobState.WAITING, recheck.state());
-        assertEquals("Retry in 2 min", recheck.status());
-        assertEquals(List.of(JobRunner.RECHECK_DELAY), pauses.stream().filter(JobRunner.RECHECK_DELAY::equals).toList());
+        assertEquals("Retry at 09:02", recheck.status());
         drain(q);
         assertEquals(JobState.WAITING, recheck.state(), "a held re-check is not taken before its time");
         q.cancel(recheck);
-        timed.forEach(Runnable::run);
+        nanos.addAndGet(JobRunner.RECHECK_DELAY.toNanos());
+        runTimers();
+        assertEquals(List.of(), timed, "a cancelled re-check is not looked at again");
         drain(q);
         assertEquals(JobState.CANCELLED, recheck.state());
         assertEquals(1, radar.started.size());
@@ -528,9 +543,28 @@ class JobQueueTest {
         JobQueue q = manualTimerQueue();
         Job recheck = pendingRecheck(q);
         radar.polls.add(page(1, true, check("x.a.com", true), done(1, 0)));
-        timed.forEach(Runnable::run);
+        nanos.addAndGet(JobRunner.RECHECK_DELAY.toNanos() - 1);
+        runTimers();
+        assertEquals(JobState.WAITING, recheck.state());
+        assertEquals("Retry at 09:02", recheck.status());
+        nanos.addAndGet(1);
+        runTimers();
         waitUntil(() -> recheck.state() == JobState.DONE);
         assertEquals(2, radar.started.size());
+    }
+
+    @Test
+    void aRecheckGoesWhenTheWallClockSaysSo() throws Exception {
+        // After the machine slept, the monotonic clock is behind; the wall clock decides.
+        JobQueue q = manualTimerQueue();
+        Job recheck = pendingRecheck(q);
+        assertTrue(delays.stream().allMatch(d -> d.compareTo(Duration.ofSeconds(10)) <= 0), delays.toString());
+        radar.polls.add(page(1, true, check("x.a.com", true), done(1, 0)));
+        runTimers();
+        assertEquals(JobState.WAITING, recheck.state());
+        wall.advance(JobRunner.RECHECK_DELAY);
+        runTimers();
+        waitUntil(() -> recheck.state() == JobState.DONE);
     }
 
     @Test
@@ -551,7 +585,8 @@ class JobQueueTest {
         q.shutdown();
         assertTrue(timerClosed.get());
         assertEquals(JobState.CANCELLED, recheck.state());
-        timed.forEach(Runnable::run);
+        wall.advance(JobRunner.RECHECK_DELAY);
+        runTimers();
         assertTrue(q.awaitWorker(Duration.ofSeconds(5)));
         assertEquals(1, radar.started.size());
     }
@@ -566,7 +601,7 @@ class JobQueueTest {
         Job recheck = q.jobs().get(1);
         assertEquals("Re-check failed", recheck.label());
         assertEquals(List.of("x.a.com"), recheck.hosts());
-        assertTrue(pauses.contains(Duration.ofMinutes(2)), pauses.toString());
+        assertEquals(Duration.ofMinutes(2), delays.stream().reduce(Duration.ZERO, Duration::plus), delays.toString());
         assertEquals(List.of("Hirdman Radar: queued leak check for a.com", "Hirdman Radar: queued re-check of 1 host"),
                 events.stream().filter(e -> e.contains("queued")).toList());
         drain(q);
@@ -585,7 +620,7 @@ class JobQueueTest {
             }
         }, (task, d) -> {
             timed.add(task);
-        }, () -> { });
+        }, () -> { }, wall, nanos::get);
         self.set(queue);
         Job j = queue.submit(JobKind.FIND_AND_CHECK, "a.com", List.of(), false);
         waitUntil(() -> j.state() == JobState.DONE);

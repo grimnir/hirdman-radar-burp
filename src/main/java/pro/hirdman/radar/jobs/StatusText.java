@@ -1,6 +1,9 @@
 package pro.hirdman.radar.jobs;
 
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import org.jspecify.annotations.Nullable;
 
 /** Every status line of the Jobs strip. */
@@ -23,8 +26,8 @@ public final class StatusText {
     }
 
     /** A re-check waiting for its delay. */
-    public static String recheckIn(Duration d) {
-        return "Retry in " + span(d);
+    public static String recheckAt(Instant at, ZoneId zone) {
+        return "Retry at " + clockTime(at, zone);
     }
 
     public static String serverQueue(int position, int etaSec) {
@@ -107,8 +110,9 @@ public final class StatusText {
         return "Rate limited by the server. Waiting " + span(after) + ".";
     }
 
-    public static String hourlyLimit(Duration after) {
-        return "Hourly limit reached. Continues in " + span(after) + ".";
+    /** The moment, not the time left: the line is set once and stays right however long the job waits. */
+    public static String hourlyLimit(Instant at, ZoneId zone) {
+        return "Hourly limit reached. Continues at " + clockTime(at, zone) + ".";
     }
 
     public static String busy(Duration after) {
@@ -134,6 +138,11 @@ public final class StatusText {
 
     public static String count(long n, String noun) {
         return n + " " + noun + (n == 1 ? "" : "s");
+    }
+
+    /** Hours and minutes in the user's time zone; the job goes on within that minute. */
+    private static String clockTime(Instant at, ZoneId zone) {
+        return DateTimeFormatter.ofPattern("HH:mm").withZone(zone).format(at);
     }
 
     private static String span(Duration d) {

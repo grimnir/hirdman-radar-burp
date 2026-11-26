@@ -3,8 +3,10 @@ package pro.hirdman.radar.jobs;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.net.URI;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -103,6 +105,8 @@ public final class JobRunner {
     private final Consumer<String> errors;
     private final DoubleSupplier random;
     private final LongSupplier nanoTime;
+    /** Wall clock and time zone of the moments status lines name. */
+    private final Clock clock;
     /** Requests run here, so a cancel does not wait for an answer. */
     private final Executor calls;
 
@@ -121,6 +125,14 @@ public final class JobRunner {
 
     JobRunner(Function<URI, Radar> radar, ResultStore store, MetaGate gate, Sleeper sleeper, Supplier<RunOptions> options,
             Consumer<String> events, Consumer<String> errors, DoubleSupplier random, LongSupplier nanoTime, Executor calls) {
+        // Status lines name moments in the user's own time zone.
+        this(radar, store, gate, sleeper, options, events, errors, random, nanoTime, calls,
+                Clock.system(ZoneId.systemDefault()));
+    }
+
+    JobRunner(Function<URI, Radar> radar, ResultStore store, MetaGate gate, Sleeper sleeper, Supplier<RunOptions> options,
+            Consumer<String> events, Consumer<String> errors, DoubleSupplier random, LongSupplier nanoTime, Executor calls,
+            Clock clock) {
         this.radar = radar;
         this.store = store;
         this.gate = gate;
@@ -131,6 +143,7 @@ public final class JobRunner {
         this.random = random;
         this.nanoTime = nanoTime;
         this.calls = calls;
+        this.clock = clock;
     }
 
     /** Extension unload: requests still waiting for an answer are interrupted. */
@@ -718,7 +731,7 @@ public final class JobRunner {
         String text = switch (r.kind()) {
             case BACKOFF -> StatusText.retrying(r.reason(), r.after(), c.attempts + 1, maxAttempts);
             case RATE_LIMIT -> StatusText.rateLimited(r.after());
-            case HOURLY_LIMIT -> StatusText.hourlyLimit(r.after());
+            case HOURLY_LIMIT -> StatusText.hourlyLimit(clock.instant().plus(r.after()), clock.getZone());
             case BUSY -> StatusText.busy(r.after());
         };
         if (r.countsAsAttempt()) {
