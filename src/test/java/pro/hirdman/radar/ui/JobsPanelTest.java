@@ -21,6 +21,7 @@ import pro.hirdman.radar.jobs.JobRunner;
 import pro.hirdman.radar.jobs.JobState;
 import pro.hirdman.radar.jobs.MetaGate;
 import pro.hirdman.radar.jobs.Sleeper;
+import pro.hirdman.radar.jobs.StatusText;
 import pro.hirdman.radar.jobs.TestJobs;
 import pro.hirdman.radar.model.ResultStore;
 
@@ -30,7 +31,8 @@ class JobsPanelTest {
     final JobRunner runner = new JobRunner(() -> null, new ResultStore(), new MetaGate(), Sleeper.real(),
             () -> new JobRunner.RunOptions(null, "test", false, 5, true), e -> { }, e -> { });
     final JobQueue queue = new JobQueue(runner, () -> null, j -> { });
-    final JobsPanel panel = new JobsPanel(queue);
+    final List<String> settings = new ArrayList<>();
+    final JobsPanel panel = new JobsPanel(queue, () -> settings.add("open"));
 
     @AfterEach
     void tearDown() {
@@ -93,6 +95,20 @@ class JobsPanelTest {
                 TestJobs.job(JobKind.CHECK_HOSTS, null, List.of("a.example.com", "b.example.com"), JobState.DONE, "Done: 2 hosts")));
         assertEquals(List.of("Find and check", "example.com", "Checking 37 of 120, about 55 s left",
                 "Check hosts", "2 hosts", "Done: 2 hosts"), labels());
+    }
+
+    @Test
+    void aJobThatNamesTheSettingsOffersThemOnTheEdt() throws Exception {
+        panel.show(List.of(job(JobState.FAILED, "Server URL in Settings > Extensions > Hirdman Radar is not valid.")));
+        assertEquals(List.of("Open settings", "Retry", "Remove"), buttons());
+        button("Open settings").doClick(0);
+        javax.swing.SwingUtilities.invokeAndWait(() -> { });
+        assertEquals(List.of("open"), settings);
+        // The status changes without the state changing: the button follows the text.
+        panel.show(List.of(job(JobState.FAILED, "Failed: HTTP 500")));
+        assertEquals(List.of("Retry", "Remove"), buttons());
+        panel.show(List.of(job(JobState.RETRYING, StatusText.cannotReach("scan.hirdman.pro"))));
+        assertEquals(List.of("Open settings", "Retry now", "Stop"), buttons());
     }
 
     @Test

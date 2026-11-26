@@ -18,6 +18,7 @@ import pro.hirdman.radar.jobs.Job;
 import pro.hirdman.radar.jobs.JobKind;
 import pro.hirdman.radar.jobs.JobQueue;
 import pro.hirdman.radar.jobs.JobState;
+import pro.hirdman.radar.jobs.StatusText;
 
 /** The Jobs strip: one row per job with its kind, subject, status and the buttons its state allows. */
 public final class JobsPanel extends JPanel {
@@ -26,13 +27,16 @@ public final class JobsPanel extends JPanel {
     private static final int TIP_HOSTS = 20;
 
     private final JobQueue queue;
+    private final Runnable openSettings;
     private final List<Row> rows = new ArrayList<>();
     private final JButton removeFinished = PlainText.button(REMOVE_FINISHED);
     private boolean removeFinishedShown;
 
-    public JobsPanel(JobQueue queue) {
+    /** {@code openSettings} opens Burp's settings window; a job that sends the user there gets a button for it. */
+    public JobsPanel(JobQueue queue, Runnable openSettings) {
         super(new GridBagLayout());
         this.queue = queue;
+        this.openSettings = openSettings;
         removeFinished.addActionListener(e -> queue.removeFinished());
     }
 
@@ -74,6 +78,7 @@ public final class JobsPanel extends JPanel {
         final JLabel status = plain(new JLabel());
         final JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 0));
         @Nullable JobState shownState;
+        boolean shownSettings;
 
         Row(Job job) {
             this.job = job;
@@ -96,11 +101,16 @@ public final class JobsPanel extends JPanel {
             status.setText(job.status());
             PlainText.tip(status, job.status());
             JobState state = job.state();
-            if (state == shownState) {
+            boolean settings = StatusText.namesSettings(job.status());
+            if (state == shownState && settings == shownSettings) {
                 return;
             }
             shownState = state;
+            shownSettings = settings;
             buttons.removeAll();
+            if (settings) {
+                buttons.add(Link.settings(openSettings));
+            }
             switch (state) {
                 case WAITING, RUNNING -> button("Cancel", queue::cancel);
                 case RETRYING -> {

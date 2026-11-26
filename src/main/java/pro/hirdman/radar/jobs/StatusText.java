@@ -95,10 +95,17 @@ public final class StatusText {
                 + (failed > 0 ? ", " + failed + " failed" : "");
     }
 
+    /** Where Burp lists the plugin's settings; texts that send the user there get an "Open settings" link. */
+    public static final String SETTINGS_PATH = "Settings > Extensions > Hirdman Radar";
+
+    public static boolean namesSettings(String text) {
+        return text.contains(SETTINGS_PATH);
+    }
+
     /** No answer from the server: network, proxy, or a certificate a re-signing proxy made. */
     public static String cannotReach(String host) {
         return "Cannot reach " + host + ". The plugin needs internet access, directly or through Burp's upstream proxy."
-                + " Behind a proxy that re-signs HTTPS, turn off the certificate check in Settings > Extensions > Hirdman Radar.";
+                + " Behind a proxy that re-signs HTTPS, turn off the certificate check in " + SETTINGS_PATH + ".";
     }
 
     /** What a domain scan that hit the server's subdomain limit checked; {@code listed}: the rest are in the table. */

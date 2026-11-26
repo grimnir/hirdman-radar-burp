@@ -124,7 +124,7 @@ public final class HirdmanRadar implements BurpExtension {
             RadarTab t = new RadarTab(api, store, queue, gate, settings::snapshot, projectSwitch, radar, createIssues,
                     siteMap::addSelected, new BurpOrganizer(api)::send,
                     () -> BurpSiteMap.inScopeHosts(api.siteMap(), api.scope()::isInScope), settings::verifyTls, suiteFrame,
-                    new Shortcuts(api.extension().isBapp()));
+                    new Shortcuts(api.extension().isBapp(), api.userInterface()::openSettingsWindow));
             t.showLoad(true, false);
             return t;
         });

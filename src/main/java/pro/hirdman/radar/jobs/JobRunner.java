@@ -78,7 +78,7 @@ public final class JobRunner {
 
     public static final String OFF_FOR_PROJECT = "Private project: nothing was sent. The switch is at the bottom of the Hirdman Radar tab.";
     static final String OFF_MID_JOB = "Private project was ticked, so nothing more was sent.";
-    private static final String BAD_SERVER = "Server URL in Settings > Extensions > Hirdman Radar is not valid.";
+    private static final String BAD_SERVER = "Server URL in " + StatusText.SETTINGS_PATH + " is not valid.";
     static final String CRASHED = "Unexpected error. Details are in the extension's Errors tab.";
 
     private static final String FAILED = " failed: ";

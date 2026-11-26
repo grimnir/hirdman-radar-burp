@@ -27,6 +27,12 @@ All notable changes to this project are documented here. The format follows
   sign-on and mail before blog and CDN hosts, as many as your address can check
   this hour.
 
+- An *Open settings* link opens Burp's settings window on the Hirdman Radar
+  panel. It sits next to the notice about traffic checks, the hint about
+  out-of-scope hosts, a server line or job that points to the settings (TLS
+  problems, an invalid Server URL), and in the footer by the version. The
+  texts still name the path Settings > Extensions > Hirdman Radar.
+
 ### Changed
 
 - The "new version" line knows where the plugin came from. Installed from the

@@ -6,6 +6,7 @@ import java.awt.Insets;
 import java.net.URI;
 import javax.swing.JButton;
 import javax.swing.JComponent;
+import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
 
 /** A focusable text link in the theme's secondary colour, or its main one when the secondary reads poorly. */
@@ -20,6 +21,14 @@ final class Link extends JButton {
         setContentAreaFilled(false);
         setMargin(new Insets(0, 0, 0, 0));
         setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+    }
+
+    /** "Open settings": Burp's settings window on the plugin's panel, opened later on the EDT. */
+    static Link settings(Runnable openSettings) {
+        Link link = new Link("Open settings");
+        link.setToolTipText("Opens Burp's settings window on the Hirdman Radar panel.");
+        link.addActionListener(e -> SwingUtilities.invokeLater(openSettings));
+        return link;
     }
 
     @Override

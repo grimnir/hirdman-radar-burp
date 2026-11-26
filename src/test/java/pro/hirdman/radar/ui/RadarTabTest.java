@@ -130,6 +130,8 @@ class RadarTabTest {
     /** Stands in for Burp's main window. */
     final javax.swing.JPanel suiteFrame = new javax.swing.JPanel();
 
+    final List<String> settingsOpened = new CopyOnWriteArrayList<>();
+
     RadarTab tab;
 
     RadarTab tab() {
@@ -143,7 +145,7 @@ class RadarTabTest {
             }, rows -> {
                 organized.add(rows);
                 return "organizer: " + rows.size();
-            }, this::walk, () -> true, () -> suiteFrame, Runnable::run);
+            }, this::walk, () -> true, () -> suiteFrame, new Shortcuts(false, () -> settingsOpened.add("settings")), Runnable::run);
         }
         return tab;
     }
@@ -645,6 +647,54 @@ class RadarTabTest {
         tab.close();
         tab = null;
         assertFalse(tab().noticePanel.isVisible());
+    }
+
+    void assertOpensSettings(javax.swing.AbstractButton link) throws Exception {
+        assertEquals("Open settings", link.getText());
+        int before = settingsOpened.size();
+        link.doClick(0);
+        // Burp is called later on the EDT, not from the click itself.
+        drainEdt();
+        assertEquals(before + 1, settingsOpened.size());
+    }
+
+    @Test
+    void openSettingsLinksSitNextToTheTextsThatNameTheSettingsPath() throws Exception {
+        // The traffic line of the notice.
+        assertTrue(tab().noticeSettings.isVisible());
+        assertSame(tab().gotItButton.getParent(), tab().noticeSettings.getParent());
+        assertOpensSettings(tab().noticeSettings);
+        // The out-of-scope hint.
+        options.set(new Options(Options.DEFAULT_SERVER, true, false, Risk.LOW, true, false, true, 5, false));
+        assertFalse(tab().scopeSettings.isVisible());
+        checked("a.example.com", "high");
+        selectAll();
+        assertTrue(tab().scopeSettings.isVisible());
+        assertOpensSettings(tab().scopeSettings);
+        // The footer, by the version.
+        assertSame(tab().versionLabel.getParent(), tab().footerSettings.getParent());
+        assertOpensSettings(tab().footerSettings);
+    }
+
+    @Test
+    void theServerLineOffersSettingsForATlsOrServerUrlProblem() throws Exception {
+        tab().server.check();
+        drainEdt();
+        assertFalse(tab().server.settingsLink.isVisible());
+        radar.answer.set(pro.hirdman.radar.api.ApiException.unreachable(new java.io.IOException("refused")));
+        tab().server.check();
+        drainEdt();
+        assertTrue(tab().server.settingsLink.isVisible());
+        assertOpensSettings(tab().server.settingsLink);
+        options.set(new Options("http://bad.example", true, false, Risk.LOW, true, false, true, 5, false));
+        tab().server.check();
+        drainEdt();
+        assertTrue(tab().server.settingsLink.isVisible());
+        options.set(Options.defaults());
+        radar.answer.set(META);
+        tab().server.check();
+        drainEdt();
+        assertFalse(tab().server.settingsLink.isVisible());
     }
 
     static final String OFF_LINE = "Private project: nothing is sent to the radar server.";

@@ -106,7 +106,7 @@ public final class RadarTab extends JPanel {
     private static final List<String> NOTICE = List.of(
             "Hirdman Radar sends the domains and host names you pick to the radar server and gets back counts only. "
                     + "Requests, responses, cookies and paths from your project stay in Burp.",
-            "New in-scope hosts from traffic are sent only if you turn that on in Settings > Extensions > Hirdman Radar.",
+            "New in-scope hosts from traffic are sent only if you turn that on in " + StatusText.SETTINGS_PATH + ".",
             "For a project whose host names must not leave Burp, tick \"Private project\" at the bottom of this tab.");
 
     private final MontoyaApi api;
@@ -129,6 +129,10 @@ public final class RadarTab extends JPanel {
     final JPanel noticePanel = new JPanel(new BorderLayout(12, 0));
     final List<WrapText> noticeLines = NOTICE.stream().map(WrapText::new).toList();
     final JButton gotItButton = new JButton("Got it");
+    /** "Open settings" beside the notice's line about traffic checks, beside the out-of-scope hint, and by the version. */
+    final Link noticeSettings;
+    final Link scopeSettings;
+    final Link footerSettings;
     final JTextField domainField = new JTextField(24);
     final JButton findButton = new JButton("Find subdomains");
     final JButton checkButton = new JButton("Find and check");
@@ -250,13 +254,16 @@ public final class RadarTab extends JPanel {
         Predicate<String> inScope = h -> api.scope().isInScope(IssuePlanner.baseUrl(h));
         this.model = new ResultsTableModel(store, inScope);
         this.table = new ResultsTable(model);
-        this.jobsPanel = new JobsPanel(queue);
+        this.jobsPanel = new JobsPanel(queue, shortcuts.openSettings());
         this.jobsScroll = new JobsScroll(jobsPanel);
         // The parts call the tab's dialogs and clipboard through these lambdas, so tests can replace them later.
         Consumer<String> tell = m -> message.accept(m);
         SendConfirm ask = q -> confirm.ask(q);
+        this.noticeSettings = Link.settings(shortcuts.openSettings());
+        this.scopeSettings = Link.settings(shortcuts.openSettings());
+        this.footerSettings = Link.settings(shortcuts.openSettings());
         this.server = new ServerStatus(options, verifyTls, gate, radar, background, log, url -> Link.browse(url, log),
-                System::nanoTime, shortcuts.bapp());
+                System::nanoTime, shortcuts.bapp(), shortcuts.openSettings());
         this.export = new ExportActions(model, store, options, inScope, background, log, tell, t -> clipboard.accept(t),
                 dialogParent, api.userInterface()::applyThemeToComponent);
         this.scopeCheck = new ScopeCheckButton(options, store, queue, scopeHosts, server::limitsNow, background, log, tell, ask);
@@ -339,6 +346,7 @@ public final class RadarTab extends JPanel {
         lines.setLayout(new BoxLayout(lines, BoxLayout.Y_AXIS));
         noticeLines.forEach(lines::add);
         JPanel button = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+        button.add(noticeSettings);
         button.add(gotItButton);
         noticePanel.add(lines, BorderLayout.CENTER);
         noticePanel.add(button, BorderLayout.EAST);
@@ -403,7 +411,11 @@ public final class RadarTab extends JPanel {
         restPanel.setVisible(false);
         JPanel hints = new JPanel(new BorderLayout());
         hints.add(restPanel, BorderLayout.NORTH);
-        hints.add(scopeHint, BorderLayout.SOUTH);
+        scopeSettings.setVisible(false);
+        JPanel scopeRow = new JPanel(new BorderLayout(6, 0));
+        scopeRow.add(scopeHint, BorderLayout.CENTER);
+        scopeRow.add(scopeSettings, BorderLayout.EAST);
+        hints.add(scopeRow, BorderLayout.SOUTH);
         p.add(hints, BorderLayout.SOUTH);
         return p;
     }
@@ -499,13 +511,14 @@ public final class RadarTab extends JPanel {
         long out = o.autoIssues() && !o.includeOutOfScope() ? model.leaksOutOfScope() : 0;
         scopeHint.setText(out == 0 ? "" : outOfScope(out));
         scopeHint.setVisible(out > 0);
+        scopeSettings.setVisible(out > 0);
     }
 
     static String outOfScope(long n) {
         String head = n == 1
                 ? "1 host with leaks is out of Burp's scope, so it gets no issues. Add it"
                 : StatusText.count(n, "host") + " with leaks are out of Burp's scope, so they get no issues. Add them";
-        return head + " to scope, or tick \"Include out-of-scope hosts\" in Settings > Extensions > Hirdman Radar.";
+        return head + " to scope, or tick \"Include out-of-scope hosts\" in " + StatusText.SETTINGS_PATH + ".";
     }
 
     private JPanel south() {
@@ -536,6 +549,7 @@ public final class RadarTab extends JPanel {
         line.add(server.label, BorderLayout.CENTER);
         JPanel notes = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
         notes.add(server.releaseLink);
+        notes.add(server.settingsLink);
         notes.add(server.tlsWarning);
         savingWarning.setFont(savingWarning.getFont().deriveFont(Font.BOLD));
         savingWarning.setToolTipText("Burp did not take the last save of the results: the project file may be read-only or the "
@@ -559,6 +573,7 @@ public final class RadarTab extends JPanel {
         JPanel footer = new JPanel(new BorderLayout(12, 0));
         footer.add(server.footerLabel, BorderLayout.CENTER);
         JPanel corner = new JPanel(new FlowLayout(FlowLayout.RIGHT, 10, 0));
+        corner.add(footerSettings);
         corner.add(versionLabel);
         corner.add(link);
         footer.add(corner, BorderLayout.EAST);

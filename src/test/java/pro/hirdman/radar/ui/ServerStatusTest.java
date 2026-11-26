@@ -42,7 +42,7 @@ class ServerStatusTest {
 
     ServerStatus status(Executor background) {
         if (status == null) {
-            status = new ServerStatus(options::get, verifyTls::get, gate, () -> radar, background, log, opened::add, now::get, bapp);
+            status = new ServerStatus(options::get, verifyTls::get, gate, () -> radar, background, log, opened::add, now::get, bapp, () -> { });
         }
         return status;
     }

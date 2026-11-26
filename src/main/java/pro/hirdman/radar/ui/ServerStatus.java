@@ -25,6 +25,7 @@ import pro.hirdman.radar.api.Meta;
 import pro.hirdman.radar.api.Radar;
 import pro.hirdman.radar.config.Options;
 import pro.hirdman.radar.jobs.MetaGate;
+import pro.hirdman.radar.jobs.StatusText;
 
 /** The server line with its Try again button and release link, the TLS warning, and the footer note. */
 final class ServerStatus {
@@ -35,6 +36,8 @@ final class ServerStatus {
     final JLabel label = plain(new JLabel());
     final JButton tryAgainButton = new JButton("Try again");
     final Link releaseLink = new Link("");
+    /** Shown beside a server line that sends the user to the settings. */
+    final Link settingsLink;
     final JLabel tlsWarning = label("TLS verification is off");
     final JLabel footerLabel = label(ServerLine.footer(null));
 
@@ -63,10 +66,11 @@ final class ServerStatus {
 
     /**
      * A /meta answer that reaches {@code gate}, from this check or from a job, updates the line on the EDT; {@code browse}
-     * opens the release page and runs in the background; {@code bapp}: the plugin comes from the BApp Store.
+     * opens the release page and runs in the background; {@code bapp}: the plugin comes from the BApp Store;
+     * {@code openSettings} opens Burp's settings window.
      */
     ServerStatus(Supplier<Options> options, BooleanSupplier verifyTls, MetaGate gate, Supplier<Radar> radar, Executor background,
-            TabLog log, Consumer<String> browse, LongSupplier nanoTime, boolean bapp) {
+            TabLog log, Consumer<String> browse, LongSupplier nanoTime, boolean bapp, Runnable openSettings) {
         this.options = options;
         this.verifyTls = verifyTls;
         this.gate = gate;
@@ -75,6 +79,8 @@ final class ServerStatus {
         this.log = log;
         this.nanoTime = nanoTime;
         this.bapp = bapp;
+        settingsLink = Link.settings(openSettings);
+        settingsLink.setVisible(false);
         tryAgainButton.addActionListener(e -> check());
         tryAgainButton.setVisible(false);
         releaseLink.setVisible(false);
@@ -83,8 +89,8 @@ final class ServerStatus {
             background.execute(() -> browse.accept(url));
         });
         tlsWarning.setFont(tlsWarning.getFont().deriveFont(Font.BOLD));
-        tlsWarning.setToolTipText("The radar server's certificate is not checked. Turn the check back on in Settings > "
-                + "Extensions > Hirdman Radar unless a proxy re-signs HTTPS.");
+        tlsWarning.setToolTipText("The radar server's certificate is not checked. Turn the check back on in "
+                + StatusText.SETTINGS_PATH + " unless a proxy re-signs HTTPS.");
         tlsWarning.setVisible(false);
         gate.addServerListener((server, m) -> SwingUtilities.invokeLater(() -> showMeta(server, m)));
     }
@@ -160,7 +166,7 @@ final class ServerStatus {
         }
         Optional<String> problem = o.serverUrlProblem();
         if (problem.isPresent()) {
-            show(ServerLine.badUrl(problem.get()));
+            show(ServerLine.badUrl(problem.get()), true);
             return;
         }
         ConnectionSettings server = ConnectionSettings.of(o.serverUrl());
@@ -214,6 +220,11 @@ final class ServerStatus {
     }
 
     private void show(ServerLine line) {
+        show(line, StatusText.namesSettings(line.text()));
+    }
+
+    private void show(ServerLine line, boolean settings) {
+        settingsLink.setVisible(settings);
         label.setText(line.text());
         PlainText.tip(label, line.text());
         tryAgainButton.setVisible(line.tryAgain());
