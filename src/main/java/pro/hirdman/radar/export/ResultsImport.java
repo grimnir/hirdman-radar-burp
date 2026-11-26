@@ -14,7 +14,9 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -31,8 +33,11 @@ import pro.hirdman.radar.model.Risk;
 
 /**
  * Reads a JSON file of {@link ResultsExport} back into rows. The file can come from anyone, so it is all or nothing: any
- * field the export does not write, or writes otherwise, refuses the whole file. Server texts are not in the export, so
- * imported findings have none.
+ * field the export does not write, or writes otherwise, refuses the whole file. Two kinds of file are read: one without
+ * {@code schema} is a 0.2 export, whose status, risk and login page are labels, and one of a schema above the current
+ * is read tolerantly, skipping unknown fields and rows with an unknown status or risk and listing them. Values of the
+ * fields this version knows are checked the same in every case. Server texts are not in the export, so imported
+ * findings have none.
  */
 public final class ResultsImport {
 
@@ -42,9 +47,13 @@ public final class ResultsImport {
     static final int MAX_HOSTS = 100_000;
     /** The export writes one-line texts of at most 300 characters. */
     static final int MAX_TEXT = 1_000;
+    /** How many skipped fields and rows are named in the summary; the rest are only counted. */
+    static final int MAX_NOTES = 10;
+    /** A check time this far past now is a wrong clock, not a check. */
+    private static final Duration CLOCK_SLACK = Duration.ofMinutes(5);
     private static final int MAX_FIELD_SHOWN = 40;
 
-    private static final Set<String> TOP = Set.of("tool", "version", "exported_at", "domain", "report_url", "note", "hosts");
+    private static final Set<String> TOP = Set.of("tool", "schema", "version", "exported_at", "domain", "report_url", "note", "hosts");
     private static final Set<String> HOST = Set.of("host", "domain", "status", "risk", "in_scope", "stealer", "work_accounts",
             "personal_accounts", "db_records", "latest_breach", "login_page", "breach_sources", "checked_at", "findings", "previous");
     private static final Set<String> COUNTS = Set.of("stealer", "work_accounts", "personal_accounts", "db_records");
@@ -52,7 +61,6 @@ public final class ResultsImport {
     private static final Set<String> SOURCE = Set.of("name", "date", "count");
     private static final Set<String> LOGIN = Set.of("type", "path");
     private static final Set<String> PREVIOUS = Set.of("stealer", "work_accounts", "personal_accounts", "db_records", "checked_at");
-    private static final Set<String> RISKS = Set.of(Risk.LOW.label(), Risk.MEDIUM.label(), Risk.HIGH.label());
 
     /** Why a file was not imported, in words for the user. */
     public static final class Refused extends Exception {
@@ -61,22 +69,40 @@ public final class ResultsImport {
         }
     }
 
-    private ResultsImport() {
+    /**
+     * The rows of a file in file order, and what a newer file had that this version skipped: {@code skipped} counts it
+     * all, {@code notes} names the first {@link #MAX_NOTES}.
+     */
+    public record Imported(List<HostResult> rows, List<String> notes, int skipped) {
+    }
+
+    private final Instant now;
+    /** A file of a newer schema: unknown fields and rows are skipped, not refused. */
+    private final boolean tolerant;
+    /** A file of 0.2: labels in place of codes. */
+    private final boolean legacy;
+    private final List<String> notes = new ArrayList<>();
+    private int skipped;
+
+    private ResultsImport(Instant now, boolean tolerant, boolean legacy) {
+        this.now = now;
+        this.tolerant = tolerant;
+        this.legacy = legacy;
     }
 
     /** The rows of an export, in file order; {@code now} bounds check times. */
-    public static List<HostResult> parse(@Nullable String json, Instant now) throws Refused {
+    public static Imported parse(@Nullable String json, Instant now) throws Refused {
         return parse(json, now, MAX_HOSTS);
     }
 
-    static List<HostResult> parse(@Nullable String json, Instant now, int maxHosts) throws Refused {
+    static Imported parse(@Nullable String json, Instant now, int maxHosts) throws Refused {
         if (json != null && json.length() > MAX_CHARS) {
             throw new Refused("the file is too large");
         }
         if (json == null || json.isBlank()) {
             throw new Refused("the file is empty");
         }
-        JsonElement parsed = read(json);
+        JsonElement parsed = parseStrict(json);
         if (parsed == null) {
             throw new Refused("the file is not JSON");
         }
@@ -84,6 +110,28 @@ public final class ResultsImport {
                 || !"Hirdman Radar".equals(tool.getAsString())) {
             throw new Refused("the file is not a Hirdman Radar JSON export");
         }
+        int schema = schema(root);
+        ResultsImport in = new ResultsImport(now, schema > ResultsExport.SCHEMA, schema == 0);
+        return in.read(root, maxHosts);
+    }
+
+    /** 0 for a file without a schema (0.2), else the schema, which is at least 2. */
+    private static int schema(JsonObject root) throws Refused {
+        if (!root.has("schema")) {
+            return 0;
+        }
+        try {
+            long v = count(root, "schema", "", Integer.MAX_VALUE);
+            if (v >= ResultsExport.SCHEMA) {
+                return (int) v;
+            }
+        } catch (Refused e) {
+            // Said below, with the rule for a schema.
+        }
+        throw new Refused("schema is not a whole number of 2 or more");
+    }
+
+    private Imported read(JsonObject root, int maxHosts) throws Refused {
         known(root, TOP, "");
         if (!(root.get("hosts") instanceof JsonArray hosts)) {
             throw new Refused("the file has no host list");
@@ -95,14 +143,18 @@ public final class ResultsImport {
             throw new Refused("the file has more than " + maxHosts + " hosts");
         }
         List<HostResult> rows = new ArrayList<>(hosts.size());
+        Map<String, Integer> seen = new HashMap<>();
         for (int i = 0; i < hosts.size(); i++) {
-            rows.add(host(hosts.get(i), i + 1, now));
+            HostResult row = host(hosts.get(i), i + 1, seen);
+            if (row != null) {
+                rows.add(row);
+            }
         }
-        return rows;
+        return new Imported(rows, List.copyOf(notes), skipped);
     }
 
     /** Strict JSON, one value and nothing after it; null when the text is not that. */
-    private static @Nullable JsonElement read(String json) {
+    private static @Nullable JsonElement parseStrict(String json) {
         try {
             JsonReader reader = new JsonReader(new StringReader(json));
             reader.setStrictness(Strictness.STRICT);
@@ -113,7 +165,8 @@ public final class ResultsImport {
         }
     }
 
-    private static HostResult host(JsonElement el, int n, Instant now) throws Refused {
+    /** The row, or null when a tolerant read skips it. */
+    private @Nullable HostResult host(JsonElement el, int n, Map<String, Integer> seen) throws Refused {
         if (!(el instanceof JsonObject o)) {
             throw new Refused("host " + n + " is not an object");
         }
@@ -122,8 +175,11 @@ public final class ResultsImport {
         if (host.isEmpty()) {
             throw new Refused("host " + n + ": host " + quote(rawHost) + " is not a host name");
         }
+        Integer first = seen.putIfAbsent(host.get(), n);
+        if (first != null) {
+            throw new Refused("host " + n + " repeats host " + first);
+        }
         String at = "host " + n + " (" + host.get() + "): ";
-        known(o, HOST, at);
         String rawDomain = text(o, "domain", at);
         Optional<String> domain = HostNames.normalize(rawDomain);
         if (domain.isEmpty()) {
@@ -132,20 +188,24 @@ public final class ResultsImport {
         if (!HostNames.within(host.get(), domain.get())) {
             throw new Refused(at + "host is not under its domain " + domain.get());
         }
-        HostStatus status = status(text(o, "status", at), at);
-        String risk = text(o, "risk", at);
-        if (risk != null && !RISKS.contains(risk)) {
-            throw new Refused(at + "risk is not a risk");
+        String statusText = text(o, "status", at);
+        HostStatus status = status(statusText);
+        if (status == null) {
+            return skipRow(at + "unknown status " + quote(statusText));
         }
+        if (!riskKnown(text(o, "risk", at))) {
+            return skipRow(at + "risk is not a risk");
+        }
+        known(o, HOST, at);
         if (present(o, "in_scope") && !(o.get("in_scope") instanceof JsonPrimitive p && p.isBoolean())) {
             throw new Refused(at + "in_scope is not true or false");
         }
         text(o, "latest_breach", at);
-        Instant checkedAt = time(o, "checked_at", at, now);
+        Instant checkedAt = time(o, "checked_at", at);
         LoginPage login = login(o, at);
         List<Finding> findings = findings(o, at);
         List<BreachSource> sources = sources(o, at);
-        Previous previous = previous(o, at, now);
+        Previous previous = previous(o, at);
 
         if (status == HostStatus.FOUND || status == HostStatus.NOT_CHECKED) {
             String what = status == HostStatus.FOUND ? "a host not checked yet" : "a failed check";
@@ -175,16 +235,46 @@ public final class ResultsImport {
                 false, previous);
     }
 
-    private static HostStatus status(@Nullable String label, String at) throws Refused {
+    /** A tolerant read skips the row and says why; any other read refuses the file. */
+    private @Nullable HostResult skipRow(String why) throws Refused {
+        if (!tolerant) {
+            throw new Refused(why);
+        }
+        note(why);
+        return null;
+    }
+
+    private void note(String what) {
+        skipped++;
+        if (notes.size() < MAX_NOTES) {
+            notes.add(what);
+        }
+    }
+
+    /** The status of a code, or of a label in a file of 0.2; null when it is neither. */
+    private @Nullable HostStatus status(@Nullable String value) {
         for (HostStatus s : HostStatus.values()) {
-            if (s.label().equals(label)) {
+            if ((legacy ? s.label() : s.code()).equals(value)) {
                 return s;
             }
         }
-        throw new Refused(at + "unknown status " + quote(label));
+        return null;
     }
 
-    private static List<Finding> findings(JsonObject o, String at) throws Refused {
+    /** No risk, or a code (a label in a file of 0.2) of a risk a host can have. */
+    private boolean riskKnown(@Nullable String value) {
+        if (value == null) {
+            return true;
+        }
+        for (Risk r : Risk.values()) {
+            if (r != Risk.NONE && (legacy ? r.label() : r.code()).equals(value)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private List<Finding> findings(JsonObject o, String at) throws Refused {
         if (!present(o, "findings")) {
             return List.of();
         }
@@ -205,7 +295,7 @@ public final class ResultsImport {
         return out;
     }
 
-    private static List<BreachSource> sources(JsonObject o, String at) throws Refused {
+    private List<BreachSource> sources(JsonObject o, String at) throws Refused {
         if (!present(o, "breach_sources")) {
             return List.of();
         }
@@ -224,7 +314,7 @@ public final class ResultsImport {
         return out;
     }
 
-    private static @Nullable LoginPage login(JsonObject o, String at) throws Refused {
+    private @Nullable LoginPage login(JsonObject o, String at) throws Refused {
         if (!present(o, "login_page")) {
             return null;
         }
@@ -233,11 +323,11 @@ public final class ResultsImport {
             throw new Refused(at + "login_page is not an object");
         }
         known(l, LOGIN, lat);
-        return LoginPage.exported(text(l, "type", lat), text(l, "path", lat))
+        return LoginPage.exported(text(l, "type", lat), text(l, "path", lat), legacy)
                 .orElseThrow(() -> new Refused(at + "login_page is not one the plugin writes"));
     }
 
-    private static @Nullable Previous previous(JsonObject o, String at, Instant now) throws Refused {
+    private @Nullable Previous previous(JsonObject o, String at) throws Refused {
         if (!present(o, "previous")) {
             return null;
         }
@@ -247,14 +337,17 @@ public final class ResultsImport {
         }
         known(p, PREVIOUS, pat);
         return new Previous(intCount(p, "stealer", pat), intCount(p, "work_accounts", pat), intCount(p, "personal_accounts", pat),
-                count(p, "db_records", pat, Long.MAX_VALUE), time(p, "checked_at", pat, now));
+                count(p, "db_records", pat, Long.MAX_VALUE), time(p, "checked_at", pat));
     }
 
-    /** Refuses the first field not in {@code allowed}. */
-    private static void known(JsonObject o, Set<String> allowed, String at) throws Refused {
+    /** Refuses the first field not in {@code allowed}; a tolerant read skips it and says so. */
+    private void known(JsonObject o, Set<String> allowed, String at) throws Refused {
         for (String key : o.keySet()) {
             if (!allowed.contains(key)) {
-                throw new Refused(at + "unknown field " + quote(key));
+                if (!tolerant) {
+                    throw new Refused(at + "unknown field " + quote(key));
+                }
+                note(at + "unknown field " + quote(key));
             }
         }
     }
@@ -305,8 +398,8 @@ public final class ResultsImport {
         return (int) count(o, name, at, Integer.MAX_VALUE);
     }
 
-    /** An ISO time no later than a day past {@code now}, or null when absent. */
-    private static @Nullable Instant time(JsonObject o, String name, String at, Instant now) throws Refused {
+    /** An ISO time no later than a few minutes past {@code now}, or null when absent. */
+    private @Nullable Instant time(JsonObject o, String name, String at) throws Refused {
         String s = text(o, name, at);
         if (s == null) {
             return null;
@@ -317,7 +410,7 @@ public final class ResultsImport {
         } catch (DateTimeParseException e) {
             throw new Refused(at + name + " is not a time");
         }
-        if (t.isAfter(now.plus(Duration.ofDays(1)))) {
+        if (t.isAfter(now.plus(CLOCK_SLACK))) {
             throw new Refused(at + name + " is in the future");
         }
         return t;

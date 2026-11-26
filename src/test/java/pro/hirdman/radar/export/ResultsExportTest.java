@@ -37,6 +37,7 @@ class ResultsExportTest {
                 Instant.parse("2026-11-17T21:00:00Z"));
         JsonObject root = JsonParser.parseString(json).getAsJsonObject();
         assertEquals("Hirdman Radar", root.get("tool").getAsString());
+        assertEquals(2, root.get("schema").getAsInt());
         assertEquals("0.1.0", root.get("version").getAsString());
         assertEquals("2026-11-17T21:00:00Z", root.get("exported_at").getAsString());
         assertEquals("example.com", root.get("domain").getAsString());
@@ -46,8 +47,8 @@ class ResultsExportTest {
 
         JsonObject h = root.getAsJsonArray("hosts").get(0).getAsJsonObject();
         assertEquals("vpn.example.com", h.get("host").getAsString());
-        assertEquals("Checked (leaks found)", h.get("status").getAsString());
-        assertEquals("High", h.get("risk").getAsString());
+        assertEquals("leaks", h.get("status").getAsString());
+        assertEquals("high", h.get("risk").getAsString());
         assertTrue(h.get("in_scope").getAsBoolean());
         assertEquals(12, h.get("stealer").getAsInt());
         assertEquals(3, h.get("work_accounts").getAsInt());
@@ -67,7 +68,7 @@ class ResultsExportTest {
         assertEquals(3, source.get("count").getAsInt());
 
         JsonObject n = root.getAsJsonArray("hosts").get(1).getAsJsonObject();
-        assertEquals("Check failed", n.get("status").getAsString());
+        assertEquals("failed", n.get("status").getAsString());
         assertFalse(n.get("in_scope").getAsBoolean());
         assertTrue(n.get("stealer").isJsonNull(), "unknown counts are null, never 0");
         assertTrue(n.get("latest_breach").isJsonNull());
@@ -81,7 +82,7 @@ class ResultsExportTest {
         JsonArray hosts = JsonParser.parseString(ResultsExport.json("example.com", List.of(r, rows.get(1)), h -> true, null, "0.1.0",
                 AT)).getAsJsonObject().getAsJsonArray("hosts");
         JsonObject login = hosts.get(0).getAsJsonObject().getAsJsonObject("login_page");
-        assertEquals("FortiGate SSL VPN", login.get("type").getAsString());
+        assertEquals("fortigate_vpn", login.get("type").getAsString());
         assertEquals("/remote/login", login.get("path").getAsString());
         assertTrue(hosts.get(1).getAsJsonObject().get("login_page").isJsonNull());
         assertTrue(ResultsExport.csv(List.of(r), h -> true).strip().endsWith(",FortiGate SSL VPN at /remote/login,"),

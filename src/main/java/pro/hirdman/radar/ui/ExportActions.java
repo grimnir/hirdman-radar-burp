@@ -159,17 +159,18 @@ final class ExportActions {
             SwingUtilities.invokeLater(() -> message.accept("Could not read " + name + ". Details are in the extension's Errors tab."));
             return;
         }
-        List<HostResult> rows;
+        ResultsImport.Imported in;
         try {
-            rows = ResultsImport.parse(json, Instant.now());
+            in = ResultsImport.parse(json, Instant.now());
         } catch (ResultsImport.Refused e) {
             refuse(path, name, e.getMessage());
             return;
         }
-        ResultStore.Merged m = store.merge(rows);
-        log.info("Hirdman Radar: imported " + StatusText.count(rows.size(), "host") + " from " + path + ": " + m.added() + " new, "
-                + m.updated() + " updated, " + m.kept() + " kept" + (m.full() > 0 ? ", " + m.full() + " left out" : ""));
-        SwingUtilities.invokeLater(() -> message.accept(importedText(name, m)));
+        ResultStore.Merged m = store.merge(in.rows());
+        log.info("Hirdman Radar: imported " + StatusText.count(in.rows().size(), "host") + " from " + path + ": " + m.added() + " new, "
+                + m.updated() + " updated, " + m.kept() + " kept" + (m.full() > 0 ? ", " + m.full() + " left out" : "")
+                + (in.skipped() > 0 ? "; skipped " + in.skipped() + ": " + skippedList(in) : ""));
+        SwingUtilities.invokeLater(() -> message.accept(importedText(name, m, in)));
     }
 
     private void refuse(Path path, String name, @Nullable String why) {
@@ -177,7 +178,13 @@ final class ExportActions {
         SwingUtilities.invokeLater(() -> message.accept("Could not import " + name + ": " + why + "." + IMPORT_ONLY));
     }
 
-    static String importedText(String name, ResultStore.Merged m) {
+    /** What a newer file had that this version skipped: the first few, then how many more. */
+    private static String skippedList(ResultsImport.Imported in) {
+        int more = in.skipped() - in.notes().size();
+        return String.join("; ", in.notes()) + (more > 0 ? "; and " + more + " more" : "");
+    }
+
+    static String importedText(String name, ResultStore.Merged m, ResultsImport.Imported in) {
         List<String> parts = new ArrayList<>();
         if (m.added() > 0) {
             parts.add(StatusText.count(m.added(), "new host"));
@@ -192,7 +199,8 @@ final class ExportActions {
             parts.add(m.full() + " left out (the project holds as many hosts as it can)");
         }
         return "Imported " + name + ": " + (parts.isEmpty() ? "no hosts" : String.join(", ", parts))
-                + ". Nothing was sent to the radar server.";
+                + ". Nothing was sent to the radar server."
+                + (in.skipped() > 0 ? " Skipped as unknown to this version: " + skippedList(in) + "." : "");
     }
 
     private Optional<Path> chooseImport() {

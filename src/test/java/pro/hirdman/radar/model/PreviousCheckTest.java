@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import org.junit.jupiter.api.Test;
 import pro.hirdman.radar.api.ServerEvent.Check;
 import pro.hirdman.radar.model.HostResult.Previous;
@@ -142,8 +143,12 @@ class PreviousCheckTest {
                 "previous":{"stealer":-4,"work":2,"personal":0,"db_records":0,"checked_at":"3026-01-01T00:00:00Z"}},\
                 {"host":"b.example.com","domain":"example.com","status":"FOUND","stealer":0,"work":0,"personal":0,"db_records":0,\
                 "findings":[],"sources":[],"previous":{"stealer":4,"work":0,"personal":0,"db_records":0,"checked_at":null}}]}""";
+        java.time.Instant before = java.time.Instant.now();
         ResultStore s = ResultsJson.read(forged, errors::add);
-        assertEquals(Previous.FIRST, s.host("a.example.com").orElseThrow().previous(), "a time ahead of now is no time");
+        Previous a = Objects.requireNonNull(s.host("a.example.com").orElseThrow().previous());
+        assertEquals(List.of(0, 2, 0, 0L), List.of(a.stealer(), a.work(), a.personal(), a.dbRecords()), "a negative count is 0");
+        assertTrue(a.checkedAt() != null && !a.checkedAt().isBefore(before) && !a.checkedAt().isAfter(java.time.Instant.now()),
+                "a time ahead of now is now");
         assertNull(s.host("b.example.com").orElseThrow().previous(), "a host never checked has no previous check");
         assertTrue(errors.isEmpty(), errors.toString());
     }

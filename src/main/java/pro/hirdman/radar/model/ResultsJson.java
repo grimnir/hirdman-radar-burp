@@ -177,7 +177,10 @@ public final class ResultsJson {
                 .anyMatch(e -> e.getKey().length() > MAX_STRING || tooLong(e.getValue()));
     }
 
-    /** The top-level JSON object, or null for anything else. */
+    /**
+     * The top-level JSON object, or null for anything else. Read leniently on purpose: the plugin wrote this data itself, and
+     * a soft reader keeps older data loading. The import of a file from anyone is strict ({@link pro.hirdman.radar.export.ResultsImport}).
+     */
     private static @Nullable JsonObject object(String json) {
         try {
             return JsonParser.parseString(json) instanceof JsonObject o ? o : null;
@@ -252,8 +255,9 @@ public final class ResultsJson {
         }
         try {
             Instant t = Instant.parse(s);
-            // A check time far in the future would keep the host from ever being checked again.
-            return t.isAfter(Instant.now().plus(Duration.ofDays(1))) ? null : t;
+            // A check time far in the future would keep the host from ever being checked again, so it counts as now.
+            Instant now = Instant.now();
+            return t.isAfter(now.plus(Duration.ofMinutes(5))) ? now : t;
         } catch (DateTimeParseException e) {
             return null;
         }

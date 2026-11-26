@@ -22,6 +22,11 @@ public enum Risk {
         return label;
     }
 
+    /** The name in the JSON export; it stays when the label is reworded. */
+    public String code() {
+        return name().toLowerCase(Locale.ROOT);
+    }
+
     /** The highest severity among the findings; unknown severities count as none. */
     public static Risk of(List<Finding> findings) {
         Risk top = NONE;

@@ -8,6 +8,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- The JSON export names statuses, risks and login pages with fixed codes
+  (`found`, `leaks`, `clean`, `failed`; `high`, `medium`, `low`) and carries a
+  `schema` number, so the names in the table can change without breaking files.
+  The CSV export still has the readable names.
+- Import JSON opens exports of 0.2.0 and of this version. A file from a newer
+  version opens too: fields and rows this version does not know are skipped
+  and listed in the import message.
+- Import JSON refuses a file that lists a host twice, and one with a check
+  time more than 5 minutes ahead of the clock.
+- A saved check time in the future is set to the present when a project opens,
+  instead of being dropped.
 - Results are saved in the project in a new format. A later version can add
   data to it without losing what this version saved: a host with a status this
   version does not know shows as *Not checked yet*, and the other rows load.
@@ -18,6 +29,8 @@ All notable changes to this project are documented here. The format follows
   the project opens with this version, and the old copies are removed. After
   that 0.2.0 cannot read the project's results; going back to 0.2.0 is not
   supported.
+- 0.2.0 cannot import JSON exported by this version. Exports of 0.2.0 import
+  here.
 
 ## [0.2.0] - 2026-11-21
 

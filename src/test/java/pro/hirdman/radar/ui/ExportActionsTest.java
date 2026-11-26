@@ -184,6 +184,21 @@ class ExportActionsTest {
     }
 
     @Test
+    void aNewerFileIsImportedAndWhatWasSkippedIsListed(@TempDir Path dir) throws Exception {
+        Path file = dir.resolve("newer.json");
+        Files.writeString(file, Files.readString(exported(dir)).replace("\"schema\": 2", "\"schema\": 3, \"extra\": 1")
+                .replace("\"status\": \"clean\"", "\"status\": \"archived\""));
+        actions.openDialog = () -> Optional.of(file);
+        item("Import JSON...").doClick(0);
+        SwingUtilities.invokeAndWait(() -> { });
+        assertEquals(List.of("a.example.com"), store.all().stream().map(HostResult::host).toList());
+        assertEquals(List.of("Imported newer.json: 1 new host. Nothing was sent to the radar server. Skipped as unknown to this"
+                + " version: unknown field \"extra\"; host 2 (c.example.com): unknown status \"archived\"."), said);
+        assertEquals(List.of("Hirdman Radar: imported 1 host from " + file + ": 1 new, 0 updated, 0 kept; skipped 2: unknown field"
+                + " \"extra\"; host 2 (c.example.com): unknown status \"archived\""), log.infos);
+    }
+
+    @Test
     void aFileThatIsNotAnExportIsRefusedAndNothingChanges(@TempDir Path dir) throws Exception {
         Path file = dir.resolve("bad.json");
         Files.writeString(file, Files.readString(exported(dir)).replace("\"in_scope\"", "\"evil\""));

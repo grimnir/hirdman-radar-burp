@@ -73,6 +73,15 @@ class ResultsJsonTest {
     }
 
     @Test
+    void savedResultsAreReadLeniently() {
+        // On purpose: the plugin writes this itself, and a soft reader keeps old data loading. The import of foreign files is strict.
+        String json = "{ // note\n v: 3, 'hosts': [{host: 'a.example.com', domain: 'example.com', status: 'CLEAN'}]}";
+        List<String> errors = new ArrayList<>();
+        assertEquals(List.of("a.example.com"), ResultsJson.read(json, errors::add).all().stream().map(HostResult::host).toList());
+        assertTrue(errors.isEmpty(), errors.toString());
+    }
+
+    @Test
     void newerFormatLoadsEmpty() {
         List<String> errors = new ArrayList<>();
         assertTrue(ResultsJson.read("{\"v\":4,\"hosts\":[]}", errors::add).all().isEmpty());
@@ -320,23 +329,30 @@ class ResultsJsonTest {
     }
 
     @Test
-    void aRowOutsideItsDomainIsSkippedAndACheckTimeInTheFutureIsDropped() {
+    void aRowOutsideItsDomainIsSkippedAndACheckTimeInTheFutureIsBroughtToNow() {
+        Instant soon = Instant.now().plus(Duration.ofMinutes(2)).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
         String json = """
                 {"v":1,"hosts":[
                   {"host":"x.other.org","domain":"example.com","status":"CLEAN"},
                   {"host":"example.com.evil.org","domain":"example.com","status":"CLEAN"},
                   {"host":"a.example.com","domain":"example.com","status":"CLEAN","checked_at":"2999-01-01T00:00:00Z"},
                   {"host":"b.example.com","domain":"example.com","status":"CLEAN","checked_at":"2020-01-01T00:00:00Z"},
-                  {"host":"example.com","domain":"example.com","status":"CLEAN","checked_at":"%s"}
+                  {"host":"example.com","domain":"example.com","status":"CLEAN","checked_at":"%s"},
+                  {"host":"c.example.com","domain":"example.com","status":"CLEAN","checked_at":"%s"}
                 ]}
-                """.formatted(Instant.now().plus(Duration.ofHours(1)));
+                """.formatted(Instant.now().plus(Duration.ofHours(1)), soon);
         List<String> errors = new ArrayList<>();
+        Instant before = Instant.now();
         ResultStore s = ResultsJson.read(json, errors::add);
-        assertEquals(List.of("a.example.com", "b.example.com", "example.com"), s.all().stream().map(HostResult::host).toList());
-        assertNull(s.host("a.example.com").orElseThrow().checkedAt());
+        Instant after = Instant.now();
+        assertEquals(List.of("a.example.com", "b.example.com", "example.com", "c.example.com"), s.all().stream().map(HostResult::host).toList());
+        Instant far = s.host("a.example.com").orElseThrow().checkedAt();
+        assertTrue(far != null && !far.isBefore(before) && !far.isAfter(after), "a check time far ahead becomes now: " + far);
         assertEquals(Instant.parse("2020-01-01T00:00:00Z"), s.host("b.example.com").orElseThrow().checkedAt());
-        // A clock a little ahead is no reason to forget the check.
-        assertTrue(s.host("example.com").orElseThrow().checkedAt() != null);
+        Instant hour = s.host("example.com").orElseThrow().checkedAt();
+        assertTrue(hour != null && !hour.isAfter(after));
+        // A clock a few minutes ahead is left as it is.
+        assertEquals(soon, s.host("c.example.com").orElseThrow().checkedAt());
         assertEquals(List.of("Hirdman Radar: skipped 2 saved rows that could not be read"), errors);
     }
 }

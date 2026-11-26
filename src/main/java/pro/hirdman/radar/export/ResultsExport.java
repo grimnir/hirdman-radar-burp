@@ -25,6 +25,8 @@ import pro.hirdman.radar.model.Risk;
 public final class ResultsExport {
 
     public static final String NOTE = "Counts only: no accounts, passwords, raw records or dumps.";
+    /** The JSON layout: 2 writes codes for status, risk and login page; a file without it is from 0.2, which wrote labels. */
+    static final int SCHEMA = 2;
     static final String HEADER = "host,domain,status,risk,scope,stealer,work_accounts,personal_accounts,db_records,latest_breach,"
             + "checked_at,breach_sources,findings,login_page,change";
     private static final Gson PRETTY = new GsonBuilder().setPrettyPrinting().serializeNulls().disableHtmlEscaping().create();
@@ -37,6 +39,7 @@ public final class ResultsExport {
             @Nullable String site, String version, Instant now) {
         JsonObject root = new JsonObject();
         root.addProperty("tool", "Hirdman Radar");
+        root.addProperty("schema", SCHEMA);
         root.addProperty("version", version);
         root.addProperty("exported_at", now.toString());
         root.addProperty("domain", domain);
@@ -48,8 +51,8 @@ public final class ResultsExport {
             JsonObject h = new JsonObject();
             h.addProperty("host", r.host());
             h.addProperty("domain", r.domain());
-            h.addProperty("status", r.status().label());
-            h.addProperty("risk", r.risk() == Risk.NONE ? null : r.risk().label());
+            h.addProperty("status", r.status().code());
+            h.addProperty("risk", r.risk() == Risk.NONE ? null : r.risk().code());
             h.addProperty("in_scope", inScope.test(r.host()));
             h.addProperty("stealer", counted ? Integer.valueOf(r.stealer()) : null);
             h.addProperty("work_accounts", counted ? Integer.valueOf(r.work()) : null);
@@ -60,7 +63,7 @@ public final class ResultsExport {
                 h.add("login_page", JsonNull.INSTANCE);
             } else {
                 JsonObject login = new JsonObject();
-                login.addProperty("type", r.login().label());
+                login.addProperty("type", r.login().code());
                 login.addProperty("path", r.login().path());
                 h.add("login_page", login);
             }

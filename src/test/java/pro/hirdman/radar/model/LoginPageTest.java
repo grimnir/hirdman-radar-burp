@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import pro.hirdman.radar.model.LoginPage.Kind;
@@ -104,5 +105,30 @@ class LoginPageTest {
         assertEquals(Optional.empty(), LoginPage.restore("PASSWORD_FORM", "Password form", "/reset/MQ/c3k9xq-8f1e/"));
         assertEquals(Optional.empty(), LoginPage.restore("PASSWORD_FORM", "Password form", "/login;jsessionid=ABC"));
         assertEquals(Optional.empty(), LoginPage.restore("KNOWN_PATH", "Outlook on the web", "/owa/auth/logon.aspx"));
+    }
+
+    @Test
+    void everyLabelHasItsOwnStableCode() {
+        assertEquals("fortigate_vpn", new LoginPage(Kind.KNOWN_PATH, "FortiGate SSL VPN", "/remote/login").code());
+        assertEquals("password_form", new LoginPage(Kind.PASSWORD_FORM, "Password form", "/").code());
+        assertEquals("ntlm", new LoginPage(Kind.HTTP_AUTH, "NTLM sign-in", "/").code());
+        assertEquals("citrix_gateway", new LoginPage(Kind.KNOWN_PATH, "Citrix Gateway", "/vpn/index.html").code());
+        assertEquals(LoginPage.codes().size(), Set.copyOf(LoginPage.codes().values()).size(), "codes are unique");
+        for (java.util.Map.Entry<String, String> e : LoginPage.codes().entrySet()) {
+            assertTrue(e.getValue().matches("[a-z][a-z0-9_]*"), e.getValue());
+        }
+    }
+
+    @Test
+    void anExportedLoginPageIsReadByCodeOrByLabel() {
+        LoginPage fortigate = new LoginPage(Kind.KNOWN_PATH, "FortiGate SSL VPN", "/remote/login");
+        assertEquals(Optional.of(fortigate), LoginPage.exported("fortigate_vpn", "/remote/login", false));
+        assertEquals(Optional.of(fortigate), LoginPage.exported("FortiGate SSL VPN", "/remote/login", true));
+        assertEquals(Optional.empty(), LoginPage.exported("FortiGate SSL VPN", "/remote/login", false), "a label is only a 0.2 alias");
+        assertEquals(Optional.empty(), LoginPage.exported("fortigate_vpn", "/remote/login", true), "a code is not a 0.2 value");
+        assertEquals(Optional.empty(), LoginPage.exported("owa", "/remote/login", false), "the path must belong to the page");
+        assertEquals(Optional.of(new LoginPage(Kind.HTTP_AUTH, "HTTP Basic sign-in", "/admin/"))
+                , LoginPage.exported("basic", "/admin/", false));
+        assertEquals(Optional.empty(), LoginPage.exported("<img>", "/", false));
     }
 }

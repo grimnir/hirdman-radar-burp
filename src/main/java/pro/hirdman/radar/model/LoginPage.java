@@ -1,5 +1,6 @@
 package pro.hirdman.radar.model;
 
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Locale;
@@ -28,6 +29,17 @@ public record LoginPage(Kind kind, String label, String path) {
     private static final Map<String, String> SCHEMES = Map.of("basic", "HTTP Basic sign-in", "ntlm", "NTLM sign-in",
             "negotiate", "Windows sign-in (Negotiate)", "digest", "HTTP Digest sign-in");
     private static final Set<String> LABELS = new HashSet<>();
+    /** The stable name of each label in the JSON export, so a label can be reworded without breaking files. */
+    private static final Map<String, String> CODES = Map.ofEntries(Map.entry(PASSWORD_FORM, "password_form"),
+            Map.entry("HTTP Basic sign-in", "basic"), Map.entry("NTLM sign-in", "ntlm"),
+            Map.entry("Windows sign-in (Negotiate)", "negotiate"), Map.entry("HTTP Digest sign-in", "digest"),
+            Map.entry("AD FS sign-in", "adfs"), Map.entry("Outlook on the web", "owa"), Map.entry("Exchange admin center", "ecp"),
+            Map.entry("FortiGate SSL VPN", "fortigate_vpn"), Map.entry("Cisco AnyConnect VPN", "cisco_anyconnect"),
+            Map.entry("Ivanti Connect Secure VPN", "ivanti_vpn"), Map.entry("Palo Alto GlobalProtect VPN", "globalprotect"),
+            Map.entry("Citrix Gateway", "citrix_gateway"), Map.entry("F5 BIG-IP APM", "f5_apm"),
+            Map.entry("Keycloak sign-in", "keycloak"), Map.entry("Remote Desktop Web Access", "rdweb"),
+            Map.entry("WordPress login", "wordpress"), Map.entry("CAS sign-in", "cas"));
+    private static final Map<String, String> BY_CODE = new HashMap<>();
 
     static {
         PATHS.put("/adfs/ls/", "AD FS sign-in");
@@ -47,6 +59,17 @@ public record LoginPage(Kind kind, String label, String path) {
         LABELS.addAll(PATHS.values());
         LABELS.addAll(SCHEMES.values());
         LABELS.add(PASSWORD_FORM);
+        CODES.forEach((label, code) -> BY_CODE.put(code, label));
+    }
+
+    /** Label to code, for every label the plugin can write. */
+    static Map<String, String> codes() {
+        return CODES;
+    }
+
+    /** The stable name of this page's label in the JSON export. */
+    public String code() {
+        return Objects.requireNonNull(CODES.get(label), label);
     }
 
     public boolean betterThan(@Nullable LoginPage other) {
@@ -97,15 +120,22 @@ public record LoginPage(Kind kind, String label, String path) {
         return m.lookingAt() ? m.group() : "/";
     }
 
-    /** A login page as the JSON export writes it, by label and path; empty when it is not one the plugin itself writes. */
-    public static Optional<LoginPage> exported(@Nullable String label, @Nullable String path) {
+    /**
+     * A login page as the JSON export writes it, by code and path; {@code legacy} reads a label instead, as 0.2 wrote it.
+     * Empty when it is not one the plugin itself writes.
+     */
+    public static Optional<LoginPage> exported(@Nullable String type, @Nullable String path, boolean legacy) {
+        String label = type == null ? null : legacy ? type : BY_CODE.get(type);
+        if (label == null) {
+            return Optional.empty();
+        }
         if (PASSWORD_FORM.equals(label)) {
             return restore(Kind.PASSWORD_FORM.name(), label, path);
         }
         if (SCHEMES.containsValue(label)) {
             return restore(Kind.HTTP_AUTH.name(), label, path);
         }
-        return label != null && label.equals(PATHS.get(path)) ? restore(Kind.KNOWN_PATH.name(), label, path) : Optional.empty();
+        return label.equals(PATHS.get(path)) ? restore(Kind.KNOWN_PATH.name(), label, path) : Optional.empty();
     }
 
     /** A saved login page, or empty when anything in it is not what the plugin itself writes. */

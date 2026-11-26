@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
+import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import java.time.Instant;
@@ -70,7 +71,7 @@ class ResultsImportTest {
 
     @Test
     void anExportComesBackAsTheSameRowsWithoutServerTexts() throws Exception {
-        List<HostResult> back = ResultsImport.parse(export(List.of(leaky, clean, failed, found)), NOW);
+        List<HostResult> back = ResultsImport.parse(export(List.of(leaky, clean, failed, found)), NOW).rows();
         assertEquals(4, back.size());
         HostResult v = back.get(0);
         assertEquals(List.of("vpn.example.com", "example.com", HostStatus.CHECKED), List.of(v.host(), v.domain(), v.status()));
@@ -99,7 +100,7 @@ class ResultsImportTest {
                 }
             }
         });
-        HostResult v = ResultsImport.parse(old, NOW).get(0);
+        HostResult v = ResultsImport.parse(old, NOW).rows().get(0);
         assertNull(v.previous());
         assertNull(v.findings().get(0).kind());
         assertEquals("Infostealer records linked to host", v.findings().get(0).name());
@@ -111,7 +112,7 @@ class ResultsImportTest {
             host(root, 0).addProperty("host", "VPN.Example.com.");
             host(root, 0).addProperty("domain", "EXAMPLE.com");
         });
-        HostResult v = ResultsImport.parse(json, NOW).get(0);
+        HostResult v = ResultsImport.parse(json, NOW).rows().get(0);
         assertEquals("vpn.example.com", v.host());
         assertEquals("example.com", v.domain());
     }
@@ -173,9 +174,9 @@ class ResultsImportTest {
         assertEquals("host 1 (vpn.example.com): unknown status \"Hacked\"",
                 refusal(edited(root -> host(root, 0).addProperty("status", "Hacked"))));
         assertEquals("host 1 (vpn.example.com): status says nothing found but the host has findings",
-                refusal(edited(root -> host(root, 0).addProperty("status", "Checked (nothing found)"))));
+                refusal(edited(root -> host(root, 0).addProperty("status", "clean"))));
         assertEquals("host 2 (dev.example.com): status says leaks found but the host has no findings",
-                refusal(edited(root -> host(root, 1).addProperty("status", "Checked (leaks found)"))));
+                refusal(edited(root -> host(root, 1).addProperty("status", "leaks"))));
         assertEquals("host 1 (vpn.example.com): checked_at is not a time",
                 refusal(edited(root -> host(root, 0).addProperty("checked_at", "yesterday"))));
         assertEquals("host 1 (vpn.example.com): checked_at is in the future",
@@ -183,8 +184,8 @@ class ResultsImportTest {
         assertEquals("host 1 (vpn.example.com): login_page is not one the plugin writes",
                 refusal(edited(root -> host(root, 0).getAsJsonObject("login_page").addProperty("type", "<img src=x>"))));
         assertEquals("host 1 (vpn.example.com): login_page is not one the plugin writes",
-                refusal(edited(root -> host(root, 0).getAsJsonObject("login_page").addProperty("type", "Outlook on the web"))));
-        assertEquals("host 1 (vpn.example.com): risk is not a risk", refusal(edited(root -> host(root, 0).addProperty("risk", "Total"))));
+                refusal(edited(root -> host(root, 0).getAsJsonObject("login_page").addProperty("type", "owa"))));
+        assertEquals("host 1 (vpn.example.com): risk is not a risk", refusal(edited(root -> host(root, 0).addProperty("risk", "total"))));
         assertEquals("host 1 (vpn.example.com): in_scope is not true or false",
                 refusal(edited(root -> host(root, 0).addProperty("in_scope", "yes"))));
         assertEquals("host 1 (vpn.example.com): findings is not a list", refusal(edited(root -> host(root, 0).addProperty("findings", "x"))));
@@ -211,12 +212,231 @@ class ResultsImportTest {
             f.addProperty("name", "<script>alert(1)</script>");
             host(root, 0).getAsJsonArray("breach_sources").get(0).getAsJsonObject().addProperty("name", "<img src=x onerror=alert(1)>");
         });
-        HostResult v = ResultsImport.parse(json, NOW).get(0);
+        HostResult v = ResultsImport.parse(json, NOW).rows().get(0);
         List<IssueSpec> issues = IssuePlanner.plan(v, true, new IssueOptions(true, false, Risk.LOW, "https://scan.hirdman.pro"), Set.of());
         assertFalse(issues.isEmpty());
         for (IssueSpec i : issues) {
             assertFalse(i.detail().contains("<img") || i.detail().contains("<script"), i.detail());
             assertTrue(i.detail().contains("&lt;img src=x onerror=alert(1)&gt;"), i.detail());
         }
+    }
+
+    // Codes, schema, aliases
+
+    /** The export as 0.2 wrote it: no schema, labels in place of codes. */
+    static void asVersion02(JsonObject root) {
+        root.remove("schema");
+        for (JsonElement el : root.getAsJsonArray("hosts")) {
+            JsonObject h = el.getAsJsonObject();
+            h.addProperty("status", HostStatus.valueOf(switch (h.get("status").getAsString()) {
+                case "found" -> "FOUND";
+                case "leaks" -> "CHECKED";
+                case "clean" -> "CLEAN";
+                default -> "NOT_CHECKED";
+            }).label());
+            if (!h.get("risk").isJsonNull()) {
+                h.addProperty("risk", Risk.valueOf(h.get("risk").getAsString().toUpperCase(java.util.Locale.ROOT)).label());
+            }
+            if (h.get("login_page") instanceof JsonObject l) {
+                LoginPage page = LoginPage.exported(l.get("type").getAsString(), l.get("path").getAsString(), false).orElseThrow();
+                l.addProperty("type", page.label());
+            }
+        }
+    }
+
+    @Test
+    void theJsonCarriesCodesAndTheSchema() {
+        JsonObject root = JsonParser.parseString(export(List.of(leaky, clean, failed, found))).getAsJsonObject();
+        assertEquals(2, root.get("schema").getAsInt());
+        assertEquals(List.of("leaks", "clean", "failed", "found"),
+                List.of(host(root, 0).get("status").getAsString(), host(root, 1).get("status").getAsString(),
+                        host(root, 2).get("status").getAsString(), host(root, 3).get("status").getAsString()));
+        assertEquals("high", host(root, 0).get("risk").getAsString());
+        assertEquals("fortigate_vpn", host(root, 0).getAsJsonObject("login_page").get("type").getAsString());
+    }
+
+    @Test
+    void anExportOf02ReadsItsLabelsAsAliases() throws Exception {
+        String old = edited(ResultsImportTest::asVersion02);
+        assertFalse(old.contains("\"schema\""));
+        assertTrue(old.contains("Checked (leaks found)") && old.contains("\"High\"") && old.contains("FortiGate SSL VPN"));
+        ResultsImport.Imported in = ResultsImport.parse(old, NOW);
+        assertEquals(List.of(leaky, clean, failed, found).stream().map(HostResult::host).toList(),
+                in.rows().stream().map(HostResult::host).toList());
+        assertEquals(clean, in.rows().get(1));
+        assertEquals(failed, in.rows().get(2));
+        assertEquals(found, in.rows().get(3));
+        assertEquals(leaky.login(), in.rows().get(0).login());
+        assertEquals(Risk.HIGH, in.rows().get(0).risk());
+        assertEquals(0, in.skipped());
+    }
+
+    @Test
+    void aLabelIsOnlyAnAliasInAFileWithoutASchemaAndACodeOnlyWithOne() {
+        assertEquals("host 1 (vpn.example.com): unknown status \"Checked (leaks found)\"",
+                refusal(edited(root -> host(root, 0).addProperty("status", "Checked (leaks found)"))));
+        assertEquals("host 1 (vpn.example.com): risk is not a risk", refusal(edited(root -> host(root, 0).addProperty("risk", "High"))));
+        assertEquals("host 1 (vpn.example.com): login_page is not one the plugin writes",
+                refusal(edited(root -> host(root, 0).getAsJsonObject("login_page").addProperty("type", "FortiGate SSL VPN"))));
+        assertEquals("host 1 (vpn.example.com): unknown status \"leaks\"", refusal(edited(root -> {
+            asVersion02(root);
+            host(root, 0).addProperty("status", "leaks");
+        })));
+        assertEquals("host 1 (vpn.example.com): risk is not a risk", refusal(edited(root -> {
+            asVersion02(root);
+            host(root, 0).addProperty("risk", "high");
+        })));
+    }
+
+    @Test
+    void theSchemaMustBeAWholeNumberOfTwoOrMore() {
+        for (JsonElement bad : List.of(new com.google.gson.JsonPrimitive(1), new com.google.gson.JsonPrimitive(0),
+                new com.google.gson.JsonPrimitive(-3), new com.google.gson.JsonPrimitive(2.5),
+                new com.google.gson.JsonPrimitive("2"), new JsonArray())) {
+            assertEquals("schema is not a whole number of 2 or more", refusal(edited(root -> root.add("schema", bad))), bad.toString());
+        }
+        assertEquals("schema is not a whole number of 2 or more", refusal(edited(root -> root.add("schema", JsonNull.INSTANCE))));
+    }
+
+    @Test
+    void aFileOfANewerSchemaSkipsUnknownFieldsAndListsThem() throws Exception {
+        String json = edited(root -> {
+            root.addProperty("schema", 3);
+            root.addProperty("extra", 1);
+            host(root, 0).add("importance", new JsonObject());
+            host(root, 0).getAsJsonArray("findings").get(0).getAsJsonObject().addProperty("detail", "<b>");
+            host(root, 0).getAsJsonArray("breach_sources").get(0).getAsJsonObject().addProperty("url", "x");
+            host(root, 0).getAsJsonObject("login_page").addProperty("html", "x");
+            host(root, 0).getAsJsonObject("previous").addProperty("risk", "x");
+        });
+        ResultsImport.Imported in = ResultsImport.parse(json, NOW);
+        assertEquals(List.of(leaky, clean, failed, found).stream().map(HostResult::host).toList(),
+                in.rows().stream().map(HostResult::host).toList());
+        assertEquals(clean, in.rows().get(1));
+        assertEquals(leaky.login(), in.rows().get(0).login());
+        assertEquals(6, in.skipped());
+        assertEquals(List.of("unknown field \"extra\"", "host 1 (vpn.example.com): unknown field \"importance\"",
+                "host 1 (vpn.example.com): login_page: unknown field \"html\"",
+                "host 1 (vpn.example.com): finding 1: unknown field \"detail\"",
+                "host 1 (vpn.example.com): breach_sources: unknown field \"url\"",
+                "host 1 (vpn.example.com): previous: unknown field \"risk\""), in.notes());
+    }
+
+    @Test
+    void aFileOfANewerSchemaSkipsRowsWithAnUnknownStatusOrRisk() throws Exception {
+        String json = edited(root -> {
+            root.addProperty("schema", 4);
+            host(root, 0).addProperty("status", "archived");
+            host(root, 0).addProperty("secret", 1);
+            host(root, 1).addProperty("risk", "critical");
+        });
+        ResultsImport.Imported in = ResultsImport.parse(json, NOW);
+        assertEquals(List.of("old.example.com", "new.example.com"), in.rows().stream().map(HostResult::host).toList());
+        assertEquals(2, in.skipped());
+        assertEquals(List.of("host 1 (vpn.example.com): unknown status \"archived\"",
+                "host 2 (dev.example.com): risk is not a risk"), in.notes());
+    }
+
+    @Test
+    void aFileOfSchema2StillRefusesWhatItDoesNotKnow() {
+        assertEquals("host 1 (vpn.example.com): unknown status \"archived\"",
+                refusal(edited(root -> host(root, 0).addProperty("status", "archived"))));
+        assertEquals("unknown field \"extra\"", refusal(edited(root -> root.addProperty("extra", 1))));
+    }
+
+    @Test
+    void aNewerSchemaKeepsEveryCheckOfTheKnownFields() {
+        assertEquals("host 1 (vpn.example.com): stealer is not a whole number of 0 or more", refusal(edited(root -> {
+            root.addProperty("schema", 3);
+            host(root, 0).addProperty("stealer", -1);
+        })));
+        assertEquals("host 1 (vpn.example.com): host is not under its domain other.org", refusal(edited(root -> {
+            root.addProperty("schema", 3);
+            host(root, 0).addProperty("domain", "other.org");
+        })));
+        assertEquals("host 1 (vpn.example.com): finding 1: name is too long", refusal(edited(root -> {
+            root.addProperty("schema", 3);
+            host(root, 0).getAsJsonArray("findings").get(0).getAsJsonObject().addProperty("name", "n".repeat(2000));
+        })));
+        assertEquals("host 1 (vpn.example.com): status is not text", refusal(edited(root -> {
+            root.addProperty("schema", 3);
+            host(root, 0).add("status", new JsonArray());
+        })));
+        assertEquals("the file has more than 2 hosts", assertThrows(ResultsImport.Refused.class, () -> ResultsImport.parse(
+                edited(root -> root.addProperty("schema", 3)), NOW, 2)).getMessage());
+        assertEquals("the file has no host list", refusal("{\"tool\": \"Hirdman Radar\", \"schema\": 3}"));
+    }
+
+    @Test
+    void onlyAFewNotesAreKeptButEveryOneIsCounted() throws Exception {
+        String json = edited(root -> {
+            root.addProperty("schema", 3);
+            for (JsonElement h : root.getAsJsonArray("hosts")) {
+                for (int i = 0; i < 20; i++) {
+                    h.getAsJsonObject().addProperty("new" + i, i);
+                }
+            }
+        });
+        ResultsImport.Imported in = ResultsImport.parse(json, NOW);
+        assertEquals(80, in.skipped());
+        assertEquals(ResultsImport.MAX_NOTES, in.notes().size());
+    }
+
+    // Duplicates and the clock
+
+    @Test
+    void aHostThatRepeatsRefusesTheFileInEveryMode() {
+        String again = "host 3 repeats host 1";
+        assertEquals(again, refusal(edited(root -> host(root, 2).addProperty("host", "vpn.example.com"))));
+        assertEquals(again, refusal(edited(root -> host(root, 2).addProperty("host", "VPN.example.com."))), "after normalizing");
+        assertEquals(again, refusal(edited(root -> {
+            asVersion02(root);
+            host(root, 2).addProperty("host", "vpn.example.com");
+        })));
+        assertEquals(again, refusal(edited(root -> {
+            root.addProperty("schema", 3);
+            host(root, 2).addProperty("host", "vpn.example.com");
+        })));
+        assertEquals(again, refusal(edited(root -> {
+            root.addProperty("schema", 3);
+            host(root, 0).addProperty("status", "archived");
+            host(root, 2).addProperty("host", "vpn.example.com");
+        })), "a skipped row still counts");
+    }
+
+    @Test
+    void aCheckTimeBeyondFiveMinutesAheadIsRefusedInEveryMode() throws Exception {
+        String later = NOW.plusSeconds(6 * 60).toString();
+        String edge = NOW.plusSeconds(5 * 60).toString();
+        assertEquals(NOW.plusSeconds(300), ResultsImport.parse(edited(root -> host(root, 0).addProperty("checked_at", edge)), NOW)
+                .rows().get(0).checkedAt());
+        String msg = "host 1 (vpn.example.com): checked_at is in the future";
+        assertEquals(msg, refusal(edited(root -> host(root, 0).addProperty("checked_at", later))));
+        assertEquals(msg, refusal(edited(root -> {
+            asVersion02(root);
+            host(root, 0).addProperty("checked_at", later);
+        })));
+        assertEquals(msg, refusal(edited(root -> {
+            root.addProperty("schema", 3);
+            host(root, 0).addProperty("checked_at", later);
+        })));
+        assertEquals("host 1 (vpn.example.com): previous: checked_at is in the future",
+                refusal(edited(root -> host(root, 0).getAsJsonObject("previous").addProperty("checked_at", later))));
+    }
+
+    // Strict JSON (idea 091)
+
+    @Test
+    void jsonThatIsNotStrictIsRefused() {
+        String notJson = "the file is not JSON";
+        String ok = export(List.of(clean));
+        assertEquals(notJson, refusal(ok.replaceFirst("\\{", "{ // a comment\n")));
+        assertEquals(notJson, refusal(ok.replaceFirst("\\{", "{ /* a comment */")));
+        assertEquals(notJson, refusal(ok.replace("\"Hirdman Radar\"", "'Hirdman Radar'")));
+        assertEquals(notJson, refusal(ok.replace("\"db_records\": 0", "\"db_records\": NaN")));
+        assertEquals(notJson, refusal(ok.replace("\"tool\"", "tool")));
+        assertEquals(notJson, refusal(ok.replace("\"stealer\": 0", "\"stealer\": 0,")));
+        assertEquals(notJson, refusal(ok + " {}"));
+        assertEquals(notJson, refusal("# comment\n" + ok));
     }
 }
