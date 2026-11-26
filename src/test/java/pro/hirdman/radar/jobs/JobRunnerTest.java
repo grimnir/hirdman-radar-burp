@@ -157,7 +157,8 @@ class JobRunnerTest {
         assertEquals("Done: 2 hosts, 1 with leaks", j.status());
         assertEquals(List.of("example.com", "vpn.example.com"), store.domain("example.com").stream().map(HostResult::host).toList());
         assertEquals(List.of(Duration.ofSeconds(2)), pauses);
-        assertEquals(List.of("meta", "start {\"domain\":\"example.com\",\"rescan\":false}", "poll j1 0", "poll j1 3"), radar.calls);
+        assertEquals(List.of("meta", "start {\"domain\":\"example.com\",\"rescan\":false}", "poll j1 0", "poll j1 3",
+                "subdomains example.com false"), radar.calls);
         assertTrue(events.contains("Hirdman Radar: finished example.com, 2 hosts, 1 with leaks"), events.toString());
         assertTrue(statuses.contains("Finding subdomains"), statuses.toString());
     }
@@ -1074,7 +1075,8 @@ class JobRunnerTest {
         radar.polls.add(page(1, true, rootCheck("example.com"), done(0, 0)));
         run(job(JobKind.FIND_AND_CHECK, "example.com", List.of(), true));
         assertEquals(List.of(JobRequest.ofDomain("example.com", true)), radar.started);
-        assertTrue(radar.calls.stream().noneMatch(t -> t.startsWith("subdomains")), radar.calls.toString());
+        assertEquals(List.of("subdomains example.com false"), radar.calls.stream().filter(t -> t.startsWith("subdomains")).toList(),
+                "only the list a scan asks for afterwards, for priorities");
     }
 
     @Test
@@ -1117,7 +1119,8 @@ class JobRunnerTest {
         radar.polls.add(page(1, true, rootCheck("example.com"), done(0, 0)));
         run(domainJob());
         assertEquals(List.of(JobRequest.ofDomain("example.com", false)), radar.started);
-        assertTrue(radar.calls.stream().noneMatch(t -> t.startsWith("subdomains")), radar.calls.toString());
+        assertEquals(List.of("subdomains example.com false"), radar.calls.stream().filter(t -> t.startsWith("subdomains")).toList(),
+                "only the list a scan asks for afterwards, for priorities");
     }
 
     @Test
@@ -1855,6 +1858,15 @@ class JobRunnerTest {
         assertEquals(3, store.host("vpn.example.com").orElseThrow().priority());
         assertEquals(1, radar.calls.stream().filter(c -> c.startsWith("subdomains")).count());
         assertTrue(store.host("vpn.example.com").orElseThrow().checked());
+    }
+
+    @Test
+    void anUnscriptedSubdomainListFailsLoudly() {
+        // Only the one list after a domain scan has a default answer; any other call must be scripted.
+        Job j = job(JobKind.FIND_SUBDOMAINS, "example.com", List.of(), false);
+        run(j);
+        assertEquals(JobState.FAILED, j.state());
+        assertTrue(errors.get(0).contains("no scripted answer"), errors.toString());
     }
 
     @Test
