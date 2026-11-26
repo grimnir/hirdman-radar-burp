@@ -1,9 +1,14 @@
-# Builds the jar for a v* tag, attests where it was built, and puts the jar and its .sha256
-# on a draft release (or on the release that already exists for the tag).
+# Builds the jar for a v* tag, attests where it was built, and puts the jar, its .sha256 and its SBOM
+# on a draft release (or on the release that already exists for the tag). Publishing stays manual.
+#
+# Before building it checks that the tag is on main with green tests; before drafting, that CHANGELOG.md has
+# the version's section (the notes come from it), dated like the tag's commit, and that both READMEs show
+# the version. The checks are in .github/scripts/release_checks.py.
 #
 # Check a downloaded jar:
 #   gh attestation verify hirdman-radar-X.Y.Z.jar -R grimnir/hirdman-radar-burp
 #   sha256sum -c hirdman-radar-X.Y.Z.jar.sha256
+#   gh attestation verify hirdman-radar-X.Y.Z.jar -R grimnir/hirdman-radar-burp --predicate-type https://cyclonedx.org/bom
 name: Release
 
 on:
@@ -21,6 +26,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      checks: read
       id-token: write
       attestations: write
     env:
@@ -39,10 +45,22 @@ jobs:
           distribution: temurin
           java-version: 21
 
+      - name: The tag is on main and its tests passed
+        run: |
+          SHA="$(git rev-parse HEAD)"
+          # main...SHA: "behind" means the commit is an ancestor of main, "identical" that it is main's tip.
+          python3 .github/scripts/release_checks.py reachable "$(gh api "repos/$GH_REPO/compare/main...$SHA" --jq .status)"
+          gh api "repos/$GH_REPO/commits/$SHA/check-runs?per_page=100" --paginate \
+            --jq '.check_runs[] | [.name, .started_at, .conclusion // ""] | @tsv' |
+            python3 .github/scripts/release_checks.py ci-runs --required "Test on JDK 21" --required "Test on JDK 25"
+          # The date the commit has in UTC and in its author's own zone (a late evening build is the next day in UTC).
+          echo "COMMIT_DATE_UTC=$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%d)" >> "$GITHUB_ENV"
+          echo "COMMIT_DATE_OWN=$(git log -1 --format=%cd --date=format:%Y-%m-%d)" >> "$GITHUB_ENV"
+
       # No build cache here: the release jar comes from a clean build with verified dependencies.
-      - name: Test and build the jar
+      - name: Test and build the jar and its SBOM
         run: >
-          ./gradlew test jar --no-daemon
+          ./gradlew test jar cyclonedxDirectBom --no-daemon --warning-mode=fail
           -Porg.gradle.java.installations.fromEnv=JAVA_HOME_21_X64
           -Porg.gradle.java.installations.auto-download=false
 
@@ -56,23 +74,39 @@ jobs:
           fi
           sha256sum "$JAR" > "$JAR.sha256"
           cat "$JAR.sha256" >> "$GITHUB_STEP_SUMMARY"
+          BOM="${JAR%.jar}.bom.json"
+          cp ../reports/cyclonedx-direct/bom.json "$BOM"
           echo "JAR=$JAR" >> "$GITHUB_ENV"
+          echo "BOM=$BOM" >> "$GITHUB_ENV"
+
+      - name: Release notes from CHANGELOG.md
+        run: |
+          python3 .github/scripts/release_checks.py notes --tag "$TAG" --changelog CHANGELOG.md \
+            --readme README.md --readme README.ru.md --date "$COMMIT_DATE_UTC" --date "$COMMIT_DATE_OWN" \
+            --sha256 "$(cut -d' ' -f1 "build/libs/$JAR.sha256")" --out "$RUNNER_TEMP/notes.md"
+          printf '\nSBOM: %s (CycloneDX, attested)\n' "$BOM" >> "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: build/libs/${{ env.JAR }}
 
+      - uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-path: build/libs/${{ env.JAR }}
+          sbom-path: build/libs/${{ env.BOM }}
+
       - name: Draft the release or add the files to it
         working-directory: build/libs
         run: |
           if ! gh release view "$TAG" > /dev/null 2>&1; then
-            gh release create "$TAG" "$JAR" "$JAR.sha256" --draft --verify-tag \
+            gh release create "$TAG" "$JAR" "$JAR.sha256" "$BOM" --draft --verify-tag \
               --title "Hirdman Radar ${TAG#v}" \
-              --notes "SHA-256: $(cut -d' ' -f1 "$JAR.sha256")"
+              --notes-file "$RUNNER_TEMP/notes.md"
           elif gh release download "$TAG" --pattern "$JAR" --dir published; then
             # A jar is already attached: the build is reproducible, so it must be this one byte for byte.
             cmp "published/$JAR" "$JAR"
-            gh release upload "$TAG" "$JAR.sha256" --clobber
+            gh release upload "$TAG" "$JAR.sha256" "$BOM" --clobber
           else
-            gh release upload "$TAG" "$JAR" "$JAR.sha256"
+            gh release upload "$TAG" "$JAR" "$JAR.sha256" "$BOM"
           fi
