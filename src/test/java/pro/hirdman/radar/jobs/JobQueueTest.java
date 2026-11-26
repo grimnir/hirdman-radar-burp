@@ -571,9 +571,10 @@ class JobQueueTest {
     void aHeldRecheckDoesNotHoldBackTheSameCheckAskedNow() throws Exception {
         JobQueue q = manualTimerQueue();
         Job recheck = pendingRecheck(q);
+        // Scripted before the submit: the worker may poll at once.
+        radar.polls.add(page(1, true, check("x.a.com", true), done(1, 0)));
         Job now = q.submit(JobKind.CHECK_HOSTS, null, List.of("x.a.com"), false);
         assertNotSame(recheck, now);
-        radar.polls.add(page(1, true, check("x.a.com", true), done(1, 0)));
         waitUntil(() -> now.state() == JobState.DONE);
         assertEquals(JobState.WAITING, recheck.state());
     }
