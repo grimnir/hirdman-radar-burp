@@ -26,16 +26,17 @@ public final class ResultsTableModel extends AbstractTableModel {
     static final int HOST = 0;
     static final int RISK = 1;
     static final int SCOPE = 2;
-    static final int STEALER = 3;
-    static final int WORK = 4;
-    static final int PERSONAL = 5;
-    static final int DB = 6;
-    static final int CHANGE = 7;
-    static final int LATEST = 8;
-    static final int LOGIN = 9;
-    static final int STATUS = 10;
+    static final int TYPE = 3;
+    static final int STEALER = 4;
+    static final int WORK = 5;
+    static final int PERSONAL = 6;
+    static final int DB = 7;
+    static final int CHANGE = 8;
+    static final int LATEST = 9;
+    static final int LOGIN = 10;
+    static final int STATUS = 11;
     private static final DateTimeFormatter AT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneOffset.UTC);
-    private static final List<String> COLUMNS = List.of("Host", "Risk", "Scope", "Infostealer", "Work", "Host logins", "DB records",
+    private static final List<String> COLUMNS = List.of("Host", "Risk", "Scope", "Type", "Infostealer", "Work", "Host logins", "DB records",
             "Change", "Latest breach", "Login page", "Status");
     private static final Comparator<Row> ORDER = Comparator.comparing((Row r) -> r.result().risk()).reversed()
             .thenComparing(r -> r.result().host());
@@ -85,7 +86,7 @@ public final class ResultsTableModel extends AbstractTableModel {
         List<Row> next = scoped.stream().filter(r -> filter.keeps(r.result(), r.inScope())).sorted(ORDER).toList();
         leaksOutOfScope = scoped.stream().filter(r -> !r.inScope() && r.result().hasLeaks()).count();
         summary = summary(all);
-        rest = RestCheck.of(domain, all);
+        rest = RestCheck.of(domain, all, this::inScope);
         // An unchanged poll page must not reset the selection and the sort.
         if (!next.equals(rows)) {
             rows = next;
@@ -152,7 +153,7 @@ public final class ResultsTableModel extends AbstractTableModel {
     public Class<?> getColumnClass(int column) {
         return switch (column) {
             case RISK -> Risk.class;
-            case HOST, SCOPE, CHANGE, LATEST, LOGIN, STATUS -> String.class;
+            case HOST, SCOPE, TYPE, CHANGE, LATEST, LOGIN, STATUS -> String.class;
             default -> Object.class;
         };
     }
@@ -167,6 +168,7 @@ public final class ResultsTableModel extends AbstractTableModel {
             case HOST -> h.host();
             case RISK -> h.risk();
             case SCOPE -> r.inScope() ? "in" : "out";
+            case TYPE -> h.typeLabel();
             case STEALER -> counted ? h.stealer() : "";
             case WORK -> counted ? h.work() : "";
             case PERSONAL -> counted ? h.personal() : "";

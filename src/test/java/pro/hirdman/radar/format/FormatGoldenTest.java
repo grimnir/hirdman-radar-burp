@@ -95,7 +95,7 @@ class FormatGoldenTest {
                 r.work(), r.personal(), r.dbRecords(),
                 r.findings().stream().map(f -> new Finding(f.kind(), f.severity(), f.confidence(), f.name(), null, null, null))
                         .toList(),
-                r.checkedAt(), r.sources(), r.login(), false, r.previous(), r.wholeDomain());
+                r.checkedAt(), r.sources(), r.login(), false, r.previous(), r.wholeDomain(), r.priority());
         assertEquals(FormatSample.rows().stream().map(asExported).toList(), in.rows());
     }
 

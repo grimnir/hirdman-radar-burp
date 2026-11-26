@@ -78,22 +78,41 @@ public final class ResultStore {
 
     /** Adds discovered hosts as Found; rows that already exist are left as they are. */
     public void found(String domain, Collection<String> hosts) {
+        found(domain, hosts, Map.of());
+    }
+
+    /**
+     * Adds discovered hosts as Found with the server's priority for each ({@code priorities} by normalized host, 0 to 3). A
+     * row that exists keeps everything but its priority, which the server's newer word replaces.
+     */
+    public void found(String domain, Collection<String> hosts, Map<String, Integer> priorities) {
         Optional<String> d = HostNames.normalize(domain);
         if (d.isEmpty()) {
             return;
         }
         List<String> added = new ArrayList<>();
+        boolean changed = false;
         synchronized (this) {
             for (String raw : hosts) {
                 Optional<String> h = HostNames.normalize(raw);
-                if (h.isPresent() && !rows.containsKey(h.get())) {
-                    store(HostResult.withoutCounts(h.get(), d.get(), HostStatus.FOUND, null));
+                if (h.isEmpty()) {
+                    continue;
+                }
+                Integer priority = priorities.get(h.get());
+                HostResult old = rows.get(h.get());
+                if (old == null) {
+                    store(HostResult.withoutCounts(h.get(), d.get(), HostStatus.FOUND, null).withPriority(priority));
                     added.add(h.get());
+                } else if (priority != null && !priority.equals(old.priority()) && old.domain().equals(d.get())) {
+                    store(old.withPriority(priority));
+                    changed = true;
                 }
             }
         }
-        if (!added.isEmpty()) {
+        if (!added.isEmpty() || changed) {
             fire(Set.of(d.get()));
+        }
+        if (!added.isEmpty()) {
             List<String> found = List.copyOf(added);
             foundListeners.forEach(l -> l.accept(found));
         }
@@ -135,6 +154,10 @@ public final class ResultStore {
             HostResult old = rows.get(h.get());
             String d = old != null ? old.domain() : HostNames.normalize(domain).orElse(ParentDomains.base(h.get()));
             HostResult fresh = row(h.get(), d, e, now).withPrevious(previous(old, e.checkedAt(now)));
+            // The server's priority comes with the subdomain list, not with a check: the row keeps what it had.
+            if (old != null && old.priority() != null) {
+                fresh = fresh.withPriority(old.priority());
+            }
             row = old == null || old.login() == null ? fresh : fresh.withLogin(old.login());
             store(row);
         }

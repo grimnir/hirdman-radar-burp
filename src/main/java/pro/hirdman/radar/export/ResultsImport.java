@@ -55,7 +55,7 @@ public final class ResultsImport {
 
     private static final Set<String> TOP = Set.of("tool", "schema", "version", "exported_at", "domain", "report_url", "note", "hosts");
     private static final Set<String> HOST = Set.of("host", "domain", "status", "risk", "in_scope", "stealer", "work_accounts",
-            "personal_accounts", "db_records", "db_whole_domain", "latest_breach", "login_page", "breach_sources", "checked_at", "findings",
+            "personal_accounts", "db_records", "db_whole_domain", "priority", "latest_breach", "login_page", "breach_sources", "checked_at", "findings",
             "previous");
     private static final Set<String> COUNTS = Set.of("stealer", "work_accounts", "personal_accounts", "db_records");
     private static final Set<String> FINDING = Set.of("name", "severity", "confidence", "kind");
@@ -224,7 +224,7 @@ public final class ResultsImport {
                 throw new Refused(at + what + " has no check time and no previous check");
             }
             return new HostResult(host.get(), domain.get(), status, 0, 0, 0, 0, List.of(), checkedAt, List.of(), login, false,
-                    previous);
+                    previous, false, priority(o, at));
         }
         if (status == HostStatus.CHECKED && findings.isEmpty()) {
             throw new Refused(at + "status says leaks found but the host has no findings");
@@ -234,7 +234,7 @@ public final class ResultsImport {
         }
         return new HostResult(host.get(), domain.get(), status, intCount(o, "stealer", at), intCount(o, "work_accounts", at),
                 intCount(o, "personal_accounts", at), count(o, "db_records", at, Long.MAX_VALUE), findings, checkedAt, sources, login,
-                false, previous, flag(o, "db_whole_domain", at));
+                false, previous, flag(o, "db_whole_domain", at), priority(o, at));
     }
 
     /** A tolerant read skips the row and says why; any other read refuses the file. */
@@ -361,6 +361,15 @@ public final class ResultsImport {
                 note(at + "unknown field " + quote(key));
             }
         }
+    }
+
+    /** The server's priority of a subdomain, 0 to 3, or null when the file has none. */
+    private static @Nullable Integer priority(JsonObject o, String at) throws Refused {
+        if (!present(o, "priority")) {
+            return null;
+        }
+        long p = count(o, "priority", at, HostResult.MAX_PRIORITY);
+        return (int) p;
     }
 
     /** An optional true or false; absent counts as false. */

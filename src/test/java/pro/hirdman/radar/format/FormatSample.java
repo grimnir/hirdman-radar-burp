@@ -42,16 +42,17 @@ final class FormatSample {
                 CHECKED, List.of(new BreachSource("Stealer Logs", "2024-03", 12), new BreachSource("Collection One", null, 3),
                         new BreachSource("Forum Dump", "2019", 1)),
                 new LoginPage(LoginPage.Kind.KNOWN_PATH, "FortiGate SSL VPN", "/remote/login"), true,
-                new Previous(10, 3, 2, 35, EARLIER));
+                new Previous(10, 3, 2, 35, EARLIER)).withPriority(3);
         HostResult clean = new HostResult("www.example.com", DOMAIN, HostStatus.CLEAN, 0, 0, 0, 0, List.of(), CHECKED,
                 List.of(), new LoginPage(LoginPage.Kind.PASSWORD_FORM, "Password form", "/login"), false,
-                new Previous(0, 0, 0, 0, EARLIER));
+                new Previous(0, 0, 0, 0, EARLIER)).withPriority(0);
         HostResult first = new HostResult("mail.example.com", DOMAIN, HostStatus.CHECKED, 0, 0, 4, 9,
                 List.of(finding("host", "Credentials for host found in breaches", "medium", "<p>Found <b>4</b> logins.</p>")),
-                CHECKED, List.of(new BreachSource("Stealer Logs", "2023-11-02", 4)), null, false, Previous.FIRST);
+                CHECKED, List.of(new BreachSource("Stealer Logs", "2023-11-02", 4)), null, false, Previous.FIRST).withPriority(3);
         HostResult failed = new HostResult("old.example.com", DOMAIN, HostStatus.NOT_CHECKED, 0, 0, 0, 0, List.of(), CHECKED,
                 List.of(), null, false, new Previous(1, 0, 0, 2, EARLIER));
-        HostResult found = new HostResult("new.example.com", DOMAIN, HostStatus.FOUND, 0, 0, 0, 0, List.of(), null);
+        HostResult found = new HostResult("new.example.com", DOMAIN, HostStatus.FOUND, 0, 0, 0, 0, List.of(), null)
+                .withPriority(2);
         // The root of a domain scan: its DB records count the domain and all its subdomains.
         HostResult root = new HostResult(DOMAIN, DOMAIN, HostStatus.CHECKED, 0, 0, 0, 11850,
                 List.of(finding("breached_db_records", "Breached database records mention host", "low", "<p>Found <b>11850</b> records.</p>")),
@@ -61,7 +62,7 @@ final class FormatSample {
 
     /** The rows 0.2 could hold: what project-0.2.json has, without what only 0.3 saves. */
     static List<HostResult> rowsOf02() {
-        return rows().stream().filter(r -> !r.host().equals(DOMAIN)).toList();
+        return rows().stream().filter(r -> !r.host().equals(DOMAIN)).map(r -> r.withPriority(null)).toList();
     }
 
     static boolean inScope(String host) {

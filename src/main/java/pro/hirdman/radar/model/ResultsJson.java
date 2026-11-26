@@ -68,10 +68,12 @@ public final class ResultsJson {
      * One host. New fields are optional: rows saved without them must still load. {@code replayed} is written only when true;
      * rows saved before it load as false. {@code previous} is left out when unknown; rows saved before it load without it.
      * {@code wholeDomain} (DB records count the whole domain) is written only when true; rows without it count the host alone.
+     * {@code priority} (0 to 3, the server's word on the subdomain) is left out when the server sent none.
      */
     private record Row(String host, String domain, String status, int stealer, int work, int personal, long dbRecords,
             List<SavedFinding> findings, @Nullable String checkedAt, List<SavedSource> sources, @Nullable SavedLogin login,
-            @Nullable Boolean replayed, @Nullable SavedPrevious previous, @Nullable Boolean wholeDomain) {
+            @Nullable Boolean replayed, @Nullable SavedPrevious previous, @Nullable Boolean wholeDomain,
+            @Nullable JsonElement priority) {
     }
 
     /** What the block knows about its domain as a whole; empty so far. */
@@ -99,7 +101,8 @@ public final class ResultsJson {
                     findings, r.checkedAt() == null ? null : r.checkedAt().toString(),
                     r.sources().stream().map(s -> new SavedSource(s.name(), s.date(), s.count())).toList(),
                     r.login() == null ? null : new SavedLogin(r.login().kind().name(), r.login().label(), r.login().path()),
-                    r.replayed() ? Boolean.TRUE : null, saved(r.previous()), r.wholeDomain() ? Boolean.TRUE : null));
+                    r.replayed() ? Boolean.TRUE : null, saved(r.previous()), r.wholeDomain() ? Boolean.TRUE : null,
+                    r.priority() == null ? null : new JsonPrimitive(r.priority())));
         }
         return Json.GSON.toJson(new Saved(VERSION, new Header(), List.copyOf(texts.keySet()), hosts));
     }
@@ -377,7 +380,7 @@ public final class ResultsJson {
         // Rows without a successful check carry no numbers, whatever the file says.
         if (status.get() == HostStatus.FOUND || status.get() == HostStatus.NOT_CHECKED) {
             return Optional.of(HostResult.withoutCounts(host.get(), domain.get(), status.get(), instant(r.checkedAt()))
-                    .withLogin(login).withPrevious(previous));
+                    .withLogin(login).withPrevious(previous).withPriority(priority(r.priority())));
         }
         List<Finding> findings = r.findings() == null ? List.of() : r.findings().stream().filter(Objects::nonNull)
                 .map(f -> new Finding(f.kind(), f.severity(), f.confidence(), f.name(), f.detail(),
@@ -385,7 +388,14 @@ public final class ResultsJson {
                 .toList();
         return Optional.of(new HostResult(host.get(), domain.get(), status.get(), Math.max(0, r.stealer()),
                 Math.max(0, r.work()), Math.max(0, r.personal()), Math.max(0, r.dbRecords()), findings, instant(r.checkedAt()),
-                restored(r.sources()), login, Boolean.TRUE.equals(r.replayed()), previous, Boolean.TRUE.equals(r.wholeDomain())));
+                restored(r.sources()), login, Boolean.TRUE.equals(r.replayed()), previous, Boolean.TRUE.equals(r.wholeDomain()),
+                priority(r.priority())));
+    }
+
+    /** The saved priority: a plain digit 0 to 3, anything else is no priority. */
+    private static @Nullable Integer priority(@Nullable JsonElement e) {
+        int p = index(e);
+        return p >= 0 && p <= HostResult.MAX_PRIORITY ? p : null;
     }
 
     /** A version or a text number: plain digits only, so exponents, fractions and huge values give -1. */

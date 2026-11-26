@@ -32,6 +32,9 @@ public final class ResultsTable extends JTable {
 
     /** Blank (unknown) counts sort below zero. */
     private static final Comparator<Object> COUNTS = Comparator.comparingLong(v -> v instanceof Number n ? n.longValue() : -1);
+    /** Type sorts by importance, not by letters; an empty cell is the least. */
+    private static final List<String> TYPES = List.of("", "Other", "API/dev", "Business", "Remote access");
+    private static final Comparator<Object> IMPORTANCE = Comparator.comparingInt(v -> TYPES.indexOf(String.valueOf(v)));
     /** Model columns that hold counts. */
     private static final Set<Integer> COUNT_COLUMNS = Set.of(ResultsTableModel.STEALER, ResultsTableModel.WORK,
             ResultsTableModel.PERSONAL, ResultsTableModel.DB);
@@ -40,6 +43,8 @@ public final class ResultsTable extends JTable {
     private static final List<String> HEADER_TIPS = Arrays.asList(null,
             "Highest severity among the host's findings.",
             "In or out of Burp's target scope.",
+            "How important the server finds the subdomain: remote access and mail first, then business systems, APIs and"
+                    + " dev hosts, then the rest. Empty when the server did not say.",
             "Infostealer log records that mention the host.",
             "Breach records with work email addresses.",
             "Breach records with credentials for a site on this host, whoever they belong to. For a public service these are"
@@ -52,7 +57,7 @@ public final class ResultsTable extends JTable {
             "A login page seen in Burp traffic for this host.",
             "Hover a cell for the time of the last check.");
     /** The widest usual value of each model column; Host is measured on its rows. */
-    private static final List<String> SAMPLES = List.of("", "Medium", "out", "000,000", "000,000",
+    private static final List<String> SAMPLES = List.of("", "Medium", "out", "Remote access", "000,000", "000,000",
             "000,000", "0,000,000", "Infostealer +000", "2024-03-21", "FortiGate SSL VPN", "Checked (nothing found)");
 
     /** Room for the sort arrow and the cell insets. */
@@ -70,6 +75,7 @@ public final class ResultsTable extends JTable {
         for (int c : COUNT_COLUMNS) {
             sorter.setComparator(c, COUNTS);
         }
+        sorter.setComparator(ResultsTableModel.TYPE, IMPORTANCE);
         setRowSorter(sorter);
         setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
         setFillsViewportHeight(true);

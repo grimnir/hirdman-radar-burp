@@ -16,11 +16,14 @@ import pro.hirdman.radar.api.ServerEvent.Finding;
  * {@code sources} are the breach_sources of the last check; {@code login} is a login page seen in traffic, or null;
  * {@code replayed}: the server gave a saved result, checked at {@code checkedAt}, not a check just then;
  * {@code previous}: the counts of the counted check before, or null when not known (rows saved by older versions);
- * {@code wholeDomain}: dbRecords count the domain and all its subdomains (the root of a domain scan), not the host alone.
+ * {@code wholeDomain}: dbRecords count the domain and all its subdomains (the root of a domain scan), not the host alone;
+ * {@code priority}: how important the server finds the subdomain, 3 (mail, remote access) to 0 (the rest), or null when it did
+ * not say.
  */
 public record HostResult(String host, String domain, HostStatus status, int stealer, int work, int personal,
         long dbRecords, List<Finding> findings, @Nullable Instant checkedAt, List<BreachSource> sources,
-        @Nullable LoginPage login, boolean replayed, @Nullable Previous previous, boolean wholeDomain) {
+        @Nullable LoginPage login, boolean replayed, @Nullable Previous previous, boolean wholeDomain,
+        @Nullable Integer priority) {
 
     /** Counts of an earlier check. A null {@code checkedAt} means there was none: every count is then 0. */
     public record Previous(int stealer, int work, int personal, long dbRecords, @Nullable Instant checkedAt,
@@ -54,14 +57,24 @@ public record HostResult(String host, String domain, HostStatus status, int stea
     static final int MAX_SOURCES = 10;
     /** The contract has four kinds; more kinds would flood the issues and the project file. */
     static final int MAX_FINDINGS = 10;
+    /** The server's highest priority: mail, remote access, identity. */
+    public static final int MAX_PRIORITY = 3;
     /** A successful check this recent is not sent again unless asked. */
     public static final Duration FRESH_FOR = Duration.ofHours(24);
 
     public HostResult {
+        priority = priority != null && priority >= 0 && priority <= MAX_PRIORITY ? priority : null;
         // One finding per kind, so a server that repeats a kind cannot multiply the texts of a row.
         findings = Finding.onePerKind(findings).stream().limit(MAX_FINDINGS).toList();
         sources = sources == null ? List.of() : sources.stream()
                 .filter(s -> s != null && s.name() != null && !s.name().isEmpty()).limit(MAX_SOURCES).toList();
+    }
+
+    public HostResult(String host, String domain, HostStatus status, int stealer, int work, int personal, long dbRecords,
+            List<Finding> findings, @Nullable Instant checkedAt, List<BreachSource> sources, @Nullable LoginPage login,
+            boolean replayed, @Nullable Previous previous, boolean wholeDomain) {
+        this(host, domain, status, stealer, work, personal, dbRecords, findings, checkedAt, sources, login, replayed, previous,
+                wholeDomain, null);
     }
 
     public HostResult(String host, String domain, HostStatus status, int stealer, int work, int personal, long dbRecords,
@@ -99,7 +112,25 @@ public record HostResult(String host, String domain, HostStatus status, int stea
 
     public HostResult withPrevious(@Nullable Previous p) {
         return new HostResult(host, domain, status, stealer, work, personal, dbRecords, findings, checkedAt, sources, login, replayed,
-                p, wholeDomain);
+                p, wholeDomain, priority);
+    }
+
+    public HostResult withPriority(@Nullable Integer p) {
+        return new HostResult(host, domain, status, stealer, work, personal, dbRecords, findings, checkedAt, sources, login, replayed,
+                previous, wholeDomain, p);
+    }
+
+    /** What the Type column says: "Remote access", "Business", "API/dev" or "Other"; empty when the server sent no priority. */
+    public String typeLabel() {
+        if (priority == null) {
+            return "";
+        }
+        return switch (priority) {
+            case 3 -> "Remote access";
+            case 2 -> "Business";
+            case 1 -> "API/dev";
+            default -> "Other";
+        };
     }
 
     /** A row without a successful check: no counts, no findings. */

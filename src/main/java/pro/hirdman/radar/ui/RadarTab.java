@@ -110,6 +110,7 @@ public final class RadarTab extends JPanel {
     private final ResultStore store;
     private final JobQueue queue;
     private final Supplier<Options> options;
+    private final MetaGate gate;
     private final ProjectSwitch projectSwitch;
     private final @Nullable ToIntFunction<List<HostResult>> report;
     private final Function<List<String>, String> addToSiteMap;
@@ -143,6 +144,7 @@ public final class RadarTab extends JPanel {
     final JPanel restPanel = new JPanel(new BorderLayout(6, 0));
     final WrapText restLabel = new WrapText("");
     final JButton restButton = new JButton("Check them");
+    final JButton importantButton = new JButton(RestCheck.importantText(0));
     final JComboBox<ResultsFilter> filterBox = new JComboBox<>(ResultsFilter.values());
     final JLabel showLabel = new JLabel("Show");
     final ResultsTableModel model;
@@ -178,6 +180,7 @@ public final class RadarTab extends JPanel {
     private final CardLayout cardLayout = new CardLayout();
     private final JPanel cards = new JPanel(cardLayout);
     private final JMenuItem checkSelectedItem = new JMenuItem("Check selected hosts");
+    private final JMenuItem importantItem = new JMenuItem(RestCheck.importantText(0));
     private final JMenuItem checkAgainItem = new JMenuItem("Check again");
     private final JMenuItem recheckItem = new JMenuItem("Re-check failed");
     private final JMenuItem scopeItem = new JMenuItem("Add selected to scope");
@@ -222,6 +225,7 @@ public final class RadarTab extends JPanel {
         this.store = store;
         this.queue = queue;
         this.options = options;
+        this.gate = gate;
         this.projectSwitch = projectSwitch;
         this.report = report;
         this.addToSiteMap = addToSiteMap;
@@ -250,6 +254,8 @@ public final class RadarTab extends JPanel {
         buildRowMenu();
 
         store.addListener(rowUpdates::mark);
+        // The limits of a new /meta answer decide how many hosts "Check the most important" names.
+        gate.addListener(m -> SwingUtilities.invokeLater(this::showRest));
         scopeWatch = api.scope().registerScopeChangeHandler(e -> {
             scopeChanged.set(true);
             rowUpdates.mark();
@@ -359,8 +365,13 @@ public final class RadarTab extends JPanel {
         p.add(cards, BorderLayout.CENTER);
         scopeHint.setVisible(false);
         restButton.addActionListener(e -> checkRest());
+        importantButton.addActionListener(e -> model.rest().ifPresent(r -> checkMostImportant(r.hosts(), importantButton)));
+        importantButton.setVisible(false);
+        JPanel restButtons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+        restButtons.add(importantButton);
+        restButtons.add(restButton);
         restPanel.add(restLabel, BorderLayout.CENTER);
-        restPanel.add(restButton, BorderLayout.EAST);
+        restPanel.add(restButtons, BorderLayout.EAST);
         restPanel.setVisible(false);
         JPanel hints = new JPanel(new BorderLayout());
         hints.add(restPanel, BorderLayout.NORTH);
@@ -374,6 +385,42 @@ public final class RadarTab extends JPanel {
         Optional<RestCheck> rest = model.rest();
         restLabel.setText(rest.map(RestCheck::line).orElse(""));
         restPanel.setVisible(rest.isPresent());
+        int n = rest.map(r -> importantCount(r.hosts().size())).orElse(0);
+        boolean offer = rest.isPresent() && n > 0 && n < rest.get().hosts().size();
+        importantButton.setVisible(offer);
+        if (offer) {
+            importantButton.setText(RestCheck.importantText(n));
+        }
+    }
+
+    /** How many hosts the last /meta answer lets "Check the most important" send, 0 while the limits are not known. */
+    private int importantCount(int available) {
+        Meta.Limits limits = gate.last().map(Meta::limits).orElse(null);
+        return limits == null ? 0 : RestCheck.important(limits, available);
+    }
+
+    /**
+     * The most important of {@code ordered} (most important first), as many as this hour allows, asked afresh in the
+     * background; {@code busy} is off while it asks.
+     */
+    private void checkMostImportant(List<String> ordered, JComponent busy) {
+        if (ordered.isEmpty() || sayIfPrivate()) {
+            return;
+        }
+        Options o = options.get();
+        busy.setEnabled(false);
+        background.execute(() -> {
+            Meta.Limits limits = server.limitsNow(o);
+            SwingUtilities.invokeLater(() -> {
+                busy.setEnabled(true);
+                int n = RestCheck.important(limits, ordered.size());
+                if (n <= 0) {
+                    message.accept(RestCheck.NONE_LEFT);
+                } else if (confirm.allows(n)) {
+                    queue.submit(JobKind.CHECK_HOSTS, null, ordered.subList(0, n), false);
+                }
+            });
+        });
     }
 
     /** A few hosts go at once; more wait for a question with this hour's allowance, asked afresh in the background. */
@@ -474,6 +521,7 @@ public final class RadarTab extends JPanel {
 
     private void buildRowMenu() {
         checkSelectedItem.addActionListener(e -> checkHosts(table.selectedHosts()));
+        importantItem.addActionListener(e -> checkMostImportant(RestCheck.ordered(table.selected(), model::inScope), importantItem));
         checkAgainItem.addActionListener(e -> checkAgain(table.selectedHosts()));
         recheckItem.addActionListener(e -> checkHosts(model.failed()));
         scopeItem.addActionListener(e -> addToScope());
@@ -491,6 +539,7 @@ public final class RadarTab extends JPanel {
         bind("radar.copyHosts", this::copyHosts, copyKey);
         bind("radar.remove", this::removeSelected, deleteKey, KeyStroke.getKeyStroke(KeyEvent.VK_BACK_SPACE, 0));
         rowMenu.add(checkSelectedItem);
+        rowMenu.add(importantItem);
         rowMenu.add(checkAgainItem);
         rowMenu.add(recheckItem);
         rowMenu.addSeparator();
@@ -539,7 +588,17 @@ public final class RadarTab extends JPanel {
             i.setEnabled(any);
         }
         recheckItem.setEnabled(!model.failed().isEmpty());
+        prepareImportantItem();
         organizerItem.setEnabled(table.selected().stream().anyMatch(r -> r.login() != null));
+    }
+
+    /** The item names how many of the selected hosts not checked yet it sends; off when all of them would go anyway. */
+    private void prepareImportantItem() {
+        int found = RestCheck.ordered(table.selected(), model::inScope).size();
+        int n = importantCount(found);
+        boolean offer = n > 0 && n < found;
+        importantItem.setText(RestCheck.importantText(offer ? n : 0));
+        importantItem.setEnabled(offer);
     }
 
     /** Shows the domain of the first host with a row, every row if the filter hides one, and selects its hosts. */

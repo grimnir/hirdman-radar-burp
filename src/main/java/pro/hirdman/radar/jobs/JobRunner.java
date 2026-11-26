@@ -10,6 +10,7 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -373,10 +374,10 @@ public final class JobRunner {
         boolean rescan = c.job.rescan() || c.o.alwaysRescan();
         SubdomainList list = call(c, r -> r.subdomains(domain, rescan));
         checkCancelled(c);
-        List<String> hosts = under(domain, list);
-        store.found(domain, hosts);
-        c.job.update(JobState.DONE, StatusText.doneFound(hosts.size()));
-        event(c, "Hirdman Radar: finished " + subject(c.job) + ", " + StatusText.hosts(hosts.size()));
+        Listing found = under(domain, list);
+        store.found(domain, found.hosts(), found.priorities());
+        c.job.update(JobState.DONE, StatusText.doneFound(found.hosts().size()));
+        event(c, "Hirdman Radar: finished " + subject(c.job) + ", " + StatusText.hosts(found.hosts().size()));
     }
 
     private void checkDomain(Run c) throws Stop, InterruptedException {
@@ -405,7 +406,8 @@ public final class JobRunner {
     /** Lists the subdomains a large scan left unchecked as "Not checked yet"; one try, a failure only logs. */
     private boolean listRest(Run c, String domain) throws Stop, InterruptedException {
         try {
-            store.found(domain, under(domain, send(c, r -> r.subdomains(domain, false), null)));
+            Listing found = under(domain, send(c, r -> r.subdomains(domain, false), null));
+            store.found(domain, found.hosts(), found.priorities());
             return true;
         } catch (ApiException e) {
             event(c, "Hirdman Radar: subdomains of " + domain + " left unchecked by the scan could not be listed: "
@@ -429,14 +431,15 @@ public final class JobRunner {
      * more than one server check: a scan costs no hosts of the hourly limit.
      */
     private boolean checkNewHosts(Run c, String domain) throws Stop, InterruptedException {
-        List<String> subdomains = domainHosts(c, domain);
+        Listing listing = domainHosts(c, domain);
+        List<String> subdomains = listing.hosts();
         checkCancelled(c);
         List<String> failed = store.domain(domain).stream()
                 .filter(r -> r.status() == HostStatus.NOT_CHECKED).map(HostResult::host).toList();
         List<String> send = Stream.concat(subdomains.stream().filter(h -> store.host(h).isEmpty()), failed.stream())
                 .distinct().toList();
         // Listed before the check, so a failed check still leaves the new names in the table.
-        store.found(domain, subdomains);
+        store.found(domain, subdomains, listing.priorities());
         if (send.size() > c.meta.limits().maxHosts()) {
             return false;
         }
@@ -506,7 +509,7 @@ public final class JobRunner {
         if (out instanceof Finished) {
             return;
         }
-        List<String> left = (batch != null ? batch : domainHosts(c, Objects.requireNonNull(request.domain()))).stream()
+        List<String> left = (batch != null ? batch : domainHosts(c, Objects.requireNonNull(request.domain())).hosts()).stream()
                 .filter(h -> !c.rows.containsKey(h)).toList();
         if (left.isEmpty()) {
             return;
@@ -524,15 +527,30 @@ public final class JobRunner {
     }
 
     /** The domain and its subdomains as the server's last scan found them. */
-    private List<String> domainHosts(Run c, String domain) throws Stop, InterruptedException {
+    private Listing domainHosts(Run c, String domain) throws Stop, InterruptedException {
         SubdomainList list = call(c, r -> r.subdomains(domain, false));
-        return Stream.concat(Stream.of(domain), under(domain, list).stream()).distinct().toList();
+        Listing found = under(domain, list);
+        return new Listing(Stream.concat(Stream.of(domain), found.hosts().stream()).distinct().toList(), found.priorities());
+    }
+
+    /** Hosts of a subdomain list and the server's priority of each, for the hosts it gave one. */
+    private record Listing(List<String> hosts, Map<String, Integer> priorities) {
     }
 
     /** Normalized names under {@code domain}: a server list cannot put rows on other hosts. */
-    private static List<String> under(String domain, SubdomainList list) {
-        return list.subdomains().stream().map(SubdomainList.Subdomain::host).map(HostNames::normalize)
-                .flatMap(Optional::stream).filter(h -> HostNames.within(h, domain)).distinct().toList();
+    private static Listing under(String domain, SubdomainList list) {
+        Map<String, Integer> priorities = new LinkedHashMap<>();
+        Set<String> hosts = new LinkedHashSet<>();
+        for (SubdomainList.Subdomain s : list.subdomains()) {
+            Optional<String> h = HostNames.normalize(s.host());
+            if (h.isEmpty() || !HostNames.within(h.get(), domain) || !hosts.add(h.get())) {
+                continue;
+            }
+            if (s.priority() != null) {
+                priorities.put(h.get(), s.priority());
+            }
+        }
+        return new Listing(List.copyOf(hosts), Map.copyOf(priorities));
     }
 
     /** Server jobs take at most limits.max_hosts hosts. */

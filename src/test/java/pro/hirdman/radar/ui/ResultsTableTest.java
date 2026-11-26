@@ -195,9 +195,9 @@ class ResultsTableTest {
         table.getRowSorter().setSortKeys(List.of(new RowSorter.SortKey(ResultsTableModel.HOST, SortOrder.DESCENDING)));
         table.setRowSelectionInterval(0, 1);
         assertEquals("""
-                Host,Risk,Scope,Infostealer,Work,Host logins,DB records,Change,Latest breach,Login page,Status
-                b.example.com,,in,0,0,0,0,,,,Checked (nothing found)
-                a.example.com,,in,0,0,0,0,,,,Checked (nothing found)
+                Host,Risk,Scope,Type,Infostealer,Work,Host logins,DB records,Change,Latest breach,Login page,Status
+                b.example.com,,in,,0,0,0,0,,,,Checked (nothing found)
+                a.example.com,,in,,0,0,0,0,,,,Checked (nothing found)
                 """, model.csv(table.selectedModelRows()));
     }
 
@@ -287,6 +287,8 @@ class ResultsTableTest {
         assertEquals(java.util.Arrays.asList(null,
                 "Highest severity among the host's findings.",
                 "In or out of Burp's target scope.",
+                "How important the server finds the subdomain: remote access and mail first, then business systems, APIs and"
+                        + " dev hosts, then the rest. Empty when the server did not say.",
                 "Infostealer log records that mention the host.",
                 "Breach records with work email addresses.",
                 "Breach records with credentials for a site on this host, whoever they belong to. For a public service these"

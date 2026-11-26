@@ -298,7 +298,7 @@ class RadarTabTest {
         // Rows checked before the scope or the settings changed can get their issues without a new check.
         checked("a.example.com", "high");
         selectAll();
-        assertEquals(List.of("Check selected hosts", "Check again", "Re-check failed", "Add selected to scope", "Add selected to site map",
+        assertEquals(List.of("Check selected hosts", "Check the most important", "Check again", "Re-check failed", "Add selected to scope", "Add selected to site map",
                 "Send login page to Organizer", "Create issues for selected hosts", "Copy hosts", "Copy as CSV",
                 "Remove from results"), menuItems());
         options.set(new Options(Options.DEFAULT_SERVER, false, false, Risk.LOW, true, false, true, 5, false));
@@ -1102,5 +1102,98 @@ class RadarTabTest {
         assertTrue(tab().loadNote.isVisible());
         assertEquals("Saved results could not be loaded. Details are in the extension's Errors tab.", tab().loadNote.getText());
         assertSame(tab().savingWarning.getParent(), tab().loadNote.getParent());
+    }
+
+    void restWithPriorities(int rest) {
+        store.apply("example.com", new Check(false, "example.com", 0, 0, 0, 0, 0, true, List.of()), Instant.now());
+        List<String> hosts = IntStream.range(0, rest).mapToObj(i -> "r" + i + ".example.com").toList();
+        store.found("example.com", hosts, Map.of("r7.example.com", 3, "r9.example.com", 3, "r8.example.com", 2));
+    }
+
+    void knownLimits(int hostsLeft) throws Exception {
+        gate.passed(java.net.URI.create("https://scan.hirdman.pro"),
+                new Meta(1, "0.1.0", "anonymous", new Meta.Limits(50, 1.5, 300, hostsLeft), META.notes()));
+        drainEdt();
+    }
+
+    @Test
+    void aLargeRestOffersTheMostImportantWithTheCountTheHourAllows() throws Exception {
+        restWithPriorities(60);
+        tab().flush();
+        assertFalse(tab().importantButton.isVisible(), "the limits are not known yet");
+        knownLimits(40);
+        assertTrue(tab().importantButton.isVisible());
+        assertEquals("Check the 40 most important", tab().importantButton.getText());
+        radar.answer.set(new Meta(1, "0.1.0", "anonymous", new Meta.Limits(50, 1.5, 300, 30), META.notes()));
+        tab().importantButton.doClick(0);
+        drainEdt();
+        List<String> sent = queue.jobs().get(0).hosts();
+        assertEquals(30, sent.size(), "the limits are asked afresh");
+        assertEquals(List.of("r7.example.com", "r9.example.com", "r8.example.com"), sent.subList(0, 3));
+        assertTrue(tab().importantButton.isEnabled());
+    }
+
+    @Test
+    void theMostImportantIsNotOfferedWhenAllTheRestFitTheHour() throws Exception {
+        restWithPriorities(20);
+        tab().flush();
+        knownLimits(40);
+        assertFalse(tab().importantButton.isVisible());
+        knownLimits(0);
+        assertFalse(tab().importantButton.isVisible(), "no hosts left: nothing to offer");
+    }
+
+    @Test
+    void theMostImportantSaysSoWhenTheHourIsUsedUp() throws Exception {
+        restWithPriorities(60);
+        tab().flush();
+        knownLimits(10);
+        List<String> said = new ArrayList<>();
+        tab().message = said::add;
+        radar.answer.set(new Meta(1, "0.1.0", "anonymous", new Meta.Limits(50, 1.5, 300, 0), META.notes()));
+        tab().importantButton.doClick(0);
+        drainEdt();
+        assertEquals(List.of(RestCheck.NONE_LEFT), said);
+        assertTrue(queue.jobs().isEmpty());
+    }
+
+    @Test
+    void theMostImportantSendsNothingInAPrivateProject() throws Exception {
+        restWithPriorities(60);
+        tab().flush();
+        knownLimits(10);
+        Options d = Options.defaults();
+        options.set(new Options(d.serverUrl(), true, true, Risk.LOW, true, false, true, 5, false, true));
+        List<String> said = new ArrayList<>();
+        tab().message = said::add;
+        tab().importantButton.doClick(0);
+        drainEdt();
+        assertEquals(List.of(ServerLine.OFF_FOR_PROJECT.text()), said);
+        assertTrue(queue.jobs().isEmpty());
+        assertEquals(0, radar.metaCalls.get());
+    }
+
+    @Test
+    void theMenuChecksTheMostImportantOfTheSelectedHostsNotCheckedYet() throws Exception {
+        restWithPriorities(60);
+        tab().flush();
+        knownLimits(5);
+        selectAll();
+        JMenuItem item = menuItem("Check the 5 most important");
+        assertTrue(item.isEnabled());
+        radar.answer.set(new Meta(1, "0.1.0", "anonymous", new Meta.Limits(50, 1.5, 300, 5), META.notes()));
+        item.doClick(0);
+        drainEdt();
+        assertEquals(List.of("r7.example.com", "r9.example.com", "r8.example.com"), queue.jobs().get(0).hosts().subList(0, 3));
+        assertEquals(5, queue.jobs().get(0).hosts().size());
+    }
+
+    @Test
+    void theMenuItemIsOffWhenAllSelectedHostsWouldGoAnyway() throws Exception {
+        restWithPriorities(40);
+        tab().flush();
+        knownLimits(80);
+        selectAll();
+        assertFalse(menuItem("Check the most important").isEnabled());
     }
 }

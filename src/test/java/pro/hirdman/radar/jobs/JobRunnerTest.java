@@ -1,6 +1,7 @@
 package pro.hirdman.radar.jobs;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static pro.hirdman.radar.jobs.FakeRadar.check;
 import static pro.hirdman.radar.jobs.FakeRadar.done;
@@ -1632,5 +1633,42 @@ class JobRunnerTest {
         answer.countDown();
         JobQueueTest.waitUntil(() -> sent.contains("DELETE /api/v1/jobs/j9"));
         r.close();
+    }
+
+    @Test
+    void aSubdomainSearchKeepsThePriorityOfEveryHost() {
+        radar.subdomains.add(new SubdomainList("example.com", List.of(new SubdomainList.Subdomain("vpn.example.com", 3),
+                new SubdomainList.Subdomain("VPN.example.com.", 1), new SubdomainList.Subdomain("blog.example.com", 0),
+                new SubdomainList.Subdomain("x.example.com", null)), List.of()));
+        run(job(JobKind.FIND_SUBDOMAINS, "example.com", List.of(), false));
+        assertEquals(3, store.host("vpn.example.com").orElseThrow().priority());
+        assertEquals(0, store.host("blog.example.com").orElseThrow().priority());
+        assertNull(store.host("x.example.com").orElseThrow().priority());
+    }
+
+    @Test
+    void theRestOfALargeScanGetsItsPriorityFromTheListAlreadyAsked() {
+        radar.polls.add(page(4, true, rootCheck("example.com"), check("vpn.example.com", true), limit(), done(1, 0)));
+        radar.subdomains.add(new SubdomainList("example.com", List.of(new SubdomainList.Subdomain("vpn.example.com", 3),
+                new SubdomainList.Subdomain("sso.example.com", 3), new SubdomainList.Subdomain("blog.example.com", 0)), List.of()));
+        run(domainJob());
+        assertEquals(List.of("subdomains example.com false"), radar.calls.stream().filter(c -> c.startsWith("subdomains")).toList());
+        assertEquals(3, store.host("sso.example.com").orElseThrow().priority());
+        assertEquals(0, store.host("blog.example.com").orElseThrow().priority());
+        // The host the scan checked got its priority too, and keeps its check.
+        assertEquals(3, store.host("vpn.example.com").orElseThrow().priority());
+        assertTrue(store.host("vpn.example.com").orElseThrow().checked());
+    }
+
+    @Test
+    void aRepeatCheckTakesPrioritiesFromTheListItAsksFor() {
+        radar.polls.add(page(3, true, rootCheck("example.com"), check("vpn.example.com", true), done(1, 0)));
+        run(domainJob());
+        radar.subdomains.add(new SubdomainList("example.com", List.of(new SubdomainList.Subdomain("vpn.example.com", 2),
+                new SubdomainList.Subdomain("new.example.com", 3)), List.of()));
+        radar.polls.add(page(2, true, check("new.example.com", true), done(1, 0)));
+        run(domainJob());
+        assertEquals(3, store.host("new.example.com").orElseThrow().priority());
+        assertEquals(2, store.host("vpn.example.com").orElseThrow().priority());
     }
 }

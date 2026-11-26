@@ -56,7 +56,7 @@ class ResultsTableModelTest {
         for (int i = 0; i < m.getColumnCount(); i++) {
             names.add(m.getColumnName(i));
         }
-        assertEquals(List.of("Host", "Risk", "Scope", "Infostealer", "Work", "Host logins", "DB records", "Change", "Latest breach", "Login page",
+        assertEquals(List.of("Host", "Risk", "Scope", "Type", "Infostealer", "Work", "Host logins", "DB records", "Change", "Latest breach", "Login page",
                 "Status"), names);
     }
 
@@ -203,9 +203,9 @@ class ResultsTableModelTest {
         assertEquals("vpn.example.com", m.rowAt(0).host());
         assertEquals(List.of("old.example.com", "old2.example.com"), m.failed());
         assertEquals("""
-                Host,Risk,Scope,Infostealer,Work,Host logins,DB records,Change,Latest breach,Login page,Status
-                vpn.example.com,High,in,12,3,40,7,new,,,Checked (leaks found)
-                old2.example.com,,out,,,,,,,,Check failed
+                Host,Risk,Scope,Type,Infostealer,Work,Host logins,DB records,Change,Latest breach,Login page,Status
+                vpn.example.com,High,in,,12,3,40,7,new,,,Checked (leaks found)
+                old2.example.com,,out,,,,,,,,,Check failed
                 """, m.csv(new int[] {0, 2}));
         store.noteLogin("vpn.example.com", new LoginPage(LoginPage.Kind.KNOWN_PATH, "FortiGate SSL VPN", "/remote/login"));
         m.refresh();
@@ -281,7 +281,7 @@ class ResultsTableModelTest {
         checked("a.example.com", 0, 0, 0, 0, 0);
         store.noteLogin("a.example.com", new LoginPage(LoginPage.Kind.KNOWN_PATH, "=HYPERLINK(\"x\"),y", "/login"));
         ResultsTableModel m = model(h -> true);
-        assertEquals("a.example.com,,in,0,0,0,0,,,\"'=HYPERLINK(\"\"x\"\"),y\",Checked (nothing found)",
+        assertEquals("a.example.com,,in,,0,0,0,0,,,\"'=HYPERLINK(\"\"x\"\"),y\",Checked (nothing found)",
                 m.csv(new int[] {0}).lines().toList().get(1));
     }
 
@@ -350,5 +350,19 @@ class ResultsTableModelTest {
         ResultsTableModel m = model(h -> true);
         String tip = m.previousText(hosts(m).indexOf(D));
         assertTrue(tip.contains("DB records are not compared: they were counted for the whole domain then and for the host alone now."), tip);
+    }
+
+    @Test
+    void theTypeColumnNamesTheServersPriorityAndIsEmptyWithoutOne() {
+        store.found(D, List.of("vpn." + D, "dev." + D, "crm." + D, "blog." + D, "x." + D),
+                Map.of("vpn." + D, 3, "crm." + D, 2, "dev." + D, 1, "blog." + D, 0));
+        ResultsTableModel m = model(h -> true);
+        Map<String, String> types = new HashMap<>();
+        for (int i = 0; i < m.getRowCount(); i++) {
+            types.put((String) m.getValueAt(i, ResultsTableModel.HOST), m.text(i, ResultsTableModel.TYPE));
+        }
+        assertEquals(Map.of("vpn." + D, "Remote access", "crm." + D, "Business", "dev." + D, "API/dev", "blog." + D, "Other",
+                "x." + D, ""), types);
+        assertEquals("Type", m.getColumnName(ResultsTableModel.TYPE));
     }
 }

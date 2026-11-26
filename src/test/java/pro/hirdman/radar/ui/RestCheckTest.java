@@ -64,4 +64,47 @@ class RestCheckTest {
                 + " this hour and 300 an hour after that, so this takes about 2 h; keep Burp open.",
                 of(700).question(new Meta.Limits(50, 1.5, 300, 120)));
     }
+
+    @Test
+    void theMostImportantComeFirstThenHostsInScopeThenByName() {
+        store.apply("example.com", new Check(false, "example.com", 0, 0, 0, 0, 0, true, List.of()), Instant.EPOCH);
+        store.found("example.com", List.of("blog.example.com", "a.example.com", "vpn.example.com", "dev.example.com", "mail.example.com",
+                "z.example.com", "none.example.com"),
+                java.util.Map.of("blog.example.com", 0, "a.example.com", 0, "vpn.example.com", 3, "dev.example.com", 1,
+                        "mail.example.com", 3, "z.example.com", 0));
+        RestCheck r = RestCheck.of("example.com", store.domain("example.com"), h -> h.startsWith("z.") || h.startsWith("mail."))
+                .orElseThrow();
+        assertEquals(List.of("mail.example.com", "vpn.example.com", "dev.example.com", "z.example.com", "a.example.com",
+                "blog.example.com", "none.example.com"), r.hosts());
+        assertEquals(List.of("mail.example.com", "vpn.example.com"), r.top(2));
+        assertEquals(r.hosts(), r.top(99));
+        assertEquals(List.of(), r.top(-1));
+    }
+
+    @Test
+    void orderedKeepsOnlyHostsNotCheckedYet() {
+        store.found("example.com", List.of("a.example.com", "b.example.com"), java.util.Map.of("b.example.com", 3));
+        checked("a.example.com", true);
+        assertEquals(List.of("b.example.com"), RestCheck.ordered(store.domain("example.com"), h -> false));
+    }
+
+    @Test
+    void theCountIsWhatTheHourAllowsAtMostMaxHosts() {
+        assertEquals(50, RestCheck.important(new Meta.Limits(50, 1.5, 300, 120), 612));
+        assertEquals(40, RestCheck.important(new Meta.Limits(50, 1.5, 300, 40), 612));
+        assertEquals(7, RestCheck.important(new Meta.Limits(50, 1.5, 300, 120), 7));
+        assertEquals(0, RestCheck.important(new Meta.Limits(50, 1.5, 300, 0), 612));
+        // A key: no hourly limit and no hosts_left, so max_hosts rules.
+        assertEquals(400, RestCheck.important(new Meta.Limits(400, 1.5, 0), 612));
+        assertEquals(50, RestCheck.important(new Meta.Limits(50, 1.5, 300), 612));
+        assertEquals(50, RestCheck.important(null, 612));
+        assertEquals(3, RestCheck.important(null, 3));
+    }
+
+    @Test
+    void theTextNamesTheCount() {
+        assertEquals("Check the 50 most important", RestCheck.importantText(50));
+        assertEquals("Check the most important", RestCheck.importantText(1));
+        assertEquals("Check the most important", RestCheck.importantText(0));
+    }
 }
