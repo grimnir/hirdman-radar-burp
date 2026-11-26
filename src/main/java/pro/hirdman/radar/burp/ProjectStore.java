@@ -13,6 +13,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 import org.jspecify.annotations.Nullable;
@@ -23,7 +24,8 @@ import pro.hirdman.radar.model.ResultsJson;
 
 /**
  * Results in the Burp project file (counts only), one key per domain in the format of 0.3. Changed domains are saved every
- * 30 s, at once by {@link #saveNow}, and once more on unload. Results saved by 0.1 and 0.2 are moved to the new keys once.
+ * 30 s, at once by {@link #saveNow}, and once more on unload; while a job runs, a domain is saved at most every
+ * {@link #BUSY_EVERY} or after {@link #BUSY_ROWS} changed rows. Results saved by 0.1 and 0.2 are moved to the new keys once.
  */
 public final class ProjectStore {
 
@@ -38,6 +40,12 @@ public final class ProjectStore {
     /** The 0.1 key held every domain, so it waits for all of them. */
     private static final String EVERY_DOMAIN = "";
     static final Duration EVERY = Duration.ofSeconds(30);
+    /**
+     * A long job changes a domain every few seconds, and each save writes the whole domain again; Burp may keep every old
+     * value in the project file. A crash loses at most this much of a running job's rows.
+     */
+    static final Duration BUSY_EVERY = Duration.ofMinutes(5);
+    static final int BUSY_ROWS = 200;
     /** Unreadable data past this size is not copied aside: a hostile project would double in size. */
     static final int MAX_UNREADABLE_COPY = 1024 * 1024;
 
@@ -45,6 +53,12 @@ public final class ProjectStore {
     private final Consumer<String> errors;
     private final BiConsumer<String, Throwable> failures;
     private final Set<String> dirty = ConcurrentHashMap.newKeySet();
+    /** Row changes of each domain since it was last written. */
+    private final Map<String, Integer> changes = new ConcurrentHashMap<>();
+    /** When each domain was last written, by {@link #nanoTime}. */
+    private final Map<String, Long> writtenAt = new ConcurrentHashMap<>();
+    private final LongSupplier nanoTime;
+    private volatile BooleanSupplier busy = () -> false;
     private @Nullable ResultStore store;
     /**
      * Old keys read by the move, each with the domain whose new block must be saved before the key goes; {@link #EVERY_DOMAIN}
@@ -64,8 +78,14 @@ public final class ProjectStore {
         this.data = data;
         this.errors = errors;
         this.failures = failures;
+        this.nanoTime = nanoTime;
         this.saveFailure = new RepeatedFailure("Hirdman Radar: results could not be saved",
                 "Hirdman Radar: results are saved again", errors, failures, nanoTime);
+    }
+
+    /** While {@code jobRunning} says so, the timer writes a domain at most every {@link #BUSY_EVERY} or {@link #BUSY_ROWS}. */
+    public void throttleWhile(BooleanSupplier jobRunning) {
+        this.busy = jobRunning;
     }
 
     /** Hears when saving starts or stops failing; on the thread that saved. */
@@ -83,7 +103,12 @@ public final class ProjectStore {
         ResultStore store = new ResultStore();
         this.store = store;
         // Loaded rows do not fire listeners, so this hears only later changes.
-        store.addDomainListener(dirty::addAll);
+        store.addDomainListener(domains -> {
+            for (String d : domains) {
+                changes.merge(d, 1, Integer::sum);
+                dirty.add(d);
+            }
+        });
         List<String> keys = List.copyOf(data.stringKeys());
         for (String key : keys) {
             if (key.startsWith(DOMAIN_PREFIX)) {
@@ -110,7 +135,7 @@ public final class ProjectStore {
         move(store, OLD_KEY, OLD_UNREADABLE_KEY, EVERY_DOMAIN);
         if (!moved.isEmpty()) {
             dirty.addAll(store.domains());
-            tick();
+            saveAll();
         }
         return store;
     }
@@ -135,6 +160,12 @@ public final class ProjectStore {
             errors.accept(e);
         });
         return !unclean.get();
+    }
+
+    /** Whether a domain is written during a job: its first write, then every {@link #BUSY_EVERY} or {@link #BUSY_ROWS}. */
+    private boolean due(String domain, long now) {
+        Long at = writtenAt.get(domain);
+        return at == null || now - at >= BUSY_EVERY.toNanos() || changes.getOrDefault(domain, 0) >= BUSY_ROWS;
     }
 
     /** Copies saved data the plugin could not read in full to {@code asideKey}; false when Burp would not write it. */
@@ -168,14 +199,14 @@ public final class ProjectStore {
         synchronized (this) {
             if (timer != null) {
                 try {
-                    timer.execute(this::tick);
+                    timer.execute(this::saveAll);
                 } catch (RejectedExecutionException e) {
                     // Closed: unload has saved already.
                 }
                 return;
             }
         }
-        tick();
+        saveAll();
     }
 
     /** Extension unload: stops the timer and saves what is left. */
@@ -185,17 +216,32 @@ public final class ProjectStore {
                 timer.shutdownNow();
             }
         }
-        tick();
+        saveAll();
+    }
+
+    /** One timer tick: while a job runs, a domain written lately waits. */
+    void tick() {
+        save(busy.getAsBoolean());
+    }
+
+    private void saveAll() {
+        save(false);
     }
 
     /** Writes each changed domain; a failed save is logged and tried on the next tick. */
-    synchronized void tick() {
+    private synchronized void save(boolean throttled) {
         if (store == null) {
             return;
         }
         RuntimeException failure = null;
+        long now = nanoTime.getAsLong();
         for (String domain : List.copyOf(dirty)) {
+            if (throttled && !due(domain, now)) {
+                continue;
+            }
             dirty.remove(domain);
+            changes.remove(domain);
+            writtenAt.put(domain, now);
             try {
                 List<HostResult> rows = store.domain(domain);
                 if (rows.isEmpty()) {
@@ -204,7 +250,9 @@ public final class ProjectStore {
                     data.setString(DOMAIN_PREFIX + domain, ResultsJson.write(rows));
                 }
             } catch (RuntimeException e) {
+                // Tried again on the next tick, job or not.
                 dirty.add(domain);
+                writtenAt.remove(domain);
                 if (failure == null) {
                     failure = e;
                 }

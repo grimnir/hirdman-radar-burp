@@ -91,6 +91,7 @@ public final class HirdmanRadar implements BurpExtension {
                 project.saveNow();
             }
         });
+        project.throttleWhile(queue::busy);
 
         // Issues and site map calls go to their own thread: job polling must never wait on Burp.
         BurpThread burpThread = new BurpThread(log::logToError);

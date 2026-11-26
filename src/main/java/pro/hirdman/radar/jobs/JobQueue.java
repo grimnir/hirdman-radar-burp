@@ -77,6 +77,11 @@ public final class JobQueue {
         return runner.toSend(hosts);
     }
 
+    /** Whether a job is running now. */
+    public synchronized boolean busy() {
+        return current != null;
+    }
+
     public synchronized List<Job> jobs() {
         return List.copyOf(jobs);
     }

@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.AfterEach;
@@ -450,5 +451,73 @@ class ProjectStoreTest {
         assertEquals(3, errors.size());
         assertEquals(failing + 1, changes.get(), "the tab hears that saving works again");
         assertEquals(List.of(EXAMPLE), written);
+    }
+
+    @Test
+    void whileAJobRunsADomainIsWrittenAtMostEveryFiveMinutes() {
+        AtomicBoolean busy = new AtomicBoolean(true);
+        project.throttleWhile(busy::get);
+        ResultStore s = project.load();
+        check(s, "example.com", "a.example.com");
+        project.tick();
+        assertEquals(List.of(EXAMPLE), written, "the first write of a domain is not held back");
+        check(s, "example.com", "b.example.com");
+        check(s, "other.org", "x.other.org");
+        project.tick();
+        assertEquals(List.of(EXAMPLE, OTHER), written, "only a domain written in the last 5 minutes waits");
+        minutes(4);
+        check(s, "example.com", "c.example.com");
+        project.tick();
+        assertEquals(2, written.size());
+        minutes(1);
+        project.tick();
+        assertEquals(List.of(EXAMPLE, OTHER, EXAMPLE), written);
+        assertEquals(ResultsJson.write(s.domain("example.com")), strings.get(EXAMPLE));
+        // Without a job every tick writes again.
+        busy.set(false);
+        check(s, "example.com", "d.example.com");
+        project.tick();
+        assertEquals(4, written.size());
+    }
+
+    @Test
+    void whileAJobRunsTwoHundredChangedRowsAreWrittenAtOnce() {
+        project.throttleWhile(() -> true);
+        ResultStore s = project.load();
+        check(s, "example.com", "a.example.com");
+        project.tick();
+        written.clear();
+        for (int i = 0; i < ProjectStore.BUSY_ROWS - 1; i++) {
+            check(s, "example.com", "h" + i + ".example.com");
+        }
+        project.tick();
+        assertEquals(List.of(), written);
+        check(s, "example.com", "last.example.com");
+        project.tick();
+        assertEquals(List.of(EXAMPLE), written);
+        assertEquals(ResultsJson.write(s.domain("example.com")), strings.get(EXAMPLE));
+    }
+
+    @Test
+    void aFinishedJobAndUnloadWriteEverythingAtOnceWhileAnotherJobRuns() {
+        project.throttleWhile(() -> true);
+        ResultStore s = project.load();
+        check(s, "example.com", "a.example.com");
+        project.tick();
+        check(s, "example.com", "b.example.com");
+        project.tick();
+        assertEquals(1, written.size());
+        project.saveNow();
+        assertEquals(List.of(EXAMPLE, EXAMPLE), written);
+        check(s, "example.com", "c.example.com");
+        project.close();
+        assertEquals(3, written.size());
+        assertEquals(ResultsJson.write(s.domain("example.com")), strings.get(EXAMPLE));
+    }
+
+    @Test
+    void theLimitsDuringAJobAreFiveMinutesAndTwoHundredRows() {
+        assertEquals(5, ProjectStore.BUSY_EVERY.toMinutes());
+        assertEquals(200, ProjectStore.BUSY_ROWS);
     }
 }

@@ -144,6 +144,18 @@ class JobQueueTest {
     }
 
     @Test
+    void busyWhileAJobRuns() throws Exception {
+        CountDownLatch release = new CountDownLatch(1);
+        JobQueue q = fakeTimeQueue();
+        assertFalse(q.busy());
+        Job first = holdWorker(q, release);
+        assertTrue(q.busy());
+        release.countDown();
+        waitUntil(() -> first.state().finished());
+        waitUntil(() -> !q.busy());
+    }
+
+    @Test
     void theSameJobIsQueuedOnce() throws Exception {
         CountDownLatch release = new CountDownLatch(1);
         JobQueue q = fakeTimeQueue();
