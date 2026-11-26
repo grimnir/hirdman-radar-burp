@@ -39,6 +39,11 @@ All notable changes to this project are documented here. The format follows
   for the limits once more (never in a Private project; a failed question keeps
   the old line). The tip of *Find and check* estimates its cost when the
   subdomains of the typed domain are already known.
+- The full-check line in the editor tab and the closing sentence of the
+  Markdown summary use the server's `review` text for the host's most severe
+  finding (plain text, at most 200 characters), so the wording changes on the
+  server without a plugin release. The summary has one such line for the whole
+  document. Without it, the earlier fixed text stays.
 - After a domain scan the plugin asks the server once for the subdomain list
   (no hosts of the hourly limit) so the Type column is filled for every row.
 - The domain card counts as checked only the hosts whose account check ran.

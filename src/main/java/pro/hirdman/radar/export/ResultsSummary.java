@@ -15,8 +15,10 @@ import pro.hirdman.radar.model.HostStatus;
 /** A domain's results as a short Markdown block to paste into a report: totals, hosts with leaks, the notes. */
 public final class ResultsSummary {
 
-    static final String NOTES = ResultsExport.NOTE + " Partial check: about a third of a full HIRDMAN review. A full review shows"
-            + " which accounts and devices are affected and whether the passwords still work.";
+    private static final String PARTIAL = ResultsExport.NOTE + " Partial check: about a third of a full HIRDMAN review.";
+    private static final String FULL_REVIEW = "A full review shows which accounts and devices are affected and whether the "
+            + "passwords still work.";
+    static final String NOTES = PARTIAL + " " + FULL_REVIEW;
     /** A public service's host counts its users' logins, not the company's. */
     static final String HOST_LOGINS = "Host logins are credentials for a site on the host, whoever they belong to: for a public"
             + " service, its users.";
@@ -72,7 +74,9 @@ public final class ResultsSummary {
             }
         }
         changes(b, rows);
-        b.append(NOTES).append('\n');
+        // One review line for the document: the server's, from the most severe host, or the built-in sentence.
+        String review = leaks.stream().map(HostResult::review).filter(Objects::nonNull).findFirst().orElse(FULL_REVIEW);
+        b.append(PARTIAL).append(' ').append(review).append('\n');
         IssuePlanner.siteUrl(domain, site).ifPresent(url ->
                 b.append("\nLatest scan of ").append(domain).append(" and its subdomains: ").append(url).append('\n'));
         return b.toString();

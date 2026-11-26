@@ -86,4 +86,39 @@ class HostViewTest {
                 0, List.of(), AT)));
         assertEquals("https://hirdman.pro/?utm_source=burp&utm_medium=plugin&utm_content=editor", HostView.FULL_CHECK_URL);
     }
+
+    static Finding reviewed(String severity, String review) {
+        return new Finding("k" + severity, severity, "tentative", "N", "", "", "", review);
+    }
+
+    @Test
+    void theFullCheckLineIsTheServersReviewOfTheMostSevereFinding() {
+        HostResult r = new HostResult("a.example.com", "example.com", HostStatus.CHECKED, 2, 0, 0, 0,
+                List.of(reviewed("low", "Low review."), reviewed("high", "High review."), reviewed("medium", "Medium review.")), AT);
+        assertEquals("High review.", HostView.fullCheckText(r));
+    }
+
+    @Test
+    void withoutAReviewTheFullCheckLineStaysAsItWas() {
+        HostResult none = new HostResult("a.example.com", "example.com", HostStatus.CHECKED, 2, 0, 0, 0,
+                List.of(reviewed("high", null)), AT);
+        assertEquals(HostView.FULL_CHECK, HostView.fullCheckText(none));
+        HostResult blank = new HostResult("a.example.com", "example.com", HostStatus.CHECKED, 2, 0, 0, 0,
+                List.of(reviewed("high", "  ")), AT);
+        assertEquals(HostView.FULL_CHECK, HostView.fullCheckText(blank));
+        // A finding without a line does not hide the line of a less severe one.
+        HostResult second = new HostResult("a.example.com", "example.com", HostStatus.CHECKED, 2, 0, 0, 0,
+                List.of(reviewed("high", null), reviewed("low", "Low review.")), AT);
+        assertEquals("Low review.", HostView.fullCheckText(second));
+    }
+
+    @Test
+    void theReviewIsOneShortPlainLine() {
+        HostResult r = new HostResult("a.example.com", "example.com", HostStatus.CHECKED, 2, 0, 0, 0,
+                List.of(reviewed("high", "<b>See</b>\n" + "x".repeat(400))), AT);
+        String text = HostView.fullCheckText(r);
+        assertEquals(HostResult.MAX_REVIEW, text.length());
+        assertEquals(true, text.startsWith("<b>See</b> xxx"), text);
+        assertEquals(false, text.contains("\n"));
+    }
 }

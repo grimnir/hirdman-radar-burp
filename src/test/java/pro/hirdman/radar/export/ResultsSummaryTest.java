@@ -54,6 +54,25 @@ class ResultsSummaryTest {
                 """, ResultsSummary.markdown("example.com", rows, "https://scan.hirdman.pro", NOW));
     }
 
+    static HostResult reviewed(String host, String severity, String review) {
+        Finding f = new Finding("k", severity, "tentative", "N", "", "", "", review);
+        return new HostResult(host, "example.com", HostStatus.CHECKED, 1, 0, 0, 0, List.of(f), NOW);
+    }
+
+    @Test
+    void theReviewLineComesOnceFromTheMostSevereHostAndReplacesTheBuiltInSentence() {
+        String md = ResultsSummary.markdown("example.com", List.of(reviewed("a.example.com", "low", "Low line."),
+                reviewed("b.example.com", "high", "High line."), reviewed("c.example.com", "high", "Other high line.")), null, NOW);
+        assertTrue(md.contains("Partial check: about a third of a full HIRDMAN review. High line.\n"), md);
+        assertEquals(1, md.split("High line\\.", -1).length - 1, md);
+        assertFalse(md.contains("Low line."));
+        assertFalse(md.contains("Other high line."));
+        assertFalse(md.contains("A full review shows"));
+        // Hosts without a review keep the built-in sentence.
+        String plain = ResultsSummary.markdown("example.com", List.of(reviewed("a.example.com", "high", null)), null, NOW);
+        assertTrue(plain.contains(ResultsSummary.NOTES), plain);
+    }
+
     @Test
     void withoutLeaksOrASiteTheSummaryIsShort() {
         List<HostResult> clean = List.of(new HostResult("dev.example.com", "example.com", HostStatus.CLEAN, 0, 0, 0, 0, List.of(), NOW));

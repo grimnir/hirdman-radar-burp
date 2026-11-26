@@ -59,6 +59,8 @@ public record HostResult(String host, String domain, HostStatus status, int stea
     static final int MAX_FINDINGS = 10;
     /** The server's highest priority: mail, remote access, identity. */
     public static final int MAX_PRIORITY = 3;
+    /** Longest review line shown. */
+    public static final int MAX_REVIEW = 200;
     /** A successful check this recent is not sent again unless asked. */
     public static final Duration FRESH_FOR = Duration.ofHours(24);
 
@@ -141,6 +143,27 @@ public record HostResult(String host, String domain, HostStatus status, int stea
     /** The newest breach date among the sources (YYYY, YYYY-MM or YYYY-MM-DD), or null. */
     public @Nullable String latestBreach() {
         return sources.stream().map(BreachSource::date).filter(Objects::nonNull).max(Comparator.naturalOrder()).orElse(null);
+    }
+
+    /**
+     * The server's one line on a full review for the most severe finding that has one, at most {@link #MAX_REVIEW}
+     * characters, or null.
+     */
+    public @Nullable String review() {
+        return findings.stream().map(f -> new Reviewed(Risk.ofSeverity(f.severity()), f.review()))
+                .filter(r -> r.line() != null && !r.line().isEmpty()).max(Comparator.comparing(Reviewed::risk))
+                .map(r -> cut(Objects.requireNonNull(r.line()))).orElse(null);
+    }
+
+    private record Reviewed(Risk risk, @Nullable String line) {
+    }
+
+    private static String cut(String s) {
+        if (s.length() <= MAX_REVIEW) {
+            return s;
+        }
+        int end = Character.isHighSurrogate(s.charAt(MAX_REVIEW - 1)) ? MAX_REVIEW - 1 : MAX_REVIEW;
+        return s.substring(0, end).stripTrailing();
     }
 
     public Risk risk() {

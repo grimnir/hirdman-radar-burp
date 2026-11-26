@@ -125,6 +125,17 @@ class RadarEditorTest {
     }
 
     @Test
+    void theFullCheckLineShowsTheServersReviewOfTheHost() {
+        Finding f = new Finding("k", "high", "tentative", "N", "", "", "", "A full review lists the devices of this host.");
+        store.apply("example.com", new Check(false, "vpn.example.com", 4, 0, 0, 0, 0, true, List.of(f)), Instant.EPOCH);
+        editor.setRequestResponse(rr("vpn.example.com"));
+        assertEquals("A full review lists the devices of this host.", editor.fullCheck.getText());
+        check("vpn.example.com", "high");
+        editor.refresh();
+        assertEquals(HostView.FULL_CHECK, editor.fullCheck.getText());
+    }
+
+    @Test
     void hostsInInfostealerLogsGetOneQuietLineToAFullCheck() {
         store.apply("example.com", new Check(false, "vpn.example.com", 4, 0, 0, 0, 0, true, List.of()), Instant.EPOCH);
         editor.setRequestResponse(rr("vpn.example.com"));

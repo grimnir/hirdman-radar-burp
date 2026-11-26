@@ -24,6 +24,12 @@ public final class HostView {
     private HostView() {
     }
 
+    /** The server's review line of the host's most severe finding, or the built-in line when the server sent none. */
+    public static String fullCheckText(HostResult r) {
+        String review = r.review();
+        return review == null ? FULL_CHECK : review;
+    }
+
     /** Whether the full-check line belongs under this host. */
     public static boolean suggestsFullCheck(HostResult r) {
         return r.checked() && r.stealer() > 0;

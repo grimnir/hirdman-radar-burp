@@ -137,6 +137,7 @@ public final class RadarEditor implements ExtensionProvidedHttpRequestEditor {
             text.setCaretPosition(0);
         }
         fullCheck.setVisible(row.filter(HostView::suggestsFullCheck).isPresent());
+        fullCheck.setText(row.map(HostView::fullCheckText).orElse(HostView.FULL_CHECK));
         button.setEnabled(row.isPresent() && !waiting && !off);
         button.setToolTipText(off ? PRIVATE : CHECK_TIP);
         // A job waiting for the hourly limit says when it goes on; the tip holds what the narrow label cuts.
