@@ -1,0 +1,54 @@
+# Weekly: builds and tests against the newest Montoya API on Maven Central, without changing the minimum
+# (2026.7, in build.gradle.kts). The compiler runs with -Xlint:all and -Werror, so a method that Montoya
+# has newly deprecated fails this job: the owner learns of it before a Burp release removes the method.
+# Dependabot ignores montoya-api on purpose; raise the minimum by hand, see CONTRIBUTING.md.
+name: Montoya check
+
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  newest-montoya:
+    name: Build on the newest Montoya
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-provider: basic
+          cache-read-only: true
+
+      - name: Find the newest Montoya
+        run: |
+          VERSION="$(curl -fsS https://repo1.maven.org/maven2/net/portswigger/burp/extensions/montoya-api/maven-metadata.xml \
+            | sed -n 's:.*<release>\(.*\)</release>.*:\1:p')"
+          if ! printf '%s' "$VERSION" | grep -Eq '^[0-9][0-9A-Za-z.]*$'; then
+            echo "::error::Could not read the newest Montoya version from Maven Central"
+            exit 1
+          fi
+          echo "MONTOYA=$VERSION" >> "$GITHUB_ENV"
+          echo "Newest Montoya: $VERSION" >> "$GITHUB_STEP_SUMMARY"
+
+      # The new version is not in gradle/verification-metadata.xml, so verification is lenient for this run only.
+      - name: Test and build against it
+        run: >
+          ./gradlew test jar --warning-mode=fail
+          -Pmontoya=$MONTOYA
+          --dependency-verification=lenient
+          -Porg.gradle.java.installations.fromEnv=JAVA_HOME_21_X64
+          -Porg.gradle.java.installations.auto-download=false

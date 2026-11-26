@@ -4,6 +4,8 @@ on:
   push:
     branches: ["**"]
   pull_request:
+  # The Dependency metadata workflow pushes with the workflow token, which starts no push run: start CI by hand.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -42,7 +44,7 @@ jobs:
 
       - name: Test and build the jar
         run: >
-          ./gradlew test jar jacocoTestReport
+          ./gradlew test jar jacocoTestReport --warning-mode=fail
           -PtestJava=${{ matrix.java }}
           -Porg.gradle.java.installations.fromEnv=JAVA_HOME_21_X64,JAVA_HOME_25_X64
           -Porg.gradle.java.installations.auto-download=false
