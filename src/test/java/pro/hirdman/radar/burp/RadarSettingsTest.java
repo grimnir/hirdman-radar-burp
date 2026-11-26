@@ -29,9 +29,11 @@ import pro.hirdman.radar.model.Risk;
 
 class RadarSettingsTest {
 
+    static final String SITE_MAP = "Add discovered subdomains to the site map";
+    static final String RECHECK = "Re-check hosts that could not be checked";
     static final String TRAFFIC = "Check new in-scope hosts seen in traffic";
-    static final String ATTEMPTS = "Attempts when the server is unavailable (1 to 10)";
-    static final String ALWAYS_RESCAN = "Always rescan (at most once an hour per domain)";
+    static final String ATTEMPTS = "Attempts when the server is unavailable";
+    static final String ALWAYS_RESCAN = "Always rescan";
 
     final Map<String, Object> values = new HashMap<>();
 
@@ -74,6 +76,8 @@ class RadarSettingsTest {
     }
 
     final List<String> shown = new ArrayList<>();
+    final Map<String, String> described = new HashMap<>();
+    final List<String> panelCalls = new ArrayList<>();
 
     /** Burp's settings factories, faked: the panel answers from {@link #values}, {@link #shown} lists its labels. */
     SettingsPanelWithData fakeBurpFactory() {
@@ -82,12 +86,20 @@ class RadarSettingsTest {
             burpFactory = ObjectFactoryLocator.FACTORY;
         }
         AtomicReference<SettingsPanelBuilder> builder = new AtomicReference<>();
-        builder.set(fake(SettingsPanelBuilder.class, (m, a) -> m.equals("build") ? panel : builder.get()));
+        builder.set(fake(SettingsPanelBuilder.class, (m, a) -> {
+            panelCalls.add(m + (m.equals("withDescription") ? ":" + a[0] : m.equals("withKeywords") ? ":" + List.of((String[]) a[0]) : ""));
+            return m.equals("build") ? panel : builder.get();
+        }));
         ObjectFactoryLocator.FACTORY = fake(MontoyaObjectFactory.class, (m, a) -> {
             if (m.equals("settingsPanel")) {
                 return builder.get();
             }
-            shown.add((String) a[0]);
+            // With a description the order is (description, name, default): one more argument than the plain overload.
+            boolean described = a.length == (m.equals("listSetting") ? 4 : 3);
+            shown.add((String) a[described ? 1 : 0]);
+            if (described) {
+                this.described.put((String) a[1], (String) a[0]);
+            }
             return fake(SettingsPanelSetting.class, Map.of());
         });
         return panel;
@@ -145,13 +157,53 @@ class RadarSettingsTest {
         assertEquals(true, settings.snapshot().offForProject());
     }
 
+    static final List<String> FROZEN_NAMES = List.of("Server URL", "Verify the server's TLS certificate", "Create issues automatically",
+            "Include out-of-scope hosts", "Lowest severity to report", "Add discovered subdomains to the site map",
+            "Check new in-scope hosts seen in traffic", "Highlight hosts with leaks in Proxy history",
+            "Re-check hosts that could not be checked", "Attempts when the server is unavailable", "Always rescan");
+
+    /** Burp stores a value under its name: a change here resets that setting for every user. Do not edit this list. */
+    @Test
+    void namesAreFrozenAndEveryPanelSettingUsesThem() {
+        assertEquals(FROZEN_NAMES, RadarSettings.LABELS);
+        fakeBurpFactory();
+        new RadarSettings(api(new ArrayList<>()), () -> false, true);
+        assertEquals(FROZEN_NAMES, shown, "a swapped description and name would show here");
+        RadarSettings.LABELS.forEach(l -> assertTrue(l.length() <= 80 && !l.contains("\u2014") && !l.contains("\u2013"), l));
+    }
+
+    @Test
+    void everySettingHasADescriptionInPlainWords() {
+        fakeBurpFactory();
+        new RadarSettings(api(new ArrayList<>()), () -> false, true);
+        assertEquals(new java.util.HashSet<>(FROZEN_NAMES), described.keySet());
+        described.forEach((name, text) -> {
+            assertTrue(text.length() > 20 && text.length() <= 400, name);
+            assertFalse(text.contains("\u2014") || text.contains("\u2013"), name);
+        });
+        assertTrue(described.get(TRAFFIC).contains("host names") && described.get(TRAFFIC).contains("24 hours"));
+        assertTrue(described.get("Highlight hosts with leaks in Proxy history").contains("nothing is sent"));
+        assertTrue(described.get(VERIFY_TLS).contains("re-signs HTTPS"));
+        assertTrue(described.get("Create issues automatically").contains("once per host"));
+    }
+
+    @Test
+    void panelHasOneLineDescriptionAndSearchKeywords() {
+        fakeBurpFactory();
+        new RadarSettings(api(new ArrayList<>()), () -> false, true);
+        String description = panelCalls.stream().filter(c -> c.startsWith("withDescription:")).findFirst().orElseThrow();
+        assertFalse(description.contains("\n"));
+        assertTrue(description.contains("Private project"));
+        assertTrue(panelCalls.contains("withKeywords:[hirdman, radar, leaks, breach, infostealer, subdomain, credentials]"), panelCalls.toString());
+    }
+
     static final String VERIFY_TLS = "Verify the server's TLS certificate";
 
     @Test
     void labelsAreTheSpecWording() {
         assertEquals(List.of("Server URL", VERIFY_TLS, "Create issues automatically", "Include out-of-scope hosts", "Lowest severity to report",
-                "Add discovered subdomains to the site map (unrequested items)", TRAFFIC,
-                "Highlight hosts with leaks in Proxy history", "Re-check hosts that could not be checked (once, after 2 min)", ATTEMPTS,
+                SITE_MAP, TRAFFIC,
+                "Highlight hosts with leaks in Proxy history", RECHECK, ATTEMPTS,
                 ALWAYS_RESCAN), RadarSettings.LABELS);
         assertEquals(List.of("High", "Medium", "Low"), RadarSettings.SEVERITIES);
     }
@@ -181,9 +233,9 @@ class RadarSettingsTest {
         values.put("Create issues automatically", false);
         values.put("Include out-of-scope hosts", true);
         values.put("Lowest severity to report", "Medium");
-        values.put("Add discovered subdomains to the site map (unrequested items)", false);
+        values.put(SITE_MAP, false);
         values.put(TRAFFIC, true);
-        values.put("Re-check hosts that could not be checked (once, after 2 min)", false);
+        values.put(RECHECK, false);
         values.put(ATTEMPTS, 3);
         values.put(ALWAYS_RESCAN, true);
         assertEquals(new Options(" https://radar.example.com/ ", false, true, Risk.MEDIUM, false, true, false, 3, true), read());

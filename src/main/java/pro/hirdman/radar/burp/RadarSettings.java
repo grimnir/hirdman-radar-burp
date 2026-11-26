@@ -20,7 +20,7 @@ import pro.hirdman.radar.model.Risk;
 /**
  * Settings > Extensions > Hirdman Radar, kept in Burp's user settings. Burp takes one panel per extension, so the
  * per-project off switch lives in the plugin tab. Labels double as storage keys: a renamed setting starts from its
- * default.
+ * default for every user, so the names are frozen (RadarSettingsTest). Explanations go into the descriptions.
  */
 public final class RadarSettings {
 
@@ -29,14 +29,35 @@ public final class RadarSettings {
     static final String AUTO_ISSUES = "Create issues automatically";
     static final String OUT_OF_SCOPE = "Include out-of-scope hosts";
     static final String LOWEST = "Lowest severity to report";
-    static final String SITE_MAP = "Add discovered subdomains to the site map (unrequested items)";
+    static final String SITE_MAP = "Add discovered subdomains to the site map";
     static final String TRAFFIC = "Check new in-scope hosts seen in traffic";
     static final String HIGHLIGHT = "Highlight hosts with leaks in Proxy history";
-    static final String RECHECK = "Re-check hosts that could not be checked (once, after 2 min)";
-    static final String ATTEMPTS = "Attempts when the server is unavailable (1 to 10)";
-    static final String ALWAYS_RESCAN = "Always rescan (at most once an hour per domain)";
+    static final String RECHECK = "Re-check hosts that could not be checked";
+    static final String ATTEMPTS = "Attempts when the server is unavailable";
+    static final String ALWAYS_RESCAN = "Always rescan";
     static final List<String> LABELS = List.of(SERVER_URL, VERIFY_TLS, AUTO_ISSUES, OUT_OF_SCOPE, LOWEST, SITE_MAP, TRAFFIC, HIGHLIGHT, RECHECK,
             ATTEMPTS, ALWAYS_RESCAN);
+    private static final String PANEL_DESCRIPTION = "Only host names you choose leave Burp, to the Server URL below; "
+            + "tick Private project in the Hirdman Radar tab to send nothing for a project.";
+    private static final String SERVER_URL_INFO = "The server that checks hosts. Only domain and host names are sent, through Burp's "
+            + "HTTP stack and its upstream proxy settings, never to the target hosts. No account or API key is used.";
+    private static final String VERIFY_TLS_INFO = "Check the server's TLS certificate. Turn this off only behind a proxy that re-signs HTTPS.";
+    private static final String AUTO_ISSUES_INFO = "Add issues for the findings of a checked host to Burp's site map. "
+            + "Each issue name is created once per host.";
+    private static final String OUT_OF_SCOPE_INFO = "Also create issues for hosts outside Burp's scope. "
+            + "The scope itself is never changed.";
+    private static final String LOWEST_INFO = "Create issues only for findings of this severity or higher.";
+    private static final String SITE_MAP_INFO = "Add the subdomains the server finds to the site map as unrequested items. "
+            + "Nothing is sent to those hosts.";
+    private static final String TRAFFIC_INFO = "Off by default. Send the host names of new in-scope hosts seen in Burp's traffic "
+            + "to the server, in batches every 60 seconds; a host checked in the last 24 hours is skipped. "
+            + "Requests, responses, cookies and paths stay in Burp.";
+    private static final String HIGHLIGHT_INFO = "Mark Proxy history items of hosts with leaks. Local only: the mark comes from "
+            + "results already in Burp and nothing is sent.";
+    private static final String RECHECK_INFO = "Once, 2 minutes after a job ends, try again the hosts that could not be checked.";
+    private static final String ATTEMPTS_INFO = "How many times a request is tried when the server is unavailable, from 1 to 10.";
+    private static final String RESCAN_INFO = "Ask the server for a fresh check instead of its saved result. "
+            + "A domain is still scanned at most once an hour.";
     /** How Burp names a panel value in its user settings; Java keeps such keys to 80 characters. */
     static final String STORED_PREFIX = "__managedSettings__";
     private static final List<Risk> LEVELS = List.of(Risk.HIGH, Risk.MEDIUM, Risk.LOW);
@@ -54,25 +75,26 @@ public final class RadarSettings {
         this.issues = issues;
         Options d = Options.defaults();
         List<SettingsPanelSetting> settings = new ArrayList<>(List.of(
-                stringSetting(SERVER_URL, d.serverUrl()),
-                booleanSetting(VERIFY_TLS, true)));
+                stringSetting(SERVER_URL_INFO, SERVER_URL, d.serverUrl()),
+                booleanSetting(VERIFY_TLS_INFO, VERIFY_TLS, true)));
         if (issues) {
             settings.addAll(List.of(
-                    booleanSetting(AUTO_ISSUES, d.autoIssues()),
-                    booleanSetting(OUT_OF_SCOPE, d.includeOutOfScope()),
-                    listSetting(LOWEST, SEVERITIES, d.lowest().label())));
+                    booleanSetting(AUTO_ISSUES_INFO, AUTO_ISSUES, d.autoIssues()),
+                    booleanSetting(OUT_OF_SCOPE_INFO, OUT_OF_SCOPE, d.includeOutOfScope()),
+                    listSetting(LOWEST_INFO, LOWEST, SEVERITIES, d.lowest().label())));
         }
         settings.addAll(List.of(
-                booleanSetting(SITE_MAP, d.addToSiteMap()),
-                booleanSetting(TRAFFIC, d.watchTraffic()),
-                booleanSetting(HIGHLIGHT, false),
-                booleanSetting(RECHECK, d.recheckNotChecked()),
-                integerSetting(ATTEMPTS, d.attempts()),
-                booleanSetting(ALWAYS_RESCAN, d.alwaysRescan())));
+                booleanSetting(SITE_MAP_INFO, SITE_MAP, d.addToSiteMap()),
+                booleanSetting(TRAFFIC_INFO, TRAFFIC, d.watchTraffic()),
+                booleanSetting(HIGHLIGHT_INFO, HIGHLIGHT, false),
+                booleanSetting(RECHECK_INFO, RECHECK, d.recheckNotChecked()),
+                integerSetting(ATTEMPTS_INFO, ATTEMPTS, d.attempts()),
+                booleanSetting(RESCAN_INFO, ALWAYS_RESCAN, d.alwaysRescan())));
         panel = SettingsPanelBuilder.settingsPanel()
                 .withPersistence(SettingsPanelPersistence.USER_SETTINGS)
                 .withTitle("Hirdman Radar")
-                .withKeywords("hirdman", "radar", "leaks")
+                .withDescription(PANEL_DESCRIPTION)
+                .withKeywords("hirdman", "radar", "leaks", "breach", "infostealer", "subdomain", "credentials")
                 .withSettings(settings.toArray(SettingsPanelSetting[]::new))
                 .build();
         api.userInterface().registerSettingsPanel(panel);

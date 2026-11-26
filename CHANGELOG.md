@@ -23,8 +23,24 @@ All notable changes to this project are documented here. The format follows
   data to it without losing what this version saved: a host with a status this
   version does not know shows as *Not checked yet*, and the other rows load.
 
+- Every setting has a description in *Settings > Extensions > Hirdman Radar*:
+  what leaves Burp, when to turn off TLS verification, that the Proxy
+  highlight is local, and that an issue is created once per name and host.
+  The panel has a short description and is found by the words breach,
+  infostealer, subdomain and credentials.
+- Four settings have shorter names, with the explanation moved into their
+  descriptions. The names are final from now on.
+
 ### Upgrading
 
+- These settings were renamed, so their values return to the defaults:
+  "Add discovered subdomains to the site map (unrequested items)" is now
+  "Add discovered subdomains to the site map";
+  "Re-check hosts that could not be checked (once, after 2 min)" is now
+  "Re-check hosts that could not be checked";
+  "Attempts when the server is unavailable (1 to 10)" is now
+  "Attempts when the server is unavailable";
+  "Always rescan (at most once an hour per domain)" is now "Always rescan".
 - Results saved by 0.1.0 or 0.2.0 move to the new format once, the first time
   the project opens with this version, and the old copies are removed. After
   that 0.2.0 cannot read the project's results; going back to 0.2.0 is not

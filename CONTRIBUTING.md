@@ -39,8 +39,9 @@ After changing a dependency or a plugin version, regenerate the checksums:
 - The plugin respects the server's limits and does not try to get around them.
 - New fields from the server are optional, so the plugin keeps working with an
   older server.
-- Burp keeps settings by their label. Renaming a setting needs a migration of
-  the stored value.
+- Burp keeps settings by their name. Renaming a setting resets its value for
+  everyone, so names do not change (a test lists them). Explain a setting in
+  its description, not in its name.
 - Write a failing test first. Tests open no windows or dialogs.
 - Comments, UI texts and the README are in English and short.
 

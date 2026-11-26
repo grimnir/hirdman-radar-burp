@@ -119,7 +119,8 @@ class HirdmanRadarWiringTest {
             if (m.equals("settingsPanel")) {
                 return builder.get();
             }
-            settings.add((String) a[0]);
+            // A description comes first: (description, name, default).
+            settings.add((String) a[a.length == (m.equals("listSetting") ? 4 : 3) ? 1 : 0]);
             return Fakes.fake(SettingsPanelSetting.class, java.util.Map.of());
         });
     }
