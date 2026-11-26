@@ -1081,4 +1081,26 @@ class RadarTabTest {
         tab().showSaving(false);
         assertFalse(tab().savingWarning.isVisible());
     }
+
+    @Test
+    void whileSavedResultsLoadTheTabSaysSo() {
+        assertFalse(tab().loadNote.isVisible());
+        tab().showLoad(true, false);
+        tab().flush();
+        assertTrue(tab().loadNote.isVisible());
+        assertEquals("Loading saved results...", tab().loadNote.getText());
+        assertEquals("Loading saved results...", tab().emptyLabel.getText(), "the empty table does not say there are no results");
+        tab().showLoad(false, false);
+        tab().flush();
+        assertFalse(tab().loadNote.isVisible());
+        assertEquals(RadarTab.EMPTY, tab().emptyLabel.getText());
+    }
+
+    @Test
+    void aLoadThatFailedIsShownBesideTheServerLine() {
+        tab().showLoad(false, true);
+        assertTrue(tab().loadNote.isVisible());
+        assertEquals("Saved results could not be loaded. Details are in the extension's Errors tab.", tab().loadNote.getText());
+        assertSame(tab().savingWarning.getParent(), tab().loadNote.getParent());
+    }
 }

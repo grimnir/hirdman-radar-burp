@@ -144,6 +144,20 @@ class JobQueueTest {
     }
 
     @Test
+    void aPausedQueueKeepsJobsWaitingUntilItResumes() throws Exception {
+        JobQueue q = fakeTimeQueue();
+        q.pause();
+        store.apply(null, new Check(false, "a.example.com", 0, 0, 0, 0, 0, true, List.of()), Instant.now());
+        Job job = q.submit(JobKind.CHECK_HOSTS, null, List.of("a.example.com"), false);
+        Thread.sleep(200);
+        assertEquals(JobState.WAITING, job.state());
+        assertEquals(List.of(job), q.jobs(), "a check asked for while paused is kept");
+        assertEquals(List.of(), radar.calls);
+        q.resume();
+        waitUntil(() -> job.state() == JobState.DONE);
+    }
+
+    @Test
     void busyWhileAJobRuns() throws Exception {
         CountDownLatch release = new CountDownLatch(1);
         JobQueue q = fakeTimeQueue();

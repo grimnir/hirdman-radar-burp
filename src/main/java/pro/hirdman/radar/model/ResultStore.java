@@ -226,6 +226,36 @@ public final class ResultStore {
         return new Merged(added, updated, kept, full);
     }
 
+    /**
+     * Puts rows loaded from the project under the rows already here: a host the store has keeps its row, which came later.
+     * Change listeners hear once; domain listeners hear only the domains whose saved rows lost a host to another domain, as
+     * their saved block no longer matches; check and found listeners do not hear, as nothing was checked.
+     */
+    public void restore(Collection<HostResult> loaded) {
+        restore(loaded, ResultsJson.MAX_ROWS);
+    }
+
+    void restore(Collection<HostResult> loaded, int maxRows) {
+        boolean changed = false;
+        Set<String> stale = new LinkedHashSet<>();
+        synchronized (this) {
+            for (HostResult row : loaded) {
+                HostResult here = rows.get(row.host());
+                if (here != null) {
+                    if (!here.domain().equals(row.domain())) {
+                        stale.add(row.domain());
+                    }
+                } else if (rows.size() < maxRows) {
+                    store(row);
+                    changed = true;
+                }
+            }
+        }
+        if (changed || !stale.isEmpty()) {
+            fire(Set.copyOf(stale));
+        }
+    }
+
     private static boolean newer(HostResult row, HostResult old) {
         return row.checkedAt() != null && (old.checkedAt() == null || row.checkedAt().isAfter(old.checkedAt()));
     }

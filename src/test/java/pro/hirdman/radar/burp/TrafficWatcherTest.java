@@ -248,6 +248,14 @@ class TrafficWatcherTest {
     }
 
     @Test
+    void aWatcherClosedBeforeItStartedNeverStarts() {
+        // The watcher starts once saved results are loaded, which can come after unload.
+        watcher().close();
+        watcher().start();
+        assertTrue(!watcher().running());
+    }
+
+    @Test
     void startAndCloseRunTheTimer() {
         watcher().start();
         assertTrue(watcher().running());

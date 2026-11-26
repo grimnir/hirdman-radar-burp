@@ -35,6 +35,8 @@ public final class JobQueue {
     private final List<Job> jobs = new ArrayList<>();
     private final Thread worker;
     private volatile boolean closed;
+    /** Guarded by this: jobs wait in the list instead of running. */
+    private boolean paused;
     private @Nullable Job current;
 
     public JobQueue(JobRunner runner, Consumer<Job> onChange) {
@@ -75,6 +77,16 @@ public final class JobQueue {
     /** What a plain check of these hosts would send; for the "more than 50" question. */
     public List<String> toSend(List<String> hosts) {
         return runner.toSend(hosts);
+    }
+
+    /** No job starts until {@link #resume}: jobs wait in the list, as while the saved results load. */
+    public synchronized void pause() {
+        paused = true;
+    }
+
+    public synchronized void resume() {
+        paused = false;
+        notifyAll();
     }
 
     /** Whether a job is running now. */
@@ -231,7 +243,7 @@ public final class JobQueue {
     /** The next waiting job, or null once the queue is closed. */
     private synchronized @Nullable Job take() throws InterruptedException {
         while (!closed) {
-            Job next = nextWaiting();
+            Job next = paused ? null : nextWaiting();
             if (next != null) {
                 current = next;
                 return next;

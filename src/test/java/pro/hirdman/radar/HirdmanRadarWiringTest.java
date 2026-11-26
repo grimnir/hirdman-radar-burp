@@ -33,6 +33,8 @@ class HirdmanRadarWiringTest {
     final List<String> settings = new CopyOnWriteArrayList<>();
     final List<String> errors = new CopyOnWriteArrayList<>();
     ExtensionUnloadingHandler unload;
+    /** The thread that listed the saved keys: the load of saved results. */
+    volatile String keysThread;
     BurpSuiteEdition edition;
     MontoyaObjectFactory burpFactory = ObjectFactoryLocator.FACTORY;
 
@@ -63,6 +65,9 @@ class HirdmanRadarWiringTest {
             }
             String call = type.getSimpleName() + "." + m.getName();
             calls.add(call);
+            if (call.equals("PersistedObject.stringKeys")) {
+                keysThread = Thread.currentThread().getName();
+            }
             if (m.getName().startsWith("register")) {
                 registrations.add(new Object[] {call, args});
                 if (args[0] instanceof ExtensionUnloadingHandler h) {
@@ -178,6 +183,19 @@ class HirdmanRadarWiringTest {
         unload.extensionUnloaded();
         unload = null;
         // A failing step would log "unload step failed".
+        assertEquals(List.of(), errors);
+    }
+
+    @Test
+    void savedResultsLoadOnTheirOwnThreadWhichEndsByUnload() throws Exception {
+        start(BurpSuiteEdition.PROFESSIONAL);
+        for (int i = 0; i < 500 && keysThread == null; i++) {
+            Thread.sleep(10);
+        }
+        assertEquals("hirdman-radar-load", keysThread, "initialize does not wait for the saved results");
+        unload.extensionUnloaded();
+        unload = null;
+        assertFalse(Thread.getAllStackTraces().keySet().stream().anyMatch(t -> t.getName().equals("hirdman-radar-load")));
         assertEquals(List.of(), errors);
     }
 

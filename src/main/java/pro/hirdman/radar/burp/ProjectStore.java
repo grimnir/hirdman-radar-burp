@@ -23,9 +23,10 @@ import pro.hirdman.radar.model.ResultStore;
 import pro.hirdman.radar.model.ResultsJson;
 
 /**
- * Results in the Burp project file (counts only), one key per domain in the format of 0.3. Changed domains are saved every
- * 30 s, at once by {@link #saveNow}, and once more on unload; while a job runs, a domain is saved at most every
- * {@link #BUSY_EVERY} or after {@link #BUSY_ROWS} changed rows. Results saved by 0.1 and 0.2 are moved to the new keys once.
+ * Results in the Burp project file (counts only), one key per domain in the format of 0.3. The saved results load in the
+ * background; nothing is saved before they are in. Changed domains are saved every 30 s, at once by {@link #saveNow}, and once
+ * more on unload; while a job runs, a domain is saved at most every {@link #BUSY_EVERY} or after {@link #BUSY_ROWS} changed
+ * rows. Results saved by 0.1 and 0.2 are moved to the new keys once.
  */
 public final class ProjectStore {
 
@@ -46,6 +47,8 @@ public final class ProjectStore {
      */
     static final Duration BUSY_EVERY = Duration.ofMinutes(5);
     static final int BUSY_ROWS = 200;
+    /** How long unload waits for a load still running, unless told otherwise. */
+    static final Duration LOAD_WAIT = Duration.ofSeconds(2);
     /** Unreadable data past this size is not copied aside: a hostile project would double in size. */
     static final int MAX_UNREADABLE_COPY = 1024 * 1024;
 
@@ -60,6 +63,13 @@ public final class ProjectStore {
     private final LongSupplier nanoTime;
     private volatile BooleanSupplier busy = () -> false;
     private @Nullable ResultStore store;
+    private volatile boolean loading;
+    private volatile boolean loadFailed;
+    /** Unload has begun: a load that finishes now starts nothing. */
+    private volatile boolean closing;
+    /** Unload is done: a load still running stops and saves nothing. */
+    private volatile boolean closed;
+    private @Nullable Thread loader;
     /**
      * Old keys read by the move, each with the domain whose new block must be saved before the key goes; {@link #EVERY_DOMAIN}
      * for the key of 0.1.
@@ -88,7 +98,7 @@ public final class ProjectStore {
         this.busy = jobRunning;
     }
 
-    /** Hears when saving starts or stops failing; on the thread that saved. */
+    /** Hears when the load ends and when saving starts or stops failing; on the thread that loaded or saved. */
     public void addStateListener(Runnable onChange) {
         listeners.add(onChange);
     }
@@ -98,19 +108,102 @@ public final class ProjectStore {
         return saveFailure.failing();
     }
 
-    /** Reads the saved results and watches them for changes from then on. Data it could not read is kept aside first. */
+    /** Reads the saved results here and now into a new store, watched for changes from then on. */
     public ResultStore load() {
-        ResultStore store = new ResultStore();
-        this.store = store;
-        // Loaded rows do not fire listeners, so this hears only later changes.
-        store.addDomainListener(domains -> {
+        ResultStore live = new ResultStore();
+        watch(live);
+        loadNow();
+        return live;
+    }
+
+    /**
+     * Reads the saved results into {@code live} on a thread of its own, then runs {@code onLoaded} there, also when the load
+     * failed; not after unload. Until then nothing is saved: a save would write a domain without its saved rows.
+     */
+    public void loadInBackground(ResultStore live, Runnable onLoaded) {
+        watch(live);
+        Thread t = Threads.daemon("hirdman-radar-load").newThread(() -> {
+            loadNow();
+            if (!closing) {
+                onLoaded.run();
+            }
+        });
+        synchronized (this) {
+            loader = t;
+        }
+        t.start();
+    }
+
+    /** Whether the saved results are still being read. */
+    public boolean loading() {
+        return loading;
+    }
+
+    /** Whether reading the saved results failed; they stay in the project, unread and not overwritten. */
+    public boolean loadFailed() {
+        return loadFailed;
+    }
+
+    /** From here on, changes to {@code live} are saved, once the load is done. */
+    private synchronized void watch(ResultStore live) {
+        store = live;
+        loading = true;
+        live.addDomainListener(domains -> {
             for (String d : domains) {
                 changes.merge(d, 1, Integer::sum);
                 dirty.add(d);
             }
         });
+    }
+
+    /**
+     * Reads every saved block into a store of its own, then puts those rows under the rows the live store got meanwhile: a
+     * host checked while the load ran keeps its newer row. Data it could not read is kept aside first. Never throws.
+     */
+    void loadNow() {
+        ResultStore loaded = new ResultStore();
+        boolean failed = false;
+        try {
+            if (!read(loaded)) {
+                return;
+            }
+        } catch (RuntimeException | Error e) {
+            if (closed) {
+                return;
+            }
+            failures.accept("Hirdman Radar: saved results could not be loaded", e);
+            failed = true;
+        }
+        ResultStore live;
+        synchronized (this) {
+            live = store;
+            if (closed || live == null) {
+                return;
+            }
+            if (failed) {
+                // Nothing was taken in, so no old key may go.
+                moved.clear();
+                loadFailed = true;
+            } else {
+                live.restore(loaded.all());
+            }
+            loading = false;
+        }
+        if (!moved.isEmpty()) {
+            dirty.addAll(live.domains());
+        }
+        // Changes made while loading are saved now, with the saved rows under them.
+        saveAll();
+        listeners.forEach(Runnable::run);
+    }
+
+    /** Reads the saved blocks and moves those of 0.1 and 0.2; false when unload stopped it. */
+    private boolean read(ResultStore store) {
         List<String> keys = List.copyOf(data.stringKeys());
         for (String key : keys) {
+            if (closed) {
+                return false;
+            }
             if (key.startsWith(DOMAIN_PREFIX)) {
                 String domain = key.substring(DOMAIN_PREFIX.length());
                 String saved = data.getString(key);
@@ -127,17 +220,16 @@ public final class ProjectStore {
         // Read last: this plugin never writes these, and each goes once its domain is saved in the new format, so one still
         // here was written by an older plugin after the blocks above.
         for (String key : keys) {
+            if (closed) {
+                return false;
+            }
             if (key.startsWith(OLD_DOMAIN_PREFIX)) {
                 String domain = key.substring(OLD_DOMAIN_PREFIX.length());
                 move(store, key, OLD_UNREADABLE_PREFIX + domain, domain);
             }
         }
         move(store, OLD_KEY, OLD_UNREADABLE_KEY, EVERY_DOMAIN);
-        if (!moved.isEmpty()) {
-            dirty.addAll(store.domains());
-            saveAll();
-        }
-        return store;
+        return !closed;
     }
 
     /** Reads one old block into the store; its key is deleted once the new block of {@code domain} is written. */
@@ -211,9 +303,34 @@ public final class ProjectStore {
 
     /** Extension unload: stops the timer and saves what is left. */
     public void close() {
+        close(LOAD_WAIT);
+    }
+
+    /**
+     * Extension unload: stops the timer, waits up to {@code wait} for a load still running, and saves what is left. A load
+     * that did not finish stops at its next key, and nothing is saved: the rows it had not read would be overwritten.
+     */
+    public void close(Duration wait) {
+        Thread t;
         synchronized (this) {
+            closing = true;
             if (timer != null) {
                 timer.shutdownNow();
+            }
+            t = loader;
+        }
+        if (t != null && t != Thread.currentThread()) {
+            try {
+                t.join(Math.max(1, wait.toMillis()));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        synchronized (this) {
+            closed = true;
+            if (loading && !dirty.isEmpty()) {
+                errors.accept("Hirdman Radar: unloaded before the saved results were read, changes since the project opened "
+                        + "are not saved");
             }
         }
         saveAll();
@@ -228,9 +345,10 @@ public final class ProjectStore {
         save(false);
     }
 
-    /** Writes each changed domain; a failed save is logged and tried on the next tick. */
+    /** Writes each changed domain; a failed save is logged and tried on the next tick. Nothing is written while loading. */
     private synchronized void save(boolean throttled) {
-        if (store == null) {
+        ResultStore store = this.store;
+        if (store == null || loading) {
             return;
         }
         RuntimeException failure = null;
@@ -243,11 +361,16 @@ public final class ProjectStore {
             changes.remove(domain);
             writtenAt.put(domain, now);
             try {
+                String key = DOMAIN_PREFIX + domain;
+                if (loadFailed && data.getString(key) != null) {
+                    throw new IllegalStateException("the saved results of " + domain + " could not be loaded, so they are not "
+                            + "overwritten");
+                }
                 List<HostResult> rows = store.domain(domain);
                 if (rows.isEmpty()) {
-                    data.deleteString(DOMAIN_PREFIX + domain);
+                    data.deleteString(key);
                 } else {
-                    data.setString(DOMAIN_PREFIX + domain, ResultsJson.write(rows));
+                    data.setString(key, ResultsJson.write(rows));
                 }
             } catch (RuntimeException e) {
                 // Tried again on the next tick, job or not.

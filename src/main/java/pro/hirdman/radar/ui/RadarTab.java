@@ -83,6 +83,8 @@ public final class RadarTab extends JPanel {
     static final String SITE_LINK = Link.tagged(SITE);
     static final String WORKING = "Results appear here as hosts are checked.";
     static final String NOT_SAVED = "Results are not being saved to the project";
+    static final String LOADING = "Loading saved results...";
+    static final String NOT_LOADED = "Saved results could not be loaded. Details are in the extension's Errors tab.";
     static final String FIND_TIP = "List the subdomains of the domain without checking them. "
             + "Sends only the domain name to the radar server.";
     static final String CHECK_TIP = "Find the subdomains of the domain and check them for leaks. Sends the domain name to the "
@@ -151,6 +153,8 @@ public final class RadarTab extends JPanel {
     final ServerStatus server;
     /** Shown while Burp refuses to save the results: they are lost when Burp closes. */
     final JLabel savingWarning = label(NOT_SAVED);
+    /** While the saved results load, or when they could not be. */
+    final JLabel loadNote = label(LOADING);
     final JCheckBox projectBox = new JCheckBox("Private project: send nothing to the radar server");
     final JLabel projectHelp = label("(?)");
     final JButton link = new Link("hirdman.pro");
@@ -184,6 +188,7 @@ public final class RadarTab extends JPanel {
     private final JMenuItem copyCsvItem = new JMenuItem("Copy as CSV");
     private final JMenuItem removeItem = new JMenuItem("Remove from results");
     private boolean updatingDomains;
+    private boolean loading;
     private boolean anyStored;
     private @Nullable String tipHost = "";
     /** The job a "Scan example.com instead" link replaces, and its kind. */
@@ -444,6 +449,8 @@ public final class RadarTab extends JPanel {
                 + "disk full. Results checked since then are lost when Burp closes. Details are in the extension's Errors tab.");
         savingWarning.setVisible(false);
         notes.add(savingWarning);
+        loadNote.setVisible(false);
+        notes.add(loadNote);
         line.add(notes, BorderLayout.EAST);
         JPanel row = new JPanel(new BorderLayout(12, 0));
         row.add(line, BorderLayout.CENTER);
@@ -729,6 +736,15 @@ public final class RadarTab extends JPanel {
         }
     }
 
+    /** Whether the saved results are still loading, or could not be loaded; on the EDT. */
+    public void showLoad(boolean loading, boolean failed) {
+        this.loading = loading;
+        loadNote.setText(loading ? LOADING : NOT_LOADED);
+        loadNote.setVisible(loading || failed);
+        // The loaded rows may not have reached the table yet.
+        flush();
+    }
+
     /** Whether saving results to the project fails; on the EDT. */
     public void showSaving(boolean fails) {
         savingWarning.setVisible(fails);
@@ -796,7 +812,8 @@ public final class RadarTab extends JPanel {
     private void showEmptyState() {
         int total = model.getRowCount() > 0 || model.domain() == null ? 0 : store.domain(model.domain()).size();
         boolean working = queue.jobs().stream().anyMatch(j -> !j.state().finished());
-        String text = emptyText(model.domain(), model.filter(), model.getRowCount(), total, anyStored, working);
+        String text = loading && !anyStored && model.getRowCount() == 0 ? LOADING
+                : emptyText(model.domain(), model.filter(), model.getRowCount(), total, anyStored, working);
         if (text != null) {
             emptyLabel.setText(text);
             showAllButton.setVisible(total > 0);

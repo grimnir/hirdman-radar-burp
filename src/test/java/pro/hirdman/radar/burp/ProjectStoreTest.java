@@ -2,6 +2,7 @@ package pro.hirdman.radar.burp;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static pro.hirdman.radar.burp.Fakes.fake;
 
@@ -12,15 +13,19 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import pro.hirdman.radar.api.ServerEvent.Check;
 import pro.hirdman.radar.model.ResultStore;
 import pro.hirdman.radar.model.ResultsJson;
 
+@Timeout(20)
 class ProjectStoreTest {
 
     /** The single key of 0.1. */
@@ -47,9 +52,28 @@ class ProjectStoreTest {
     String failingKey;
     RuntimeException deleteFailure;
 
+    /** While set, reading a saved block waits for it: the load is still going on. */
+    volatile CountDownLatch readGate;
+    final CountDownLatch reading = new CountDownLatch(1);
+    volatile String readerThread;
+    RuntimeException keysFailure;
+
     final PersistedObject data = fake(PersistedObject.class, (m, a) -> switch (m) {
-        case "getString" -> strings.get((String) a[0]);
-        case "stringKeys" -> Set.copyOf(strings.keySet());
+        case "getString" -> {
+            CountDownLatch gate = readGate;
+            if (gate != null) {
+                readerThread = Thread.currentThread().getName();
+                reading.countDown();
+                gate.await();
+            }
+            yield strings.get((String) a[0]);
+        }
+        case "stringKeys" -> {
+            if (keysFailure != null) {
+                throw keysFailure;
+            }
+            yield Set.copyOf(strings.keySet());
+        }
         case "setString" -> {
             if (writeFailure != null && (failingKey == null || failingKey.equals(a[0]))) {
                 throw writeFailure;
@@ -519,5 +543,141 @@ class ProjectStoreTest {
     void theLimitsDuringAJobAreFiveMinutesAndTwoHundredRows() {
         assertEquals(5, ProjectStore.BUSY_EVERY.toMinutes());
         assertEquals(200, ProjectStore.BUSY_ROWS);
+    }
+
+    /** Starts a background load into {@code live} that waits at its first read until {@link #readGate} opens. */
+    CountDownLatch loadHeldBack(ResultStore live) throws InterruptedException {
+        readGate = new CountDownLatch(1);
+        CountDownLatch loaded = new CountDownLatch(1);
+        project.loadInBackground(live, loaded::countDown);
+        assertTrue(reading.await(5, TimeUnit.SECONDS));
+        return loaded;
+    }
+
+    @Test
+    void aJobThatFinishesBeforeTheLoadKeepsItsRowsAndTheSavedOnesJoinThem() throws Exception {
+        ResultStore before = new ResultStore();
+        check(before, "example.com", "a.example.com");
+        before.found("example.com", List.of("b.example.com"));
+        check(before, "other.org", "x.other.org");
+        strings.put(EXAMPLE, ResultsJson.write(before.domain("example.com")));
+        strings.put(OTHER, ResultsJson.write(before.domain("other.org")));
+        String otherBlock = strings.get(OTHER);
+        ResultStore live = new ResultStore();
+        CountDownLatch loaded = loadHeldBack(live);
+        assertTrue(project.loading());
+        // A job checks a.example.com again and finishes while the saved results are still being read.
+        live.apply("example.com", new Check(false, "a.example.com", 9, 0, 0, 0, 0, true, List.of()), Instant.EPOCH.plusSeconds(60));
+        project.tick();
+        project.saveNow();
+        assertEquals(List.of(), written, "nothing is saved before the load is done: it would write the domain without its rows");
+        readGate.countDown();
+        assertTrue(loaded.await(5, TimeUnit.SECONDS));
+        assertFalse(project.loading());
+        assertEquals(9, live.host("a.example.com").orElseThrow().work(), "the newer row in memory wins");
+        assertTrue(live.host("b.example.com").isPresent(), "the saved rows join it");
+        assertEquals(before.host("x.other.org"), live.host("x.other.org"));
+        assertEquals(List.of(EXAMPLE), written, "the domain the job changed is saved, merged");
+        assertEquals(ResultsJson.write(live.domain("example.com")), strings.get(EXAMPLE));
+        assertEquals(otherBlock, strings.get(OTHER));
+        assertEquals("hirdman-radar-load", readerThread);
+        assertEquals(List.of(), errors);
+    }
+
+    @Test
+    void aSavedRowWhoseHostMovedToAnotherDomainMeanwhileIsSavedWithoutIt() throws Exception {
+        ResultStore before = new ResultStore();
+        check(before, "example.com", "a.example.com");
+        check(before, "example.com", "b.example.com");
+        strings.put(EXAMPLE, ResultsJson.write(before.domain("example.com")));
+        ResultStore live = new ResultStore();
+        CountDownLatch loaded = loadHeldBack(live);
+        live.found("a.example.com", List.of("a.example.com"));
+        readGate.countDown();
+        assertTrue(loaded.await(5, TimeUnit.SECONDS));
+        assertEquals("a.example.com", live.host("a.example.com").orElseThrow().domain());
+        assertEquals(ResultsJson.write(live.domain("example.com")), strings.get(EXAMPLE));
+        assertFalse(strings.get(EXAMPLE).contains("\"a.example.com\""), "a reload would bring the old row back");
+    }
+
+    @Test
+    void aLoadThatFailsIsReportedUnblocksAndNeverOverwritesWhatItDidNotRead() throws Exception {
+        strings.put(EXAMPLE, ResultsJson.write(saved().domain("example.com")));
+        String kept = strings.get(EXAMPLE);
+        keysFailure = new IllegalStateException("Burp broke");
+        AtomicInteger heard = new AtomicInteger();
+        project.addStateListener(heard::incrementAndGet);
+        ResultStore live = new ResultStore();
+        CountDownLatch loaded = new CountDownLatch(1);
+        project.loadInBackground(live, loaded::countDown);
+        assertTrue(loaded.await(5, TimeUnit.SECONDS), "a failed load does not leave the plugin waiting");
+        assertFalse(project.loading());
+        assertTrue(project.loadFailed());
+        assertTrue(heard.get() > 0, "the tab hears it");
+        assertEquals(List.of("Hirdman Radar: saved results could not be loaded"), errors);
+        assertEquals("Burp broke", causes.get(0).getMessage());
+        check(live, "example.com", "a.example.com");
+        check(live, "new.net", "a.new.net");
+        project.tick();
+        assertEquals(List.of("hirdman.radar.v3.domain.new.net"), written);
+        assertEquals(kept, strings.get(EXAMPLE));
+        assertTrue(project.savingFails());
+        assertEquals("Hirdman Radar: results could not be saved", errors.get(1));
+    }
+
+    @Test
+    void unloadDuringTheLoadSavesNothingHalfReadAndStopsTheLoader() throws Exception {
+        strings.put(EXAMPLE, ResultsJson.write(saved().domain("example.com")));
+        String kept = strings.get(EXAMPLE);
+        ResultStore live = new ResultStore();
+        CountDownLatch loaded = loadHeldBack(live);
+        check(live, "example.com", "a.example.com");
+        project.close(java.time.Duration.ofMillis(50));
+        assertEquals(List.of("Hirdman Radar: unloaded before the saved results were read, changes since the project "
+                + "opened are not saved"), errors);
+        readGate.countDown();
+        assertTrue(waitForNoLoader(), "the loader ends");
+        assertEquals(1, loaded.getCount(), "an unloaded plugin starts nothing");
+        assertEquals(List.of(), written);
+        assertEquals(kept, strings.get(EXAMPLE));
+    }
+
+    @Test
+    void unloadWaitsForALoadAboutToFinishAndSavesTheMergedRows() throws Exception {
+        strings.put(EXAMPLE, ResultsJson.write(saved().domain("example.com")));
+        ResultStore live = new ResultStore();
+        CountDownLatch loaded = loadHeldBack(live);
+        live.found("example.com", List.of("new.example.com"));
+        Thread unload = new Thread(() -> project.close(java.time.Duration.ofSeconds(10)));
+        unload.start();
+        Thread.sleep(50);
+        readGate.countDown();
+        unload.join(5_000);
+        assertFalse(unload.isAlive());
+        assertEquals(1, loaded.getCount(), "nothing starts while unloading");
+        assertEquals(List.of(EXAMPLE), written);
+        assertEquals(ResultsJson.write(live.domain("example.com")), strings.get(EXAMPLE));
+        assertEquals(2, live.domain("example.com").size());
+        assertEquals(List.of(), errors);
+    }
+
+    @Test
+    void theStoreIsLoadingFromTheStartOfABackgroundLoad() throws Exception {
+        ResultStore live = new ResultStore();
+        assertFalse(project.loading());
+        loadHeldBack(live);
+        assertTrue(project.loading());
+        assertNotEquals(Thread.currentThread().getName(), readerThread);
+        readGate.countDown();
+    }
+
+    static boolean waitForNoLoader() throws InterruptedException {
+        for (int i = 0; i < 500; i++) {
+            if (Thread.getAllStackTraces().keySet().stream().noneMatch(t -> t.getName().equals("hirdman-radar-load"))) {
+                return true;
+            }
+            Thread.sleep(10);
+        }
+        return false;
     }
 }

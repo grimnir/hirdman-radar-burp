@@ -51,6 +51,8 @@ public final class TrafficWatcher implements HttpHandler {
     private final Function<HttpResponseReceived, ResponseReceivedAction> passResponse;
     private final RepeatedFailure drainFailure;
     private @Nullable ScheduledExecutorService timer;
+    /** Guarded by this: after unload the watcher never starts, though the saved results finish loading later. */
+    private boolean closed;
     private volatile @Nullable Job last;
 
     /**
@@ -130,7 +132,7 @@ public final class TrafficWatcher implements HttpHandler {
     // drainSafely logs its own failures; the future is never read.
     @SuppressWarnings("FutureReturnValueIgnored")
     public synchronized void start() {
-        if (timer == null) {
+        if (timer == null && !closed) {
             ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor(Threads.daemon("hirdman-radar-traffic"));
             this.timer = timer;
             timer.scheduleAtFixedRate(() -> drainSafely(Instant.now()), PERIOD_SECONDS, PERIOD_SECONDS, TimeUnit.SECONDS);
@@ -139,6 +141,7 @@ public final class TrafficWatcher implements HttpHandler {
 
     /** Extension unload. */
     public synchronized void close() {
+        closed = true;
         if (timer != null) {
             timer.shutdownNow();
         }

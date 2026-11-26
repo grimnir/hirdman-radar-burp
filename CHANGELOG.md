@@ -29,6 +29,11 @@ All notable changes to this project are documented here. The format follows
   infostealer, subdomain and credentials.
 - Four settings have shorter names, with the explanation moved into their
   descriptions. The names are final from now on.
+- A project with many saved results opens faster: the results load in the
+  background while the tab says "Loading saved results...". Checks asked for
+  in the meantime wait in the Jobs list and start once the results are in, and
+  so does the check of new hosts seen in traffic. If the saved results cannot
+  be loaded, the tab says so and they stay in the project untouched.
 - Saved results are read from the project as a stream instead of as one
   tree: a project with many results opens with a fraction of the memory it
   took before, and reading stops at the row limit.

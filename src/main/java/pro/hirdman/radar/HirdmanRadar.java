@@ -53,6 +53,8 @@ public final class HirdmanRadar implements BurpExtension {
     /** Unload must not hold Burp up: the job queue takes up to 2 s of this, queued Burp calls the rest. */
     static final Duration UNLOAD_BUDGET = Duration.ofSeconds(4);
     static final Duration BURP_THREAD_WAIT = Duration.ofSeconds(2);
+    /** Unload during the load of saved results waits this long for it, then saves nothing. */
+    static final Duration LOAD_WAIT = Duration.ofSeconds(2);
 
     @Override
     public void initialize(MontoyaApi api) {
@@ -64,7 +66,8 @@ public final class HirdmanRadar implements BurpExtension {
         ProjectSwitch projectSwitch = new ProjectSwitch(api.persistence().extensionData());
         RadarSettings settings = new RadarSettings(api, projectSwitch::off, pro);
         ProjectStore project = new ProjectStore(api.persistence().extensionData(), log::logToError, log::logToError);
-        ResultStore store = project.load();
+        // Starts empty: the saved results load in the background once everything is built, see the end.
+        ResultStore store = new ResultStore();
 
         BurpTransport transport = new BurpTransport(api.http(), settings::verifyTls, projectSwitch::off, log::logToError);
         Supplier<Radar> radar = () -> RadarClient.of(settings.serverUrl(), transport);
@@ -91,6 +94,8 @@ public final class HirdmanRadar implements BurpExtension {
                 project.saveNow();
             }
         });
+        // Jobs wait until the saved results are in: a job's rows saved before would lose the saved rows of their domain.
+        queue.pause();
         project.throttleWhile(queue::busy);
 
         // Issues and site map calls go to their own thread: job polling must never wait on Burp.
@@ -111,11 +116,18 @@ public final class HirdmanRadar implements BurpExtension {
 
         // Dialogs open over Burp's main window (BApp Store rule), wherever the user is.
         Supplier<Component> suiteFrame = () -> api.userInterface().swingUtils().suiteFrame();
-        RadarTab tab = Edt.call(() -> new RadarTab(api, store, queue, gate, settings::snapshot, projectSwitch, radar,
-                createIssues, siteMap::addSelected, new BurpOrganizer(api)::send,
-                () -> BurpSiteMap.inScopeHosts(api.siteMap(), api.scope()::isInScope), settings::verifyTls, suiteFrame));
+        RadarTab tab = Edt.call(() -> {
+            RadarTab t = new RadarTab(api, store, queue, gate, settings::snapshot, projectSwitch, radar, createIssues,
+                    siteMap::addSelected, new BurpOrganizer(api)::send,
+                    () -> BurpSiteMap.inScopeHosts(api.siteMap(), api.scope()::isInScope), settings::verifyTls, suiteFrame);
+            t.showLoad(true, false);
+            return t;
+        });
         tabRef.set(tab);
-        project.addStateListener(() -> SwingUtilities.invokeLater(() -> tab.showSaving(project.savingFails())));
+        project.addStateListener(() -> SwingUtilities.invokeLater(() -> {
+            tab.showLoad(project.loading(), project.loadFailed());
+            tab.showSaving(project.savingFails());
+        }));
         api.userInterface().registerSuiteTab("Hirdman Radar", tab);
         api.userInterface().registerContextMenuItemsProvider(new RadarMenu(queue, tab, suiteFrame, projectSwitch::off,
                 tab::reveal));
@@ -130,13 +142,17 @@ public final class HirdmanRadar implements BurpExtension {
         api.http().registerHttpHandler(traffic);
         api.proxy().registerResponseHandler(new ProxyHighlight(store, settings::highlightProxy, log::logToError));
         RadarPayloads.all(store::all, api.scope()::isInScope).forEach(api.intruder()::registerPayloadGeneratorProvider);
-        traffic.start();
         project.start();
+        // Until the saved results are in, nothing is saved and no job or traffic check runs; a check asked for waits.
+        project.loadInBackground(store, () -> {
+            queue.resume();
+            traffic.start();
+        });
 
         api.extension().registerUnloadingHandler(() -> {
             long end = System.nanoTime() + UNLOAD_BUDGET.toNanos();
             runAll(log::logToError, traffic::close, tab::close, queue::shutdown,
-                    () -> burpThread.close(left(end, BURP_THREAD_WAIT)), project::close);
+                    () -> burpThread.close(left(end, BURP_THREAD_WAIT)), () -> project.close(left(end, LOAD_WAIT)));
         });
     }
 

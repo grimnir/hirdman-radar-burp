@@ -310,4 +310,49 @@ class ResultStoreTest {
         assertEquals(List.of("x.a.example.com", "a.example.com"), s.domain("a.example.com").stream().map(HostResult::host).toList());
         assertEquals(s.all().stream().filter(r -> r.domain().equals("a.example.com")).toList(), s.domain("a.example.com"));
     }
+
+    @Test
+    void restoredRowsGoUnderTheRowsAlreadyThere() {
+        ResultStore saved = new ResultStore();
+        saved.apply("example.com", check("a.example.com", true, 1), T1);
+        saved.found("example.com", List.of("b.example.com"));
+        saved.found("other.org", List.of("moved.other.org"));
+        ResultStore s = new ResultStore();
+        s.apply("example.com", check("a.example.com", true, 7), T2);
+        s.found("example.com", List.of("moved.other.org"));
+        AtomicInteger changes = new AtomicInteger();
+        List<java.util.Set<String>> domains = new java.util.ArrayList<>();
+        AtomicInteger checks = new AtomicInteger();
+        s.addListener(changes::incrementAndGet);
+        s.addDomainListener(domains::add);
+        s.addCheckListener(r -> checks.incrementAndGet());
+        s.addFoundListener(h -> checks.incrementAndGet());
+        s.restore(saved.all());
+        assertEquals(7, s.host("a.example.com").orElseThrow().stealer(), "the row in memory is newer");
+        assertTrue(s.host("b.example.com").isPresent());
+        assertEquals("example.com", s.host("moved.other.org").orElseThrow().domain());
+        assertEquals(1, changes.get(), "the table hears once");
+        assertEquals(0, checks.get(), "nothing was checked or found");
+        // other.org's saved block still holds the host the store now keeps under example.com: it is saved again.
+        assertEquals(List.of(java.util.Set.of("other.org")), domains);
+    }
+
+    @Test
+    void restoreStopsAtTheRowLimit() {
+        ResultStore saved = new ResultStore();
+        saved.found("example.com", List.of("a.example.com", "b.example.com", "c.example.com"));
+        ResultStore s = new ResultStore();
+        s.found("other.org", List.of("x.other.org"));
+        s.restore(saved.all(), 3);
+        assertEquals(3, s.all().size());
+    }
+
+    @Test
+    void restoringNothingIsSilent() {
+        ResultStore s = new ResultStore();
+        AtomicInteger changes = new AtomicInteger();
+        s.addListener(changes::incrementAndGet);
+        s.restore(List.of());
+        assertEquals(0, changes.get());
+    }
 }
