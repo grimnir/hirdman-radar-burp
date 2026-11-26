@@ -56,7 +56,8 @@ public final class RadarSettings {
             + "results already in Burp and nothing is sent.";
     private static final String RECHECK_INFO = "Once, 2 minutes after a job ends, try again the hosts that could not be checked.";
     private static final String ATTEMPTS_INFO = "How many times a request is tried when the server is unavailable, from 1 to 10.";
-    private static final String ALWAYS_RESCAN_INFO = "Ask the server for a fresh check instead of its saved result. "
+    private static final String ALWAYS_RESCAN_INFO = "Ask the server for a fresh check instead of its saved result, and on a repeat check "
+            + "send the whole domain again, not only its new subdomains and failed checks. "
             + "A domain is still scanned at most once an hour.";
     /** How Burp names a panel value in its user settings; Java keeps such keys to 80 characters. */
     static final String STORED_PREFIX = "__managedSettings__";

@@ -22,7 +22,6 @@ All notable changes to this project are documented here. The format follows
 - Results are saved in the project in a new format. A later version can add
   data to it without losing what this version saved: a host with a status this
   version does not know shows as *Not checked yet*, and the other rows load.
-
 - Every setting has a description in *Settings > Extensions > Hirdman Radar*:
   what leaves Burp, when to turn off TLS verification, that the Proxy
   highlight is local, and that an issue is created once per name and host.
@@ -41,6 +40,9 @@ All notable changes to this project are documented here. The format follows
   "Attempts when the server is unavailable (1 to 10)" is now
   "Attempts when the server is unavailable";
   "Always rescan (at most once an hour per domain)" is now "Always rescan".
+- Coming from 0.1.0, "Verify the server's TLS certificate" and "Check new
+  in-scope hosts seen in traffic" also return to the defaults, and "Attempts
+  when the server is unavailable" keeps its value.
 - Results saved by 0.1.0 or 0.2.0 move to the new format once, the first time
   the project opens with this version, and the old copies are removed. After
   that 0.2.0 cannot read the project's results; going back to 0.2.0 is not
