@@ -87,7 +87,7 @@ public final class RadarMenu implements ContextMenuItemsProvider {
         } else {
             addChecks(root, model);
         }
-        root.add(item(SHOW, () -> show(hosts)));
+        root.add(menuItem(SHOW, () -> show(hosts)));
         return List.of(root);
     }
 
@@ -112,15 +112,15 @@ public final class RadarMenu implements ContextMenuItemsProvider {
             addPrivate(root);
         } else if (!model.checkHosts().isEmpty()) {
             boolean allChecked = found.size() == model.checkHosts().size() && found.stream().allMatch(RadarMenu::checked);
-            root.add(allChecked ? item("Check again", () -> checkAgain(model.checkHosts())) : checkItem(model));
+            root.add(allChecked ? menuItem("Check again", () -> checkAgain(model.checkHosts())) : checkItem(model));
             root.addSeparator();
         }
         List<HostResult> logins = found.stream().filter(r -> r.login() != null).toList();
         if (!logins.isEmpty()) {
             // Local to Burp, so it works in a private project too.
-            root.add(item("Send login page to Organizer", () -> toOrganizer.accept(logins)));
+            root.add(menuItem("Send login page to Organizer", () -> toOrganizer.accept(logins)));
         }
-        root.add(item(SHOW, () -> show(hosts)));
+        root.add(menuItem(SHOW, () -> show(hosts)));
         return List.of(root);
     }
 
@@ -151,7 +151,7 @@ public final class RadarMenu implements ContextMenuItemsProvider {
     }
 
     private JMenuItem checkItem(MenuModel model) {
-        return item(String.valueOf(model.checkLabel()), () -> check(model.checkHosts()));
+        return menuItem(String.valueOf(model.checkLabel()), () -> check(model.checkHosts()));
     }
 
     /** A plain check: more hosts than one server check takes are asked about first. */
@@ -217,14 +217,8 @@ public final class RadarMenu implements ContextMenuItemsProvider {
 
     private static JMenu domains(String title, List<String> domains, Consumer<String> onClick) {
         JMenu submenu = menu(title);
-        domains.forEach(d -> submenu.add(item(d, () -> onClick.accept(d))));
+        domains.forEach(d -> submenu.add(menuItem(d, () -> onClick.accept(d))));
         return submenu;
-    }
-
-    private static JMenuItem item(String text, Runnable onClick) {
-        JMenuItem item = menuItem(text);
-        item.addActionListener(e -> onClick.run());
-        return item;
     }
 
     /** "Show in Hirdman Radar tab": marks the hosts in the tab and brings the tab to the front. */

@@ -52,6 +52,13 @@ public final class PlainText {
         return withText(new JMenuItem(), text);
     }
 
+    /** A menu item that runs {@code onClick} when chosen. */
+    public static JMenuItem menuItem(String text, Runnable onClick) {
+        JMenuItem item = menuItem(text);
+        item.addActionListener(e -> onClick.run());
+        return item;
+    }
+
     private static <T extends AbstractButton> T withText(T b, String text) {
         plain(b).setText(text);
         return b;
