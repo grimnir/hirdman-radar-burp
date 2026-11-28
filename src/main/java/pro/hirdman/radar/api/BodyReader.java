@@ -8,6 +8,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.zip.GZIPInputStream;
+import java.util.zip.Inflater;
 import java.util.zip.InflaterInputStream;
 import org.jspecify.annotations.Nullable;
 
@@ -51,17 +52,24 @@ public final class BodyReader {
         if (!gzip && !encoding.equals("deflate")) {
             return Optional.empty();
         }
-        if (gzip ? !isGzip(body) : !isZlib(body)) {
+        if (gzip && !isGzip(body)) {
             return Optional.of(body);
         }
+        // Some servers send deflate without the zlib header; text that is not deflate at all gives nothing and stays as it is.
+        boolean raw = !gzip && !isZlib(body);
         ByteArrayOutputStream out = new ByteArrayOutputStream(Math.min(limit, Math.max(16, body.length * 4)));
+        Inflater inflater = gzip ? null : new Inflater(raw);
         try (InputStream in = gzip ? new GZIPInputStream(new ByteArrayInputStream(body))
-                : new InflaterInputStream(new ByteArrayInputStream(body))) {
+                : new InflaterInputStream(new ByteArrayInputStream(body), inflater)) {
             drain(in, out, limit, false);
         } catch (IOException e) {
             // A cut-off or damaged stream: what came out so far is kept.
+        } finally {
+            if (inflater != null) {
+                inflater.end();
+            }
         }
-        return Optional.of(out.toByteArray());
+        return Optional.of(raw && out.size() == 0 ? body : out.toByteArray());
     }
 
     private static boolean isGzip(byte[] b) {

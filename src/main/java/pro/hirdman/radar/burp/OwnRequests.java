@@ -53,7 +53,12 @@ public final class OwnRequests {
         int port = server.getPort() == -1 ? (https ? 443 : 80) : server.getPort();
         String host = service.host();
         return host != null && service.secure() == https && service.port() == port
-                && host.toLowerCase(Locale.ROOT).equals(server.getHost());
+                && unbracketed(host).toLowerCase(Locale.ROOT).equals(unbracketed(server.getHost()));
+    }
+
+    /** A URI keeps the brackets of an IPv6 host; Burp's service host may or may not. */
+    private static String unbracketed(String host) {
+        return host.startsWith("[") && host.endsWith("]") ? host.substring(1, host.length() - 1) : host;
     }
 
     /** Counts a drop and keeps the header names for the message. */

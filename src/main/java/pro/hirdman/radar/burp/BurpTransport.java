@@ -110,6 +110,7 @@ public final class BurpTransport implements Transport {
     }
 
     /** A request the handler dropped has no answer; only a failed send is blamed on a drop, so a drop on another thread is harmless. */
+    // A drop on another thread can turn a concurrent genuine failure into Altered; benign, the same rule would drop the retry.
     private void throwIfDropped(long dropsBefore) throws Altered {
         if (own.drops() != dropsBefore) {
             throw altered(own.lastCredentials());

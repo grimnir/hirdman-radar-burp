@@ -28,6 +28,8 @@ public final class ResultStore {
     private final Map<String, Set<String>> byDomain = new HashMap<>();
     /** Domains that have rows, for lookups on Burp's threads without the lock. */
     private final Set<String> domainIndex = ConcurrentHashMap.newKeySet();
+    /** Last labels of the domains, lower-case ASCII bytes, for a no-allocation precheck on Burp's threads. */
+    private volatile byte[][] lastLabels = new byte[0][];
     /** Hosts added from responses Burp saw; in memory only, and only meaningful while the row is Found. */
     private final Set<String> seen = ConcurrentHashMap.newKeySet();
     /** What the last domain scan said about each domain as a whole. */
@@ -440,7 +442,23 @@ public final class ResultStore {
         rows.put(row.host(), row);
         index.put(row.host(), row);
         byDomain.computeIfAbsent(row.domain(), d -> new LinkedHashSet<>()).add(row.host());
-        domainIndex.add(row.domain());
+        if (domainIndex.add(row.domain())) {
+            refreshLastLabels();
+        }
+    }
+
+    /** Under the lock, when the set of domains changed. */
+    private void refreshLastLabels() {
+        Set<String> labels = new LinkedHashSet<>();
+        for (String d : domainIndex) {
+            labels.add(d.substring(d.lastIndexOf('.') + 1));
+        }
+        lastLabels = labels.stream().map(l -> l.getBytes(java.nio.charset.StandardCharsets.ISO_8859_1)).toArray(byte[][]::new);
+    }
+
+    /** The distinct last labels of all domains, as bytes; a name under a domain must end in one of them. Do not modify. */
+    public byte[][] lastLabels() {
+        return lastLabels;
     }
 
     /** Takes a host out of both maps under the lock; returns its row, or null when it was not there. */
@@ -455,6 +473,7 @@ public final class ResultStore {
         if (hosts != null && hosts.remove(host) && hosts.isEmpty()) {
             byDomain.remove(gone.domain());
             domainIndex.remove(gone.domain());
+            refreshLastLabels();
             cards.remove(gone.domain());
         }
         return gone;

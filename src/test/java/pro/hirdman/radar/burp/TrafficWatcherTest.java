@@ -14,6 +14,7 @@ import burp.api.montoya.http.handler.RequestToBeSentAction;
 import burp.api.montoya.http.handler.ResponseReceivedAction;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -459,5 +460,40 @@ class TrafficWatcherTest {
         paused.set(true);
         watcher().drainNow(T0);
         assertEquals(List.of(), waiting);
+    }
+
+    @Test
+    void theHeadersTheClientSendsNeverMakeItsOwnCallDropped() throws Exception {
+        // Guards against a future own header whose name matches the credential pattern.
+        java.util.Set<String> names = new java.util.LinkedHashSet<>();
+        pro.hirdman.radar.api.Transport recording = (m, u, h, b, t) -> {
+            names.addAll(h.keySet());
+            String answer = u.getPath().equals("/api/v1/jobs") ? "{\"job_id\":\"j1\"}" : "{}";
+            return new pro.hirdman.radar.api.Reply(200, Map.of(), answer);
+        };
+        pro.hirdman.radar.api.RadarClient c = new pro.hirdman.radar.api.RadarClient(
+                pro.hirdman.radar.api.ConnectionSettings.of("https://scan.hirdman.pro"), recording);
+        try {
+            c.meta();
+        } catch (pro.hirdman.radar.api.ApiException e) {
+            // The answer is not the point, only the headers sent.
+        }
+        try {
+            c.startJob(pro.hirdman.radar.api.JobRequest.ofDomain("example.com", false));
+        } catch (pro.hirdman.radar.api.ApiException e) {
+            // Same.
+        }
+        assertTrue(names.containsAll(List.of("User-Agent", "Accept", "Accept-Encoding", "Content-Type")), names.toString());
+        List<String> sentNames = new ArrayList<>(List.of("Host", "Content-Length", "Connection"));
+        sentNames.addAll(names);
+        assertSame(sent, watcher().handleHttpRequestToBeSent(radarCall(sentNames.toArray(String[]::new))));
+        assertEquals(0, own.drops());
+    }
+
+    @Test
+    void anIpv6ServerUrlMatchesTheServiceHostWithOrWithoutBrackets() {
+        serverUrl = "http://[::1]:8080";
+        assertSame(dropped, watcher().handleHttpRequestToBeSent(to(ToolType.EXTENSIONS, "::1", 8080, false, "/api/v1/meta", "Cookie")));
+        assertSame(dropped, watcher().handleHttpRequestToBeSent(to(ToolType.EXTENSIONS, "[::1]", 8080, false, "/api/v1/meta", "Cookie")));
     }
 }

@@ -200,4 +200,50 @@ class HostHarvestTest {
         harvest.accept(html(String.join(" ", odd)));
         assertEquals(List.of("www.example.com"), hosts());
     }
+
+    @Test
+    void nestedUrlEncodingAndJsonEscapesDoNotLeaveALetterOnTheName() {
+        harvest.accept(html("next=https%253A%252F%252Fsso.example.com x=https%25252Fdeep.example.com"));
+        harvest.accept(html("{\"a\":\"\\nnl.example.com\\ttab.example.com\\rcr.example.com\"}"));
+        harvest.accept(html("\\\\nas.example.com"));
+        assertEquals(List.of("www.example.com", "sso.example.com", "deep.example.com", "nl.example.com", "tab.example.com",
+                "cr.example.com", "nas.example.com"), hosts());
+    }
+
+    @Test
+    void theDomainCapIsHardUnderConcurrency() throws Exception {
+        ResultStore big = new ResultStore();
+        big.found("example.com", List.of("www.example.com"));
+        HostHarvest h = new HostHarvest(big, () -> true);
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(8);
+        try {
+            List<java.util.concurrent.Future<?>> done = new ArrayList<>();
+            for (int t = 0; t < 8; t++) {
+                int base = t;
+                done.add(pool.submit(() -> {
+                    for (int round = 0; round < 60; round++) {
+                        StringBuilder b = new StringBuilder();
+                        for (int i = 0; i < 50; i++) {
+                            b.append("h").append(base).append("x").append(round * 50 + i).append(".example.com ");
+                        }
+                        h.accept(html(b.toString()));
+                    }
+                }));
+            }
+            for (java.util.concurrent.Future<?> f : done) {
+                f.get(60, java.util.concurrent.TimeUnit.SECONDS);
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+        assertEquals(1 + HostHarvest.PER_DOMAIN, big.domain("example.com").size());
+    }
+
+    @Test
+    void aTokenWhoseLastLabelIsNoTableDomainsIsNotLookedUp() {
+        // The table has only .com domains: a minified script of dotted names costs no lookup of its own.
+        assertTrue(store.lastLabels().length == 1 && new String(store.lastLabels()[0], StandardCharsets.UTF_8).equals("com"));
+        harvest.accept(html("a.b.c.d.js this.state.value.org x.example.net"));
+        assertEquals(List.of("www.example.com"), hosts());
+    }
 }

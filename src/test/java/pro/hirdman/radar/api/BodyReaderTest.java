@@ -143,4 +143,18 @@ public class BodyReaderTest {
         assertArrayEquals(plain, BodyReader.inflatePrefix(plain, "gzip", 100).orElseThrow());
         assertArrayEquals(plain, BodyReader.inflatePrefix(plain, "deflate", 100).orElseThrow());
     }
+
+    @Test
+    void aRawDeflateBodyWithoutTheZlibHeaderIsInflatedUnderTheSameCap() throws IOException {
+        byte[] plain = "<input type=password>".repeat(100).getBytes(StandardCharsets.UTF_8);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        java.util.zip.Deflater d = new java.util.zip.Deflater(java.util.zip.Deflater.DEFAULT_COMPRESSION, true);
+        try (OutputStream z = new java.util.zip.DeflaterOutputStream(out, d)) {
+            z.write(plain);
+        } finally {
+            d.end();
+        }
+        assertArrayEquals(plain, BodyReader.inflatePrefix(out.toByteArray(), "deflate", 1 << 20).orElseThrow());
+        assertArrayEquals(Arrays.copyOf(plain, 30), BodyReader.inflatePrefix(out.toByteArray(), "deflate", 30).orElseThrow());
+    }
 }

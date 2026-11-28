@@ -141,12 +141,15 @@ public final class HostHarvest implements Consumer<HttpResponseReceived> {
     private void add(Names names) {
         names.byDomain.forEach((domain, hosts) -> {
             AtomicInteger used = perDomain.computeIfAbsent(domain, d -> new AtomicInteger());
-            int room = PER_DOMAIN - used.get();
+            // Room is reserved first, so concurrent responses cannot pass the cap; what was not added is given back.
+            int want = hosts.size();
+            int before = used.getAndUpdate(n -> Math.min(PER_DOMAIN, n + want));
+            int room = Math.min(want, PER_DOMAIN - before);
             if (room <= 0) {
                 return;
             }
-            List<String> added = store.foundSeen(domain, hosts.size() > room ? hosts.subList(0, room) : hosts);
-            used.addAndGet(added.size());
+            List<String> added = store.foundSeen(domain, hosts.subList(0, room));
+            used.addAndGet(added.size() - room);
         });
     }
 
@@ -156,7 +159,7 @@ public final class HostHarvest implements Consumer<HttpResponseReceived> {
      * after a backslash the u and four digits or the x and two of a JS escape, and a run that starts with a dot after "*" is a
      * wildcard and is dropped.
      */
-    private static void scan(byte[] bytes, Names names) {
+    private void scan(byte[] bytes, Names names) {
         int n = bytes.length;
         int i = 0;
         while (i < n && !names.full()) {
@@ -176,18 +179,21 @@ public final class HostHarvest implements Consumer<HttpResponseReceived> {
         }
     }
 
-    private static void candidate(byte[] bytes, int start, int end, Names names) {
+    private void candidate(byte[] bytes, int start, int end, Names names) {
         int from = start;
         byte before = start > 0 ? bytes[start - 1] : 0;
-        if (before == '%' && end - from > 2 && isHex(bytes[from]) && isHex(bytes[from + 1])) {
-            from += 2;
-        } else if (before == '\\' && end - from > 5 && bytes[from] == 'u' && isHex(bytes[from + 1]) && isHex(bytes[from + 2])
-                && isHex(bytes[from + 3]) && isHex(bytes[from + 4])) {
-            from += 5;
-        } else if (before == '\\' && end - from > 3 && bytes[from] == 'x' && isHex(bytes[from + 1]) && isHex(bytes[from + 2])) {
-            from += 3;
+        if (before == '%') {
+            // Nested encoding: %252F is "%2F" encoded again, and so on.
+            while (end - from > 4 && bytes[from] == '2' && bytes[from + 1] == '5') {
+                from += 2;
+            }
+            if (end - from > 2 && isHex(bytes[from]) && isHex(bytes[from + 1])) {
+                from += 2;
+            }
+        } else if (before == '\\') {
+            from = afterEscape(bytes, from, end, start >= 2 && bytes[start - 2] == '\\');
         }
-        if (bytes[from] == '.' && before == '*' && from == start) {
+        if (from == start && bytes[from] == '.' && before == '*') {
             return;
         }
         while (from < end && bytes[from] == '.') {
@@ -197,10 +203,55 @@ public final class HostHarvest implements Consumer<HttpResponseReceived> {
         while (to > from && bytes[to - 1] == '.') {
             to--;
         }
-        if (to - from < 4 || to - from > MAX_NAME) {
+        if (to - from < 4 || to - from > MAX_NAME || !endsInTableLabel(bytes, from, to)) {
             return;
         }
         names.token(new String(bytes, from, to - from, StandardCharsets.ISO_8859_1).toLowerCase(Locale.ROOT));
+    }
+
+    /**
+     * Past the escape letters of a JS or JSON string after a backslash: u and four hex digits, x and two, or one of
+     * b f n r t v 0. A doubled backslash (a UNC path, \\\\nas.example.com) is no escape and keeps its first letter.
+     */
+    private static int afterEscape(byte[] bytes, int from, int end, boolean doubled) {
+        if (doubled) {
+            return from;
+        }
+        if (end - from > 5 && bytes[from] == 'u' && isHex(bytes[from + 1]) && isHex(bytes[from + 2]) && isHex(bytes[from + 3])
+                && isHex(bytes[from + 4])) {
+            return from + 5;
+        }
+        if (end - from > 3 && bytes[from] == 'x' && isHex(bytes[from + 1]) && isHex(bytes[from + 2])) {
+            return from + 3;
+        }
+        if (end - from > 4 && "bfnrtv0".indexOf(bytes[from]) >= 0) {
+            return from + 1;
+        }
+        return from;
+    }
+
+    /** Whether the name's last label is the last label of some table domain; compares bytes, allocates nothing. */
+    private boolean endsInTableLabel(byte[] bytes, int from, int to) {
+        int dot = to - 1;
+        while (dot >= from && bytes[dot] != '.') {
+            dot--;
+        }
+        int length = to - dot - 1;
+        for (byte[] label : store.lastLabels()) {
+            if (label.length == length && matches(bytes, dot + 1, label)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean matches(byte[] bytes, int at, byte[] label) {
+        for (int i = 0; i < label.length; i++) {
+            if ((bytes[at + i] | 0x20) != label[i] && bytes[at + i] != label[i]) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static boolean isTokenByte(byte b) {
