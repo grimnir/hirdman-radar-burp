@@ -10,6 +10,8 @@ import burp.api.montoya.http.message.HttpRequestResponse;
 import burp.api.montoya.http.message.MimeType;
 import burp.api.montoya.http.message.requests.HttpRequest;
 import burp.api.montoya.http.message.responses.HttpResponse;
+import burp.api.montoya.organizer.OrganizerItem;
+import burp.api.montoya.organizer.OrganizerItemStatus;
 import burp.api.montoya.proxy.ProxyHistoryFilter;
 import burp.api.montoya.proxy.ProxyHttpRequestResponse;
 import burp.api.montoya.sitemap.SiteMapFilter;
@@ -42,9 +44,28 @@ class BurpOrganizerTest {
     int siteMapWalks;
     int historyWalks;
 
+    /** What Organizer already holds. */
+    final List<OrganizerItem> inOrganizer = new ArrayList<>();
+    int organizerReads;
+    boolean organizerFails;
+
     BurpOrganizer organizer() {
-        return new BurpOrganizer(this::walkSiteMap, this::walkHistory, (req, resp) -> item(req, resp, ""),
-                item -> sent.add(new Sent(item.request().url(), item.annotations().notes())));
+        return new BurpOrganizer(lookup(), filter -> {
+            organizerReads++;
+            if (organizerFails) {
+                throw new IllegalStateException("Organizer is busy");
+            }
+            return inOrganizer.stream().filter(filter::matches).toList();
+        }, item -> sent.add(new Sent(item.request().url(), item.annotations().notes())));
+    }
+
+    LoginLookup lookup() {
+        return new LoginLookup(this::walkSiteMap, this::walkHistory, (req, resp) -> item(req, resp, ""));
+    }
+
+    void inOrganizer(String url, String notes, OrganizerItemStatus status) {
+        inOrganizer.add(fake(OrganizerItem.class, Map.of("request", request(url), "annotations", annotations(notes),
+                "status", status)));
     }
 
     List<HttpRequestResponse> walkSiteMap(SiteMapFilter filter) {
@@ -207,5 +228,70 @@ class BurpOrganizerTest {
     void anUncheckedHostSaysSo() {
         HostResult r = new HostResult("a.example.com", "example.com", HostStatus.FOUND, 0, 0, 0, 0, List.of(), null, List.of(), OWA);
         assertEquals("Hirdman Radar: not checked for leaks yet", BurpOrganizer.note(r));
+    }
+
+    @Test
+    void aPageAlreadyInOrganizerIsSkippedAndItsStatusIsNamed() {
+        inOrganizer("https://mail.example.com/owa/auth/logon.aspx", "Hirdman Radar: no leaks known for this host",
+                OrganizerItemStatus.DONE);
+        String line = organizer().send(List.of(row("mail.example.com", OWA, 1, 0, 0)));
+        assertEquals(List.of(), sent);
+        assertEquals("Hirdman Radar: sent 0 login pages to Organizer. 1 was in Organizer already (Done)", line);
+        assertEquals(1, organizerReads);
+        assertEquals(0, siteMapWalks, "nothing left to look up");
+        assertEquals(0, historyWalks);
+    }
+
+    @Test
+    void onlyOneOrganizerCallForManyHostsAndTheRestIsStillSent() {
+        inSiteMap("https://b.example.com/owa/", response(200, MimeType.HTML, ""));
+        inSiteMap("https://c.example.com/owa/", response(200, MimeType.HTML, ""));
+        inOrganizer("https://a.example.com/owa/", "check MFA | Hirdman Radar: 1 infostealer record", OrganizerItemStatus.DONE);
+        inOrganizer("https://d.example.com/owa/", "Hirdman Radar: x", OrganizerItemStatus.NEW);
+        String line = organizer().send(List.of(row("a.example.com", OWA, 1, 0, 0), row("b.example.com", OWA, 1, 0, 0),
+                row("c.example.com", OWA, 1, 0, 0), row("d.example.com", OWA, 1, 0, 0)));
+        assertEquals(1, organizerReads);
+        assertEquals(List.of("https://b.example.com/owa/", "https://c.example.com/owa/"),
+                sent.stream().map(x -> x.from().toString()).toList());
+        assertEquals("Hirdman Radar: sent 2 login pages to Organizer. 2 were in Organizer already (Done, New)", line);
+    }
+
+    @Test
+    void itemsWithoutTheRadarNoteOrOutsideTheLoginPageDoNotCount() {
+        inSiteMap("https://a.example.com/owa/", response(200, MimeType.HTML, ""));
+        inOrganizer("https://a.example.com/owa/", "my own note", OrganizerItemStatus.DONE);
+        inOrganizer("https://a.example.com/other/", "Hirdman Radar: x", OrganizerItemStatus.DONE);
+        inOrganizer("https://b.example.com/owa/", "Hirdman Radar: x", OrganizerItemStatus.DONE);
+        inOrganizer("https://a.example.com.evil.org/owa/", "Hirdman Radar: x", OrganizerItemStatus.DONE);
+        String line = organizer().send(List.of(row("a.example.com", OWA, 1, 0, 0)));
+        assertEquals(1, sent.size());
+        assertEquals("Hirdman Radar: sent 1 login page to Organizer", line);
+    }
+
+    @Test
+    void anOrganizerThatCannotBeReadDoesNotStopTheSend() {
+        inSiteMap("https://a.example.com/owa/", response(200, MimeType.HTML, ""));
+        organizerFails = true;
+        assertEquals("Hirdman Radar: sent 1 login page to Organizer", organizer().send(List.of(row("a.example.com", OWA, 1, 0, 0))));
+    }
+
+    @Test
+    void severalItemsOfOneHostCountAsOnePage() {
+        inOrganizer("https://a.example.com/owa/", "Hirdman Radar: x", OrganizerItemStatus.IN_PROGRESS);
+        inOrganizer("https://a.example.com/owa/auth/", "Hirdman Radar: x", OrganizerItemStatus.DONE);
+        String line = organizer().send(List.of(row("a.example.com", OWA, 1, 0, 0)));
+        assertEquals("Hirdman Radar: sent 0 login pages to Organizer. 1 was in Organizer already (In progress, Done)", line);
+    }
+
+    @Test
+    void oneLookupServesManyHostsWithOneWalkOfEachStore() {
+        inSiteMap("https://a.example.com/owa/", response(200, MimeType.HTML, ""));
+        inHistory("https://b.example.com/owa/", response(200, MimeType.HTML, ""));
+        inHistory("https://c.example.com/owa/", response(200, MimeType.HTML, ""));
+        var found = lookup().find(List.of(row("a.example.com", OWA, 1, 0, 0), row("b.example.com", OWA, 1, 0, 0),
+                row("c.example.com", OWA, 1, 0, 0), row("d.example.com", null, 1, 0, 0)));
+        assertEquals(java.util.Set.of("a.example.com", "b.example.com", "c.example.com"), found.keySet());
+        assertEquals(1, siteMapWalks);
+        assertEquals(1, historyWalks);
     }
 }

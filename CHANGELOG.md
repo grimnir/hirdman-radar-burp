@@ -77,6 +77,10 @@ All notable changes to this project are documented here. The format follows
   with a federated login page: "Microsoft Entra ID sign-in", "Okta sign-in" or
   "Google sign-in". Only the host's own first path segment is kept, never the
   provider's address, and the Login page issue says the sign-in is federated.
+- *Send login page to Organizer* looks into Organizer first, in one call, and
+  skips a page that is already there with the radar's note. The event log line
+  says how many were in Organizer already and their status, for example
+  "1 was in Organizer already (Done)".
 
 ### Changed
 
