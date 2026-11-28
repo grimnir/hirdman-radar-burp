@@ -29,8 +29,12 @@ class HostTrafficTest {
     final AtomicLong nanos = new AtomicLong(1_000);
     long walkMillis;
     int changes;
-    final HostTraffic traffic = new HostTraffic(host -> {
+    final Set<String> failing = new HashSet<>();
+    final HostTraffic traffic = new HostTraffic((host, stop) -> {
         asked.add(host);
+        if (failing.contains(host)) {
+            throw new IllegalStateException("broken " + host);
+        }
         nanos.addAndGet(Duration.ofMillis(walkMillis).toNanos());
         return inSiteMap.contains(host);
     }, rows::contains, (task, delay) -> {
@@ -151,9 +155,52 @@ class HostTrafficTest {
             }
             return List.of();
         });
-        assertTrue(HostTraffic.inSiteMap(map, "a.example.com"));
+        assertTrue(HostTraffic.inSiteMap(map, "a.example.com", () -> false));
         // The plugin's own entry has no response, the next item has one, and then the host is settled.
         assertEquals(List.of("https://a.example.com/", "http://a.example.com:8080/x", "https://a.example.com/login"), loaded);
-        assertFalse(HostTraffic.inSiteMap(fake(SiteMap.class, (m, a) -> List.of()), "a.example.com"));
+        assertFalse(HostTraffic.inSiteMap(fake(SiteMap.class, (m, a) -> List.of()), "a.example.com", () -> false));
+    }
+
+    @Test
+    void aLookupThatThrowsLeavesTheNextHostsToBeLookedUp() {
+        failing.add("a.example.com");
+        traffic.lookUp(List.of("a.example.com", "b.example.com"));
+        while (!queued.isEmpty()) {
+            try {
+                queued.remove(0).run();
+            } catch (IllegalStateException e) {
+                // The Burp thread logs it.
+            }
+        }
+        assertEquals(List.of("a.example.com", "b.example.com"), asked);
+        assertNull(traffic.traffic("a.example.com"));
+        assertEquals(Boolean.FALSE, traffic.traffic("b.example.com"));
+        traffic.lookUp(List.of("c.example.com"));
+        assertEquals(1, queued.size(), "a later batch is still scheduled");
+    }
+
+    @Test
+    void anItemThatCannotBeReadDoesNotEndTheWalkAndAClosedWatcherStopsIt() {
+        List<String> loaded = new ArrayList<>();
+        boolean[] stop = {false};
+        SiteMap map = fake(SiteMap.class, (m, a) -> {
+            SiteMapFilter f = (SiteMapFilter) a[0];
+            for (String url : List.of("https://a.example.com/bad", "https://a.example.com/ok", "https://a.example.com/late")) {
+                f.matches(fake(SiteMapNode.class, (nm, na) -> {
+                    if (nm.equals("url")) {
+                        return url;
+                    }
+                    loaded.add(url);
+                    if (url.endsWith("bad")) {
+                        throw new IllegalStateException("broken");
+                    }
+                    stop[0] = true;
+                    return fake(HttpRequestResponse.class, Map.of("hasResponse", false));
+                }));
+            }
+            return List.of();
+        });
+        assertFalse(HostTraffic.inSiteMap(map, "a.example.com", () -> stop[0]));
+        assertEquals(List.of("https://a.example.com/bad", "https://a.example.com/ok"), loaded);
     }
 }

@@ -17,6 +17,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.LongSupplier;
 import org.jspecify.annotations.Nullable;
 import pro.hirdman.radar.model.HostResult;
 import pro.hirdman.radar.model.ResultStore;
@@ -31,6 +32,9 @@ import pro.hirdman.radar.model.Risk;
 public final class HistoryMarks {
 
     static final Duration PERIOD = Duration.ofSeconds(30);
+    /** A walk longer than {@link #SLOW_WALK} means a large history: the next one waits this long. */
+    static final Duration SLOW_PERIOD = Duration.ofMinutes(5);
+    static final Duration SLOW_WALK = Duration.ofMillis(300);
 
     private final Consumer<ProxyHistoryFilter> history;
     private final ResultStore store;
@@ -43,10 +47,13 @@ public final class HistoryMarks {
     private final Set<String> pending = new LinkedHashSet<>();
     private @Nullable ScheduledFuture<?> ticks;
     private boolean closed;
+    private final LongSupplier nanoTime;
+    /** No walk starts before this time. */
+    private volatile long notBefore;
 
     public HistoryMarks(MontoyaApi api, ResultStore store, BooleanSupplier enabled, Executor burpThread,
             ScheduledExecutorService timer, BiConsumer<String, Throwable> error) {
-        this(walker(api), store, enabled, burpThread, timer, error);
+        this(walker(api), store, enabled, burpThread, timer, error, System::nanoTime);
     }
 
     /** Burp's list comes back empty because the filter takes every item itself. */
@@ -56,7 +63,8 @@ public final class HistoryMarks {
     }
 
     HistoryMarks(Consumer<ProxyHistoryFilter> history, ResultStore store, BooleanSupplier enabled, Executor burpThread,
-            ScheduledExecutorService timer, BiConsumer<String, Throwable> error) {
+            ScheduledExecutorService timer, BiConsumer<String, Throwable> error, LongSupplier nanoTime) {
+        this.nanoTime = nanoTime;
         this.history = history;
         this.store = store;
         this.enabled = enabled;
@@ -102,7 +110,7 @@ public final class HistoryMarks {
 
     void tick() {
         synchronized (this) {
-            if (closed || pending.isEmpty()) {
+            if (closed || pending.isEmpty() || nanoTime.getAsLong() - notBefore < 0) {
                 return;
             }
         }
@@ -122,11 +130,16 @@ public final class HistoryMarks {
         if (hosts.isEmpty() || !enabled.getAsBoolean()) {
             return;
         }
+        long start = nanoTime.getAsLong();
         history.accept(item -> {
+            if (closed) {
+                return false;
+            }
             try {
-                Optional<HostResult> row = store.peek(item.httpService().host());
-                if (row.isPresent() && hosts.contains(row.get().host().toLowerCase(Locale.ROOT))) {
-                    ProxyHighlight.Mark mark = ProxyHighlight.mark(item.annotations(), row);
+                String host = item.httpService().host();
+                if (host != null && hosts.contains(host.toLowerCase(Locale.ROOT))) {
+                    Optional<HostResult> row = store.peek(host);
+                    ProxyHighlight.Mark mark = row.isPresent() ? ProxyHighlight.mark(item.annotations(), row) : null;
                     if (mark != null) {
                         ProxyHighlight.apply(item.annotations(), mark);
                     }
@@ -139,5 +152,7 @@ public final class HistoryMarks {
             }
             return false;
         });
+        long took = nanoTime.getAsLong() - start;
+        notBefore = start + (took > SLOW_WALK.toNanos() ? SLOW_PERIOD : PERIOD).toNanos();
     }
 }

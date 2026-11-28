@@ -53,7 +53,7 @@ class BurpFindingsTest {
         assertEquals(1, queued.size());
         assertEquals(-1, findings.count("a.example.com"), "unknown until the walk");
         runQueued();
-        assertEquals(List.of("[https://a.example.com/, https://b.example.com/]"), walks);
+        assertEquals(List.of("[a.example.com, b.example.com]"), walks);
         assertEquals(2, findings.count("a.example.com"));
         assertEquals(0, findings.count("b.example.com"));
         assertEquals(-1, findings.count("www.example.org"));
@@ -116,12 +116,13 @@ class BurpFindingsTest {
         findings.shown("example.com");
         assertEquals(BurpFindings.REWALK_DELAY, delays.get(delays.size() - 1));
         runQueued();
-        assertEquals(List.of("[https://a.example.com/, https://b.example.com/]", "[https://c.example.com/]"), walks);
+        assertEquals(List.of("[a.example.com, b.example.com]", "[c.example.com]"), walks);
     }
 
     @Test
     void oneWalkPerDomainNeverPerHost() {
         findings.shown("example.com");
+        runQueued();
         findings.shown("example.org");
         runQueued();
         assertEquals(2, walks.size());
@@ -155,5 +156,41 @@ class BurpFindingsTest {
         findings.handle(broken);
         findings.handle(broken);
         assertEquals(List.of("Hirdman Radar: Burp issues count skipped an issue"), errors);
+    }
+
+    @Test
+    void theFirstReadMatchesHostsWhateverTheSchemeAndPort() {
+        burp.api.montoya.sitemap.SiteMap map = fake(burp.api.montoya.sitemap.SiteMap.class, (m, a) -> {
+            burp.api.montoya.sitemap.SiteMapFilter f = (burp.api.montoya.sitemap.SiteMapFilter) a[0];
+            List<String> kept = new ArrayList<>();
+            for (String url : List.of("https://a.example.com/", "http://A.example.com/x", "https://a.example.com:8443/y",
+                    "https://aa.example.com/", "not a url")) {
+                if (f.matches(fake(burp.api.montoya.sitemap.SiteMapNode.class, Map.of("url", url)))) {
+                    kept.add(url);
+                }
+            }
+            assertEquals(List.of("https://a.example.com/", "http://A.example.com/x", "https://a.example.com:8443/y"), kept);
+            return List.of(issue("XSS", "http://a.example.com/x", AuditIssueSeverity.HIGH),
+                    issue("CSRF", "https://a.example.com:8443/y", AuditIssueSeverity.MEDIUM));
+        });
+        BurpFindings f = new BurpFindings(hosts -> BurpFindings.existing(
+                fake(burp.api.montoya.MontoyaApi.class, Map.of("siteMap", map)), hosts), d -> List.of("a.example.com"),
+                known::contains, (task, delay) -> task.run(), () -> changes++, (m, e) -> errors.add(m));
+        f.shown("example.com");
+        assertEquals(2, f.count("a.example.com"));
+        // The live handler counts the same keys, so a re-report is not counted again.
+        f.handle(issue("XSS", "http://a.example.com/x", AuditIssueSeverity.HIGH));
+        assertEquals(2, f.count("a.example.com"));
+    }
+
+    @Test
+    void aDomainTheUserHasLeftIsNotRead() {
+        findings.shown("example.com");
+        findings.shown("example.org");
+        runQueued();
+        assertEquals(List.of("[www.example.org]"), walks);
+        findings.shown("example.com");
+        runQueued();
+        assertEquals(2, walks.size());
     }
 }

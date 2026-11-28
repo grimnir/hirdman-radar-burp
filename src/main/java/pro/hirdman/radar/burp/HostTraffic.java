@@ -11,6 +11,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.function.BiConsumer;
+import java.util.function.BiPredicate;
+import java.util.function.BooleanSupplier;
 import java.util.function.LongSupplier;
 import java.util.function.Predicate;
 import org.jspecify.annotations.Nullable;
@@ -29,7 +31,7 @@ public final class HostTraffic {
     static final Duration SLOW_PAUSE = Duration.ofSeconds(10);
     static final Duration SLOW_WALK = Duration.ofMillis(300);
 
-    private final Predicate<String> lookup;
+    private final BiPredicate<String, BooleanSupplier> lookup;
     private final Predicate<String> hasRow;
     private final BiConsumer<Runnable, Duration> later;
     private final Runnable changed;
@@ -46,15 +48,15 @@ public final class HostTraffic {
     /** Lookups wait on the shared {@code timer}, which hands each one to {@code burpThread}. */
     public HostTraffic(MontoyaApi api, Predicate<String> hasRow, Executor burpThread, ScheduledExecutorService timer,
             Runnable changed) {
-        this(host -> inSiteMap(api.siteMap(), host), hasRow,
+        this((host, stop) -> inSiteMap(api.siteMap(), host, stop), hasRow,
                 (task, delay) -> SharedTimer.later(timer, () -> burpThread.execute(task), delay), changed, System::nanoTime);
     }
 
     /**
-     * {@code lookup} asks the site map whether the host has an item with a response, {@code hasRow} whether it has a row
+     * {@code lookup} asks the site map whether the host has an item with a response, and stops early when told to, {@code hasRow} whether it has a row
      * (lock-free), {@code later} runs a task on the Burp thread after a delay and {@code changed} hears a new flag.
      */
-    HostTraffic(Predicate<String> lookup, Predicate<String> hasRow, BiConsumer<Runnable, Duration> later, Runnable changed,
+    HostTraffic(BiPredicate<String, BooleanSupplier> lookup, Predicate<String> hasRow, BiConsumer<Runnable, Duration> later, Runnable changed,
             LongSupplier nanoTime) {
         this.lookup = lookup;
         this.hasRow = hasRow;
@@ -134,25 +136,31 @@ public final class HostTraffic {
                 return;
             }
         }
-        long start = nanoTime.getAsLong();
-        boolean found = lookup.test(host);
-        pause = nanoTime.getAsLong() - start > SLOW_WALK.toNanos() ? SLOW_PAUSE : PAUSE;
-        if (closed) {
-            return;
-        }
-        if (found) {
-            yes.add(host);
-        } else if (!yes.contains(host)) {
-            no.add(host);
-        }
-        changed.run();
-        boolean more;
-        synchronized (this) {
-            more = !pending.isEmpty() && !closed;
-            scheduled = more;
-        }
-        if (more) {
-            later.accept(this::step, pause);
+        boolean found = false;
+        boolean asked = false;
+        try {
+            long start = nanoTime.getAsLong();
+            found = lookup.test(host, () -> closed);
+            asked = true;
+            pause = nanoTime.getAsLong() - start > SLOW_WALK.toNanos() ? SLOW_PAUSE : PAUSE;
+        } finally {
+            // A failed lookup leaves the host unknown, and the next hosts are still looked up; the Burp thread logs the failure.
+            if (asked && !closed) {
+                if (found) {
+                    yes.add(host);
+                } else if (!yes.contains(host)) {
+                    no.add(host);
+                }
+                changed.run();
+            }
+            boolean more;
+            synchronized (this) {
+                more = !pending.isEmpty() && !closed;
+                scheduled = more;
+            }
+            if (more) {
+                later.accept(this::step, pause);
+            }
         }
     }
 
@@ -162,11 +170,18 @@ public final class HostTraffic {
      */
     // The filter collects the answer itself, so the returned list is empty.
     @SuppressWarnings("ReturnValueIgnored")
-    static boolean inSiteMap(SiteMap siteMap, String host) {
+    static boolean inSiteMap(SiteMap siteMap, String host, BooleanSupplier stop) {
         boolean[] hit = {false};
         siteMap.requestResponses(node -> {
-            if (!hit[0] && onHost(node.url(), host) && node.requestResponse().hasResponse()) {
-                hit[0] = true;
+            if (hit[0] || stop.getAsBoolean()) {
+                return false;
+            }
+            try {
+                if (onHost(node.url(), host) && node.requestResponse().hasResponse()) {
+                    hit[0] = true;
+                }
+            } catch (RuntimeException e) {
+                // One item that cannot be read must not end the walk.
             }
             return false;
         });

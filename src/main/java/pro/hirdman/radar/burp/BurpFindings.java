@@ -15,7 +15,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
-import java.util.stream.Collectors;
 import pro.hirdman.radar.issues.IssuePlanner;
 import pro.hirdman.radar.issues.IssueSpec;
 import pro.hirdman.radar.model.HostResult;
@@ -29,7 +28,7 @@ import pro.hirdman.radar.model.ResultStore;
  */
 public final class BurpFindings {
 
-    /** A domain shown on screen waits this long, so switching through the chooser does not walk every domain passed. */
+    /** A domain shown on screen waits this long; one the user has left by then is skipped, so switching through the chooser walks only the last. */
     static final Duration SHOW_DELAY = Duration.ofSeconds(2);
     /** Hosts found after a domain was read wait this long, so a scan that adds hosts does not walk Burp's issues again and again. */
     static final Duration REWALK_DELAY = Duration.ofSeconds(60);
@@ -51,6 +50,8 @@ public final class BurpFindings {
     private final Set<String> queued = new HashSet<>();
     private final Set<String> readOnce = new HashSet<>();
     private volatile boolean closed;
+    /** The domain shown last. */
+    private volatile String current = "";
 
     /**
      * {@code existing} walks Burp's issues under the given site map roots (one walk), {@code hostsOf} lists the hosts of a
@@ -71,9 +72,23 @@ public final class BurpFindings {
     /** Reads on {@code burpThread} after the delays of the shared {@code timer}; rows come from {@code store}. */
     public BurpFindings(MontoyaApi api, ResultStore store, Executor burpThread, ScheduledExecutorService timer, Runnable changed,
             BiConsumer<String, Throwable> error) {
-        this(roots -> BurpIssues.existing(api, roots), d -> store.domain(d).stream().map(HostResult::host).toList(),
+        this(hosts -> existing(api, hosts), d -> store.domain(d).stream().map(HostResult::host).toList(),
                 h -> store.peek(h).isPresent(), (task, delay) -> SharedTimer.later(timer, () -> burpThread.execute(task), delay),
                 changed, error);
+    }
+
+    /**
+     * Burp's issues on any of the hosts, in one walk: the filter reads the URL only and matches the host whatever the scheme
+     * and port, as {@link #add} does.
+     */
+    static List<AuditIssue> existing(MontoyaApi api, Set<String> hosts) {
+        return api.siteMap().issues(node -> hosts.contains(hostOf(node.url())));
+    }
+
+    /** The lower-case host of an http(s) URL without its port, or the empty string. */
+    static String hostOf(String url) {
+        int end = BurpSiteMap.authorityEnd(url);
+        return end < 0 ? "" : BurpSiteMap.host(url.substring(0, end).toLowerCase(Locale.ROOT));
     }
 
     /** The issues counted for a host, or -1 while none were read and none were reported. */
@@ -87,6 +102,7 @@ public final class BurpFindings {
 
     /** The domain is on screen: its hosts not read yet are read on the Burp thread, in one walk. */
     public void shown(String domain) {
+        current = domain;
         Duration delay;
         synchronized (this) {
             if (closed || !queued.add(domain)) {
@@ -120,7 +136,8 @@ public final class BurpFindings {
 
     private void read(String domain) {
         try {
-            if (closed) {
+            // Only the domain on screen is read: one the user has moved on from is asked for again when it is shown again.
+            if (closed || !domain.equals(current)) {
                 return;
             }
             List<String> hosts = hostsOf.apply(domain).stream().map(h -> h.toLowerCase(Locale.ROOT)).filter(h -> !loaded.contains(h))
@@ -128,7 +145,7 @@ public final class BurpFindings {
             if (hosts.isEmpty()) {
                 return;
             }
-            for (AuditIssue issue : existing.apply(hosts.stream().map(IssuePlanner::baseUrl).collect(Collectors.toSet()))) {
+            for (AuditIssue issue : existing.apply(new HashSet<>(hosts))) {
                 add(issue);
             }
             loaded.addAll(hosts);
@@ -151,12 +168,8 @@ public final class BurpFindings {
             return false;
         }
         String baseUrl = issue.baseUrl();
-        int end = BurpSiteMap.authorityEnd(baseUrl);
-        if (end < 0) {
-            return false;
-        }
-        String host = BurpSiteMap.host(baseUrl.substring(0, end).toLowerCase(Locale.ROOT));
-        if (!known.test(host)) {
+        String host = hostOf(baseUrl);
+        if (host.isEmpty() || !known.test(host)) {
             return false;
         }
         Set<String> set = keys.computeIfAbsent(host, h -> ConcurrentHashMap.newKeySet());

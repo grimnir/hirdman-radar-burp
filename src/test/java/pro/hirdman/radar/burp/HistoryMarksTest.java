@@ -63,10 +63,13 @@ class HistoryMarksTest {
     final List<Throwable> failures = new CopyOnWriteArrayList<>();
     final List<Boolean> kept = new ArrayList<>();
     ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor();
+    final java.util.concurrent.atomic.AtomicLong nanos = new java.util.concurrent.atomic.AtomicLong(1_000);
+    long walkMillis;
     HistoryMarks marks = new HistoryMarks(f -> {
         walks.add(f);
+        nanos.addAndGet(java.time.Duration.ofMillis(walkMillis).toNanos());
         items.forEach(i -> kept.add(f.matches(i)));
-    }, store, enabled::get, Runnable::run, timer, (m, e) -> errors.add(m));
+    }, store, enabled::get, Runnable::run, timer, (m, e) -> errors.add(m), nanos::get);
 
     @AfterEach
     void stop() {
@@ -197,5 +200,43 @@ class HistoryMarksTest {
         checked("vpn.example.com", "high", 2);
         marks.tick();
         assertTrue(walks.isEmpty());
+    }
+
+    @Test
+    void aSlowWalkMakesTheNextOneWaitFiveMinutes() {
+        walkMillis = 301;
+        checked("vpn.example.com", "high", 2);
+        marks.tick();
+        checked("mail.example.com", "high", 2);
+        nanos.addAndGet(java.time.Duration.ofSeconds(31).toNanos());
+        marks.tick();
+        assertEquals(1, walks.size(), "30 s is too soon after a slow walk");
+        nanos.addAndGet(java.time.Duration.ofMinutes(5).toNanos());
+        marks.tick();
+        assertEquals(2, walks.size());
+    }
+
+    @Test
+    void aFastWalkIsFollowedAfter30Seconds() {
+        checked("vpn.example.com", "high", 2);
+        marks.tick();
+        checked("mail.example.com", "high", 2);
+        marks.tick();
+        assertEquals(1, walks.size());
+        nanos.addAndGet(java.time.Duration.ofSeconds(31).toNanos());
+        marks.tick();
+        assertEquals(2, walks.size());
+    }
+
+    @Test
+    void aClosedMarkerStopsAWalkInProgress() {
+        checked("vpn.example.com", "high", 2);
+        Mutable m = new Mutable("", HighlightColor.NONE);
+        items.add(item("vpn.example.com", m));
+        walkMillis = 0;
+        marks.close();
+        // Closed before the walk: nothing is marked.
+        marks.tick();
+        assertEquals("", m.notes);
     }
 }
