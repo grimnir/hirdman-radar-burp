@@ -115,10 +115,16 @@ class ScopeIssuesTest {
     @Test
     void withOutOfScopeHostsIncludedThereIsNoPassAtAll() {
         // The default: every issue was created at the check, whatever the scope.
+        List<Runnable> queued = new ArrayList<>();
+        ScopeIssues s = seeded(queued::add);
+        queued.remove(0).run();
+        rowReads = 0;
+        asked.clear();
         includeOutOfScope = true;
-        ScopeIssues s = seeded(Runnable::run);
         scope.add("https://b.example.com/");
         s.scopeChanged(null);
+        assertEquals(List.of(), delays, "not even the timer hop");
+        assertEquals(List.of(), queued, "nor a task on the Burp thread");
         assertEquals(List.of(), reported);
         assertEquals(0, rowReads, "no row is read and Burp is asked nothing");
         assertEquals(List.of(), asked);
@@ -126,12 +132,35 @@ class ScopeIssuesTest {
 
     @Test
     void nothingWhenIssuesAreNotCreatedAutomatically() {
-        auto = false;
         ScopeIssues s = seeded(Runnable::run);
+        asked.clear();
+        auto = false;
         scope.add("https://b.example.com/");
         s.scopeChanged(null);
+        assertEquals(List.of(), delays);
         assertEquals(List.of(), reported);
         assertEquals(List.of(), asked);
+    }
+
+    @Test
+    void aHostThatComesIntoScopeAfterOutOfScopeHostsAreExcludedGetsItsIssue() {
+        // The setting was on when the project opened, and turned off later.
+        includeOutOfScope = true;
+        ScopeIssues s = seeded(Runnable::run);
+        includeOutOfScope = false;
+        scope.add("https://b.example.com/");
+        s.scopeChanged(null);
+        assertEquals(List.of(List.of(b)), reported);
+    }
+
+    @Test
+    void aHostThatComesIntoScopeAfterAutomaticIssuesAreTurnedOnGetsItsIssue() {
+        auto = false;
+        ScopeIssues s = seeded(Runnable::run);
+        auto = true;
+        scope.add("https://b.example.com/");
+        s.scopeChanged(null);
+        assertEquals(List.of(List.of(b)), reported);
     }
 
     @Test

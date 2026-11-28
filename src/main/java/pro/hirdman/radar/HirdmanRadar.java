@@ -166,7 +166,7 @@ public final class HirdmanRadar implements BurpExtension {
         project.loadInBackground(store, () -> {
             queue.resume();
             traffic.start();
-            // On the Burp thread: one scope question per checked row, and only when a scope pass can follow.
+            // On the Burp thread: one scope question per checked row, so a later scope pass knows what came in.
             if (scopeIssues != null) {
                 scopeIssues.seed();
             }

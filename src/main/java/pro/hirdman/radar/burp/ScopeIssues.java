@@ -56,7 +56,10 @@ public final class ScopeIssues implements ScopeChangeHandler {
         this.later = later;
     }
 
-    /** Once the saved results are in: notes the scope of every checked row on the executor, if a pass can follow. */
+    /**
+     * Once the saved results are in: notes the scope of every checked row on the executor, whatever the settings say now, so
+     * a host that comes into scope after the issue settings change still gets its issue.
+     */
     public void seed() {
         try {
             executor.execute(this::seedNow);
@@ -67,20 +70,33 @@ public final class ScopeIssues implements ScopeChangeHandler {
 
     private void seedNow() {
         try {
-            IssueOptions o = options.get();
-            if (o.auto() && !o.includeOutOfScope()) {
-                note();
-            }
+            note();
         } catch (RuntimeException e) {
             error.accept("Hirdman Radar: issues after a scope change could not be created", e);
         }
     }
 
-    /** Scope edits come in bursts: changes made while a pass waits are covered by that pass. */
+    /**
+     * Scope edits come in bursts: changes made while a pass waits are covered by that pass. When no pass can create an issue
+     * (out-of-scope hosts included, or no automatic issues), nothing is scheduled at all.
+     */
     @Override
     public void scopeChanged(ScopeChange change) {
+        if (!passCanFollow()) {
+            return;
+        }
         if (pending.compareAndSet(false, true)) {
             later.accept(this::queuePass, GATHER);
+        }
+    }
+
+    /** On Burp's thread: the settings only, no row and no scope question. A failed read leaves the decision to the pass. */
+    private boolean passCanFollow() {
+        try {
+            IssueOptions o = options.get();
+            return o.auto() && !o.includeOutOfScope();
+        } catch (RuntimeException e) {
+            return true;
         }
     }
 
