@@ -46,6 +46,11 @@ public final class IssuePlanner {
     private static final String LOGIN_REMEDIATION = "<p>Check that this login asks for a second factor and is open only to those"
             + " who need it.</p>";
 
+    /** Whether an issue's name is one of the plugin's own. */
+    public static boolean isRadar(String name) {
+        return name.startsWith(PREFIX);
+    }
+
     /** Whether the spec is a host's login page issue. */
     public static boolean isLogin(IssueSpec spec) {
         return spec.name().equals(PREFIX + LOGIN);
