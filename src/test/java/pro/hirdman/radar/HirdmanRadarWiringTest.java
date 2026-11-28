@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import burp.api.montoya.MontoyaApi;
 import burp.api.montoya.core.BurpSuiteEdition;
+import burp.api.montoya.core.Registration;
 import burp.api.montoya.extension.ExtensionUnloadingHandler;
 import burp.api.montoya.internal.MontoyaObjectFactory;
 import burp.api.montoya.internal.ObjectFactoryLocator;
@@ -82,10 +83,6 @@ class HirdmanRadarWiringTest {
             }
             String call = type.getSimpleName() + "." + m.getName();
             calls.add(call);
-            Function<Object[], Object> given = answers.get(call);
-            if (given != null) {
-                return given.apply(args);
-            }
             if (call.equals("PersistedObject.stringKeys")) {
                 keysThread = Thread.currentThread().getName();
             }
@@ -100,6 +97,10 @@ class HirdmanRadarWiringTest {
             }
             if (call.equals("Logging.raiseErrorEvent")) {
                 errorEvents.add(String.valueOf(args[0]));
+            }
+            Function<Object[], Object> given = answers.get(call);
+            if (given != null) {
+                return given.apply(args);
             }
             return answer(m);
         });
@@ -198,6 +199,7 @@ class HirdmanRadarWiringTest {
             "UserInterface.registerContextMenuItemsProvider",
             "UserInterface.registerHttpRequestEditorProvider",
             "UserInterface.registerSettingsPanel",
+            "MenuBar.registerMenu",
             "Http.registerHttpHandler",
             "Proxy.registerResponseHandler",
             "Extension.registerUnloadingHandler");
@@ -358,6 +360,35 @@ class HirdmanRadarWiringTest {
         answers.put("HttpService.host", a -> host);
         answers.put("ContextMenuEvent.selectedRequestResponses", a -> List.of(burp(HttpRequestResponse.class)));
         return burp(ContextMenuEvent.class);
+    }
+
+    /** A registration that notes its deregistration as {@code name}. */
+    Registration registration(String name, List<String> gone) {
+        return Fakes.fake(Registration.class, (m, a) -> {
+            if (m.equals("deregister")) {
+                gone.add(name);
+            }
+            return m.equals("isRegistered") ? !gone.contains(name) : Fakes.DEFAULT;
+        });
+    }
+
+    @Test
+    void theMenuBarMenuComesAndGoesWithThePluginInEveryEdition() {
+        List<String> gone = new CopyOnWriteArrayList<>();
+        answers.put("MenuBar.registerMenu", a -> registration("menu", gone));
+        List<Object> themed = new CopyOnWriteArrayList<>();
+        answers.put("UserInterface.applyThemeToComponent", a -> {
+            themed.add(a[0]);
+            return null;
+        });
+        start(BurpSuiteEdition.COMMUNITY_EDITION);
+        JMenu menu = (JMenu) registered("MenuBar.registerMenu");
+        assertEquals("Hirdman Radar", menu.getText());
+        assertTrue(themed.contains(menu), "the menu takes Burp's theme");
+        assertEquals(List.of(), gone);
+        unload.extensionUnloaded();
+        unload = null;
+        assertEquals(List.of("menu"), gone);
     }
 
     static final String CLAIM = "pro.hirdman.radar.project-1";

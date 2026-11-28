@@ -574,9 +574,11 @@ public final class RadarTab extends JPanel {
         // Burp takes one settings panel per extension, so this per-project switch sits here, kept in the project file.
         projectBox.setSelected(projectSwitch.off());
         showPrivateTip();
-        projectBox.addActionListener(e -> {
-            projectSwitch.set(projectBox.isSelected());
-            if (projectBox.isSelected()) {
+        projectBox.addActionListener(e -> projectSwitch.set(projectBox.isSelected()));
+        // The menu bar's item sets it too.
+        projectSwitch.addListener(off -> {
+            projectBox.setSelected(off);
+            if (off) {
                 // A job waiting out a limit stops now, not when its wait ends.
                 queue.jobs().forEach(queue::retryNow);
             }
@@ -938,6 +940,16 @@ public final class RadarTab extends JPanel {
         loadNote.setVisible(loading || failed);
         // The loaded rows may not have reached the table yet.
         flush();
+    }
+
+    /** "Check in-scope hosts" of the menu bar: the tab's button, from any tool; on the EDT. */
+    public void checkInScopeHosts() {
+        scopeCheck.check();
+    }
+
+    /** "Import JSON..." of the menu bar; on the EDT. */
+    public void importJson() {
+        export.importJson();
     }
 
     /** Names the other copy of the plugin loaded in this project; on the EDT. */

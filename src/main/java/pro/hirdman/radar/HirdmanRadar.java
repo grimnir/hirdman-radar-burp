@@ -3,6 +3,7 @@ package pro.hirdman.radar;
 import burp.api.montoya.BurpExtension;
 import burp.api.montoya.MontoyaApi;
 import burp.api.montoya.core.BurpSuiteEdition;
+import burp.api.montoya.core.Registration;
 import burp.api.montoya.logging.Logging;
 import burp.api.montoya.scanner.scancheck.ScanCheckType;
 import java.awt.Component;
@@ -33,6 +34,7 @@ import pro.hirdman.radar.burp.ProjectStore;
 import pro.hirdman.radar.burp.ProxyHighlight;
 import pro.hirdman.radar.burp.RadarEditor;
 import pro.hirdman.radar.burp.RadarMenu;
+import pro.hirdman.radar.burp.RadarMenuBar;
 import pro.hirdman.radar.burp.RadarPayloads;
 import pro.hirdman.radar.burp.RadarScanCheck;
 import pro.hirdman.radar.burp.RadarSettings;
@@ -171,6 +173,10 @@ public final class HirdmanRadar implements BurpExtension {
         api.userInterface().registerSuiteTab("Hirdman Radar", tab);
         api.userInterface().registerContextMenuItemsProvider(new RadarMenu(queue, tab, suiteFrame, projectSwitch::off,
                 tab::reveal, store::host, tab::sendToOrganizer));
+        // Both editions: the main actions and the Private project switch, from any tool.
+        Registration menuBar = Edt.call(() -> RadarMenuBar.register(api.userInterface(), new RadarMenuBar.Actions(
+                () -> RadarMenu.showTab(tab), tab::checkInScopeHosts, tab::importJson, api.userInterface()::openSettingsWindow),
+                projectSwitch));
         api.userInterface().registerHttpRequestEditorProvider(context -> new RadarEditor(store,
                 host -> queue.checkAgain(List.of(host)), host -> RadarMenu.show(tab, tab::reveal, List.of(host)), projectSwitch::off,
                 url -> Browser.open(url, log::logToError), api.userInterface()::applyThemeToComponent));
@@ -209,7 +215,7 @@ public final class HirdmanRadar implements BurpExtension {
         api.extension().registerUnloadingHandler(() -> {
             long end = System.nanoTime() + UNLOAD_BUDGET.toNanos();
             // First: a load ending during unload must not start a job or the traffic check.
-            runAll(log::logToError, project::unloading, traffic::close, () -> tab.close(left(end, TAB_WAIT)), siteMap::close,
+            runAll(log::logToError, project::unloading, menuBar::deregister, traffic::close, () -> tab.close(left(end, TAB_WAIT)), siteMap::close,
                     () -> {
                         if (issues != null) {
                             issues.close();

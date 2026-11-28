@@ -144,7 +144,7 @@ final class ExportActions {
     }
 
     /** Reads the chosen export in the background and merges it; the file is checked whole before any row is added. */
-    private void importJson() {
+    void importJson() {
         openDialog.get().ifPresent(p -> background.execute(() -> read(p)));
     }
 

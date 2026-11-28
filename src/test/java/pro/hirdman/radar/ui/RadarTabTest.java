@@ -23,6 +23,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
@@ -162,7 +163,10 @@ class RadarTabTest {
                 o.recheckNotChecked(), o.attempts(), o.alwaysRescan(), true);
     }
 
+    int walks;
+
     List<String> walk() {
+        walks++;
         return List.copyOf(scopeHosts);
     }
 
@@ -789,6 +793,40 @@ class RadarTabTest {
         assertFalse(projectSwitch.off());
         assertEquals(Map.of("hirdman.radar.off", false), projectData);
         assertEquals(asked + 1, radar.metaCalls.get());
+    }
+
+    @Test
+    void theTabsBoxFollowsTheSwitchWhenTheMenuBarTicksIt() throws Exception {
+        drainEdt();
+        int asked = radar.metaCalls.get();
+        tab();
+        projectSwitch.set(true);
+        assertTrue(tab().projectBox.isSelected());
+        assertEquals(OFF_LINE, tab().server.label.getText());
+        projectSwitch.set(false);
+        assertFalse(tab().projectBox.isSelected());
+        assertEquals(asked + 1, radar.metaCalls.get(), "unticked, the server is asked again");
+    }
+
+    @Test
+    void theMenuBarRunsTheTabsScopeCheckAndImport() throws Exception {
+        scopeHosts.add("a.example.com");
+        List<String> asked = new ArrayList<>();
+        tab().confirm = q -> {
+            asked.add(q);
+            return false;
+        };
+        tab().checkInScopeHosts();
+        drainEdt();
+        assertEquals(1, walks);
+        assertEquals(1, asked.size(), asked.toString());
+        List<String> opened = new ArrayList<>();
+        tab().export.openDialog = () -> {
+            opened.add("import");
+            return Optional.empty();
+        };
+        tab().importJson();
+        assertEquals(List.of("import"), opened);
     }
 
     @Test

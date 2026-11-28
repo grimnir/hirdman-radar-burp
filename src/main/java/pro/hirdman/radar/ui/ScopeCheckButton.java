@@ -51,10 +51,11 @@ final class ScopeCheckButton {
         this.message = message;
         this.confirm = confirm;
         button.setMnemonic(KeyEvent.VK_I);
-        button.addActionListener(e -> checkScope());
+        button.addActionListener(e -> check());
     }
 
-    private void checkScope() {
+    /** What the button does: walks the site map in the background, then asks. */
+    void check() {
         Options o = options.get();
         if (o.offForProject()) {
             message.accept(ServerLine.OFF_FOR_PROJECT.text());

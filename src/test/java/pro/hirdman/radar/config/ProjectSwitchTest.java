@@ -34,4 +34,15 @@ class ProjectSwitchTest {
         s.set(false);
         assertFalse(new ProjectSwitch(data).off());
     }
+
+    @Test
+    void listenersHearEveryChangeWhoeverMakesIt() {
+        ProjectSwitch s = new ProjectSwitch(data);
+        java.util.List<Boolean> heard = new java.util.ArrayList<>();
+        s.addListener(heard::add);
+        s.set(true);
+        s.set(true);
+        s.set(false);
+        assertEquals(java.util.List.of(true, false), heard, "a set to the same value is no change");
+    }
 }

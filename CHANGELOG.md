@@ -53,6 +53,10 @@ All notable changes to this project are documented here. The format follows
   tab*. This works on the radar's own issues and on scanner findings alike,
   with the same question before more than 50 hosts and the same Private
   project rule as the other menus.
+- A Hirdman Radar menu in Burp's menu bar: *Show Hirdman Radar tab*, *Check
+  in-scope hosts...*, *Import JSON...*, *Settings...* and a *Private project*
+  tick. The tick and the box at the bottom of the tab are the same switch:
+  either one moves the other, and it is kept in the project as before.
 
 ### Changed
 
