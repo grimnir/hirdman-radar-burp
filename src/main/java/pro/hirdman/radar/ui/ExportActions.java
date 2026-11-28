@@ -5,8 +5,10 @@ import java.awt.event.KeyEvent;
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -50,6 +52,13 @@ final class ExportActions {
     final JPopupMenu menu = new JPopupMenu();
     /** Asks where to save the export; tests replace it. */
     Function<String, Optional<Path>> saveDialog = this::chooseFile;
+    /** Writes the text to a file; tests replace it. */
+    Writer writer = (path, text) -> Files.writeString(path, text, StandardCharsets.UTF_8);
+
+    @FunctionalInterface
+    interface Writer {
+        void write(Path path, String text) throws IOException;
+    }
     /** Asks which export to import; tests replace it. */
     Supplier<Optional<Path>> openDialog = this::chooseImport;
     /** A larger file is not read; tests lower it. */
@@ -124,7 +133,7 @@ final class ExportActions {
             String text = ext.equals("json")
                     ? ResultsExport.json(domain, rows, inScope, site, Version.current(), Instant.now(), card)
                     : ResultsExport.csv(rows, inScope);
-            Files.writeString(path, text, StandardCharsets.UTF_8);
+            replace(path, text);
             log.info("Hirdman Radar: exported " + StatusText.count(rows.size(), "host") + " to " + path);
         } catch (IOException e) {
             log.error("Hirdman Radar: export to " + path + " failed: " + e);
@@ -132,6 +141,28 @@ final class ExportActions {
         } catch (RuntimeException e) {
             log.error("Hirdman Radar: export to " + path + " failed", e);
             SwingUtilities.invokeLater(() -> message.accept(EXPORT_FAILED));
+        }
+    }
+
+    /**
+     * Writes a temporary file beside {@code path}, then moves it over: a write cut short, as by an unload, leaves the old
+     * file whole. The temporary file goes on any failure.
+     */
+    private void replace(Path path, String text) throws IOException {
+        if (Files.isDirectory(path)) {
+            throw new IOException(path + " is a directory");
+        }
+        Path dir = path.toAbsolutePath().getParent();
+        Path temp = Files.createTempFile(dir, "." + path.getFileName(), ".tmp");
+        try {
+            writer.write(temp, text);
+            try {
+                Files.move(temp, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(temp, path, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } finally {
+            Files.deleteIfExists(temp);
         }
     }
 

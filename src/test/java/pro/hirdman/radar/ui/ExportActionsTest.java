@@ -118,6 +118,59 @@ class ExportActionsTest {
         assertEquals(List.of(), log.causes, "a file that cannot be written is one line, without a stack");
     }
 
+    /** The files in {@code dir}, by name. */
+    static List<String> names(Path dir) throws java.io.IOException {
+        try (java.util.stream.Stream<Path> files = Files.list(dir)) {
+            return files.map(f -> f.getFileName().toString()).sorted().toList();
+        }
+    }
+
+    @Test
+    void anExportReplacesTheFileWholeAndLeavesNoTemporaryFile(@TempDir Path dir) throws Exception {
+        checked("a.example.com", "high");
+        model.setDomain("example.com");
+        Path out = dir.resolve("r.csv");
+        Files.writeString(out, "old export");
+        actions.saveDialog = name -> Optional.of(out);
+        item("CSV...").doClick(0);
+        assertTrue(Files.readString(out).contains("a.example.com"), Files.readString(out));
+        assertEquals(List.of("r.csv"), names(dir));
+    }
+
+    @Test
+    void aWriteCutShortLeavesTheOldFileWholeAndNoTemporaryFile(@TempDir Path dir) throws Exception {
+        checked("a.example.com", "high");
+        model.setDomain("example.com");
+        Path out = dir.resolve("r.csv");
+        Files.writeString(out, "old export");
+        // As an unload interrupting the write would: half the text, then a failure.
+        actions.writer = (path, text) -> {
+            Files.writeString(path, text.substring(0, text.length() / 2));
+            throw new java.nio.channels.ClosedByInterruptException();
+        };
+        actions.saveDialog = name -> Optional.of(out);
+        item("CSV...").doClick(0);
+        SwingUtilities.invokeAndWait(() -> { });
+        assertEquals("old export", Files.readString(out));
+        assertEquals(List.of("r.csv"), names(dir));
+        assertEquals(List.of(ExportActions.EXPORT_FAILED), said);
+    }
+
+    @Test
+    void aFailedExportLeavesNoTemporaryFileAndTheTargetAsItWas(@TempDir Path dir) throws Exception {
+        checked("a.example.com", "high");
+        model.setDomain("example.com");
+        Path out = dir.resolve("taken");
+        Files.createDirectory(out);
+        Files.writeString(out.resolve("keep.txt"), "kept");
+        actions.saveDialog = name -> Optional.of(out);
+        item("CSV...").doClick(0);
+        SwingUtilities.invokeAndWait(() -> { });
+        assertEquals(List.of(ExportActions.EXPORT_FAILED), said);
+        assertEquals(List.of("taken"), names(dir));
+        assertEquals(List.of("keep.txt"), names(out));
+    }
+
     @Test
     void anUnexpectedExportFailureKeepsItsStack(@TempDir Path dir) throws Exception {
         IllegalStateException broke = new IllegalStateException("scope broke");
