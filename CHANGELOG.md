@@ -187,6 +187,15 @@ All notable changes to this project are documented here. The format follows
   clear type is still checked. A gzip or deflate page is inflated, at most
   512 KB, to look for a password field; brotli pages are skipped and use none
   of the host's page reads.
+- *Find subdomains in responses* (Settings > Extensions > Hirdman Radar, on by
+  default) looks in the headers and the start of the text responses Burp
+  already has for new names under the domains in the results table, such as
+  sso.example.com in a redirect, a Content-Security-Policy or a script. They
+  are added as Not checked yet and marked "seen in responses" in the Status
+  column until you check them with the usual button. Internal names, IP
+  addresses and wildcards are skipped, and each response and each domain
+  adds a limited number of names. Nothing is sent and no host is contacted.
+  The mark is kept for the session only.
 
 ### Fixed
 

@@ -168,7 +168,8 @@ class RadarSettingsTest {
     static final List<String> FROZEN_NAMES = List.of("Server URL", "Verify the server's TLS certificate", "Create issues automatically",
             "Include out-of-scope hosts", "Lowest severity to report", "Add discovered subdomains to the site map",
             "Check new in-scope hosts seen in traffic", "Highlight hosts with leaks in Proxy history",
-            "Re-check hosts that could not be checked", "Attempts when the server is unavailable", "Always rescan");
+            "Re-check hosts that could not be checked", "Attempts when the server is unavailable", "Always rescan",
+            "Find subdomains in responses");
 
     /** Burp stores a value under its name: a change here resets that setting for every user. Do not edit this list. */
     @Test
@@ -212,7 +213,7 @@ class RadarSettingsTest {
         assertEquals(List.of("Server URL", VERIFY_TLS, "Create issues automatically", "Include out-of-scope hosts", "Lowest severity to report",
                 SITE_MAP, TRAFFIC,
                 "Highlight hosts with leaks in Proxy history", RECHECK, ATTEMPTS,
-                ALWAYS_RESCAN), RadarSettings.LABELS);
+                ALWAYS_RESCAN, "Find subdomains in responses"), RadarSettings.LABELS);
         assertEquals(List.of("High", "Medium", "Low"), RadarSettings.SEVERITIES);
     }
 
@@ -233,6 +234,17 @@ class RadarSettingsTest {
         assertEquals(false, RadarSettings.highlightProxy(data));
         values.put("Highlight hosts with leaks in Proxy history", true);
         assertEquals(true, RadarSettings.highlightProxy(data));
+    }
+
+    @Test
+    void findingSubdomainsInResponsesIsOnUnlessTurnedOffAndNeedsNoProject() {
+        // Like the login page check, which has no switch: on by default, and it only reads what Burp already has.
+        values.put("Find subdomains in responses", true);
+        SettingData data = fake(SettingData.class, (m, a) -> values.get((String) a[0]));
+        assertEquals(true, RadarSettings.harvestResponses(data));
+        values.put("Find subdomains in responses", false);
+        assertEquals(false, RadarSettings.harvestResponses(data));
+        assertTrue(RadarSettings.HARVEST_DEFAULT);
     }
 
     @Test

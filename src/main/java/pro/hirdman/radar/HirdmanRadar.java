@@ -25,6 +25,7 @@ import pro.hirdman.radar.burp.BurpSiteMap;
 import pro.hirdman.radar.burp.BurpThread;
 import pro.hirdman.radar.burp.BurpTransport;
 import pro.hirdman.radar.burp.Diagnostics;
+import pro.hirdman.radar.burp.HostHarvest;
 import pro.hirdman.radar.burp.LoginWatch;
 import pro.hirdman.radar.burp.OwnRequests;
 import pro.hirdman.radar.burp.ProjectStore;
@@ -160,8 +161,17 @@ public final class HirdmanRadar implements BurpExtension {
 
         NewHostBatcher batcher = new NewHostBatcher(Duration.ofSeconds(60), Duration.ofHours(24),
                 store::lastChecked, () -> settings.snapshot().serverHost());
+        // Both only read responses Burp already has; one failing must not stop the other.
+        LoginWatch loginWatch = new LoginWatch(store);
+        HostHarvest harvest = new HostHarvest(store, settings::harvestResponses);
         TrafficWatcher traffic = new TrafficWatcher(batcher, settings::watchTraffic, queue, log::logToError, log::logToError,
-                new LoginWatch(store), timer, ownRequests, new TaskPause(() -> api.burpSuite().taskExecutionEngine())::paused,
+                r -> {
+                    try {
+                        loginWatch.accept(r);
+                    } finally {
+                        harvest.accept(r);
+                    }
+                }, timer, ownRequests, new TaskPause(() -> api.burpSuite().taskExecutionEngine())::paused,
                 waiting -> SwingUtilities.invokeLater(() -> tab.showAutoWait(waiting)));
         api.http().registerHttpHandler(traffic);
         api.proxy().registerResponseHandler(new ProxyHighlight(store, settings::highlightProxy, log::logToError));

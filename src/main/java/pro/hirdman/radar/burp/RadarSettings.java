@@ -35,8 +35,11 @@ public final class RadarSettings {
     static final String RECHECK = "Re-check hosts that could not be checked";
     static final String ATTEMPTS = "Attempts when the server is unavailable";
     static final String ALWAYS_RESCAN = "Always rescan";
+    static final String HARVEST = "Find subdomains in responses";
+    /** On, like the login page check beside it, which has no switch: both only read what Burp already has. */
+    static final boolean HARVEST_DEFAULT = true;
     static final List<String> LABELS = List.of(SERVER_URL, VERIFY_TLS, AUTO_ISSUES, OUT_OF_SCOPE, LOWEST, SITE_MAP, TRAFFIC, HIGHLIGHT, RECHECK,
-            ATTEMPTS, ALWAYS_RESCAN);
+            ATTEMPTS, ALWAYS_RESCAN, HARVEST);
     private static final String PANEL_DESCRIPTION = "Only host names you choose leave Burp, to the Server URL below; "
             + "tick Private project in the Hirdman Radar tab to send nothing for a project.";
     private static final String SERVER_URL_INFO = "The server that checks hosts. Only domain and host names are sent, through Burp's "
@@ -59,6 +62,9 @@ public final class RadarSettings {
     private static final String ALWAYS_RESCAN_INFO = "Ask the server for a fresh check instead of its saved result, and on a repeat check "
             + "send the whole domain again, not only its new subdomains and failed checks. "
             + "A domain is still scanned at most once an hour.";
+    private static final String HARVEST_INFO = "Look in the headers and the start of text responses Burp already has for new names under "
+            + "the domains in the results table, and add them as Not checked yet, marked seen in responses. Nothing is sent, "
+            + "no host is contacted; check the rows with the usual button.";
     /** How Burp names a panel value in its user settings; Java keeps such keys to 80 characters. */
     static final String STORED_PREFIX = "__managedSettings__";
     private static final List<Risk> LEVELS = List.of(Risk.HIGH, Risk.MEDIUM, Risk.LOW);
@@ -90,7 +96,8 @@ public final class RadarSettings {
                 booleanSetting(HIGHLIGHT_INFO, HIGHLIGHT, false),
                 booleanSetting(RECHECK_INFO, RECHECK, d.recheckNotChecked()),
                 integerSetting(ATTEMPTS_INFO, ATTEMPTS, d.attempts()),
-                booleanSetting(ALWAYS_RESCAN_INFO, ALWAYS_RESCAN, d.alwaysRescan())));
+                booleanSetting(ALWAYS_RESCAN_INFO, ALWAYS_RESCAN, d.alwaysRescan()),
+                booleanSetting(HARVEST_INFO, HARVEST, HARVEST_DEFAULT)));
         panel = SettingsPanelBuilder.settingsPanel()
                 .withPersistence(SettingsPanelPersistence.USER_SETTINGS)
                 .withTitle("Hirdman Radar")
@@ -116,6 +123,11 @@ public final class RadarSettings {
         return highlightProxy(panel);
     }
 
+    /** Read on Burp's response threads through a cache. Local only. */
+    public boolean harvestResponses() {
+        return harvestResponses(panel);
+    }
+
     public String serverUrl() {
         return serverUrl(panel);
     }
@@ -127,6 +139,10 @@ public final class RadarSettings {
 
     static boolean watchTraffic(SettingData data, boolean offForProject) {
         return !offForProject && data.getBoolean(TRAFFIC);
+    }
+
+    static boolean harvestResponses(SettingData data) {
+        return data.getBoolean(HARVEST);
     }
 
     static boolean highlightProxy(SettingData data) {
