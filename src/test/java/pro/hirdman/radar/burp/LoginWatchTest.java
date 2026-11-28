@@ -35,6 +35,8 @@ class LoginWatchTest {
     /** The Content-Encoding header Burp reports, and the raw body bytes when the test sends a compressed one. */
     String encoding;
     byte[] rawBody;
+    /** Other response headers a test sets. */
+    final Map<String, String> headers = new HashMap<>();
 
     HttpResponseReceived response(String host, String path, int status, String auth, MimeType mime, String body) {
         return response(host, path, status, auth, mime, "HTTP/1.1 " + status + " X\r\n\r\n", body, null);
@@ -74,7 +76,8 @@ class LoginWatchTest {
                 mimeReads.incrementAndGet();
                 yield mime;
             }
-            case "headerValue" -> "WWW-Authenticate".equalsIgnoreCase((String) a[0]) ? auth
+            case "headerValue" -> headers.containsKey((String) a[0]) ? headers.get((String) a[0])
+                    : "WWW-Authenticate".equalsIgnoreCase((String) a[0]) ? auth
                     : "Content-Encoding".equalsIgnoreCase((String) a[0]) ? encoding
                     : "Content-Length".equalsIgnoreCase((String) a[0]) ? contentLength : null;
             case "toByteArray" -> {
@@ -88,6 +91,30 @@ class LoginWatchTest {
 
     LoginPage login(String host) {
         return store.host(host).orElseThrow().login();
+    }
+
+    @Test
+    void aRedirectToASharedSignInIsNotedWithoutTheProviderAddress() {
+        store.found("example.com", List.of("portal.example.com"));
+        headers.put("Location", "https://acme.okta.com/app/x/sso/saml?SAMLRequest=abc");
+        watch.accept(response("portal.example.com", "/portal/home", 302, null, MimeType.HTML, ""));
+        assertEquals(new LoginPage(LoginPage.Kind.FEDERATED, "Okta sign-in", "/portal/"), login("portal.example.com"));
+        assertEquals(0, bodyReads.get(), "a redirect needs no body");
+        headers.put("Location", "https://okta.com.evil.org/x");
+        store.found("example.com", List.of("b.example.com"));
+        watch.accept(response("b.example.com", "/", 302, null, MimeType.HTML, ""));
+        assertNull(login("b.example.com"));
+    }
+
+    @Test
+    void jenkinsIsNotedOnItsHeaderAndAPlainLoginIsNot() {
+        store.found("example.com", List.of("ci.example.com", "web.example.com"));
+        headers.put("X-Jenkins", "2.440.1");
+        watch.accept(response("ci.example.com", "/login", 200, null, MimeType.HTML, "<input type=password>"));
+        assertEquals(new LoginPage(LoginPage.Kind.KNOWN_PATH, "Jenkins", "/login"), login("ci.example.com"));
+        headers.clear();
+        watch.accept(response("web.example.com", "/login", 200, null, MimeType.HTML, "<input type=password>"));
+        assertEquals("Password form", login("web.example.com").label());
     }
 
     @Test

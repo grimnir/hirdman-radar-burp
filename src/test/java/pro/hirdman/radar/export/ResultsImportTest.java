@@ -378,7 +378,12 @@ class ResultsImportTest {
             java.util.Map.entry("globalprotect", "/global-protect/"), java.util.Map.entry("citrix_gateway", "/logon/logonpoint/"),
             java.util.Map.entry("f5_apm", "/my.policy"), java.util.Map.entry("keycloak", "/auth/realms/"),
             java.util.Map.entry("rdweb", "/rdweb/"), java.util.Map.entry("wordpress", "/wp-login.php"),
-            java.util.Map.entry("cas", "/cas/login"));
+            java.util.Map.entry("cas", "/cas/login"), java.util.Map.entry("gitlab", "/users/sign_in"),
+            java.util.Map.entry("jira", "/login.jsp"), java.util.Map.entry("confluence", "/login.action"),
+            java.util.Map.entry("sonicwall_vpn", "/cgi-bin/welcome"), java.util.Map.entry("sophos", "/userportal/"),
+            java.util.Map.entry("checkpoint_vpn", "/sslvpn/login/"), java.util.Map.entry("vmware_horizon", "/portal/webclient/"),
+            java.util.Map.entry("zimbra", "/zimbra/"), java.util.Map.entry("jenkins", "/login"),
+            java.util.Map.entry("entra_id", "/portal/"), java.util.Map.entry("okta", "/"), java.util.Map.entry("google", "/app/"));
 
     @Test
     void everyLoginCodeAndEveryRiskSurvivesExportThenImport() throws Exception {

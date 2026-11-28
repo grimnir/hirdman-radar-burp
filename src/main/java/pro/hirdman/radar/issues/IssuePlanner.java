@@ -118,6 +118,8 @@ public final class IssuePlanner {
         }
         return "<p>Burp traffic shows what looks like a login page on this host: <b>" + IssueHtml.text(login.label()) + "</b> at <b>"
                 + IssueHtml.text(login.path()) + "</b>."
+                + (login.kind() == LoginPage.Kind.FEDERATED ? " This sign-in is federated: the page hands the user over to a shared"
+                        + " company login, so leaked work accounts may open more than this host." : "")
                 + (parts.isEmpty() ? "" : " The leak archive has records for this host: " + String.join(", ", parts) + ".")
                 + "</p><p>Leaked passwords are often tried on login pages like this one."
                 + " Hirdman Radar counts records only and did not check whether any password works here.</p>";

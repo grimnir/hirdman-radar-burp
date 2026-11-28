@@ -49,7 +49,8 @@ final class FormatSample {
                 new Previous(0, 0, 0, 0, EARLIER)).withPriority(0);
         HostResult first = new HostResult("mail.example.com", DOMAIN, HostStatus.CHECKED, 0, 0, 4, 9,
                 List.of(finding("host", "Credentials for host found in breaches", "medium", "<p>Found <b>4</b> logins.</p>")),
-                CHECKED, List.of(new BreachSource("Stealer Logs", "2023-11-02", 4)), null, false, Previous.FIRST).withPriority(3);
+                CHECKED, List.of(new BreachSource("Stealer Logs", "2023-11-02", 4)),
+                new LoginPage(LoginPage.Kind.FEDERATED, "Okta sign-in", "/portal/"), false, Previous.FIRST).withPriority(3);
         HostResult failed = new HostResult("old.example.com", DOMAIN, HostStatus.NOT_CHECKED, 0, 0, 0, 0, List.of(), CHECKED,
                 List.of(), null, false, new Previous(1, 0, 0, 2, EARLIER));
         HostResult found = new HostResult("new.example.com", DOMAIN, HostStatus.FOUND, 0, 0, 0, 0, List.of(), null)
@@ -63,7 +64,9 @@ final class FormatSample {
 
     /** The rows 0.2 could hold: what project-0.2.json has, without what only 0.3 saves. */
     static List<HostResult> rowsOf02() {
-        return rows().stream().filter(r -> !r.host().equals(DOMAIN)).map(r -> r.withPriority(null)).toList();
+        return rows().stream().filter(r -> !r.host().equals(DOMAIN)).map(r -> r.withPriority(null))
+                // A federated sign-in is new in 0.3; the 0.2 file knows no such row.
+                .map(r -> r.login() != null && r.login().kind() == LoginPage.Kind.FEDERATED ? r.withLogin(null) : r).toList();
     }
 
     static boolean inScope(String host) {

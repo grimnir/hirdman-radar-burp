@@ -67,6 +67,16 @@ All notable changes to this project are documented here. The format follows
   project. Burp notes a combination taken by something else in the
   extension's Errors tab, and the command stays in the palette; Burp 2026.9
   and later can change it in Settings > User interface > Hotkeys.
+- More login pages are known from Burp's traffic: GitLab (/users/sign_in), Jira
+  (/login.jsp), Confluence (/login.action), SonicWall SSL VPN (/cgi-bin/welcome),
+  Sophos (/userportal/), Check Point (/sslvpn/login/), VMware Horizon
+  (/portal/webclient/) and Zimbra (/zimbra/). Jenkins is told from other /login
+  pages by the X-Jenkins response header, not by the path. The labels are saved
+  in the project and in the JSON export.
+- A response that redirects to Microsoft Entra ID, Okta or Google marks the host
+  with a federated login page: "Microsoft Entra ID sign-in", "Okta sign-in" or
+  "Google sign-in". Only the host's own first path segment is kept, never the
+  provider's address, and the Login page issue says the sign-in is federated.
 
 ### Changed
 

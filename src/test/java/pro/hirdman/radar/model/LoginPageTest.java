@@ -15,7 +15,7 @@ class LoginPageTest {
     final AtomicInteger bodyReads = new AtomicInteger();
 
     Optional<LoginPage> detect(String path, int status, String auth, boolean passwordField) {
-        return LoginPage.detect(path, status, auth, () -> {
+        return LoginPage.detect(path, status, name -> name.equals("WWW-Authenticate") ? auth : null, () -> {
             bodyReads.incrementAndGet();
             return passwordField;
         });
@@ -123,7 +123,7 @@ class LoginPageTest {
     void theCodeTableCoversEveryLabelThePluginCanProduce() {
         assertEquals(LoginPage.labels(), LoginPage.codes().keySet());
         assertTrue(LoginPage.knownType("owa", false) && !LoginPage.knownType("owa", true));
-        assertTrue(LoginPage.knownType("Outlook on the web", true) && !LoginPage.knownType("okta", false));
+        assertTrue(LoginPage.knownType("Outlook on the web", true) && !LoginPage.knownType("Okta sign-in", false));
         assertFalse(LoginPage.knownType(null, false));
     }
 
@@ -138,5 +138,129 @@ class LoginPageTest {
         assertEquals(Optional.of(new LoginPage(Kind.HTTP_AUTH, "HTTP Basic sign-in", "/admin/"))
                 , LoginPage.exported("basic", "/admin/", false));
         assertEquals(Optional.empty(), LoginPage.exported("<img>", "/", false));
+    }
+
+    /** The product pages of 0.3, with the path prefix a page of the product starts with. */
+    static final java.util.Map<String, String[]> PRODUCTS = new java.util.LinkedHashMap<>();
+
+    static {
+        PRODUCTS.put("gitlab", new String[] {"GitLab", "/users/sign_in", "/users/sign_in"});
+        PRODUCTS.put("jira", new String[] {"Jira", "/login.jsp", "/login.jsp"});
+        PRODUCTS.put("confluence", new String[] {"Confluence", "/login.action", "/login.action"});
+        PRODUCTS.put("sonicwall_vpn", new String[] {"SonicWall SSL VPN", "/cgi-bin/welcome", "/cgi-bin/welcome/VirtualOffice"});
+        PRODUCTS.put("sophos", new String[] {"Sophos", "/userportal/", "/userPortal/webpages/myaccount/login.jsp"});
+        PRODUCTS.put("checkpoint_vpn", new String[] {"Check Point", "/sslvpn/login/", "/sslvpn/Login/Login"});
+        PRODUCTS.put("vmware_horizon", new String[] {"VMware Horizon", "/portal/webclient/", "/portal/webclient/index.html"});
+        PRODUCTS.put("zimbra", new String[] {"Zimbra", "/zimbra/", "/zimbra/"});
+    }
+
+    @Test
+    void moreProductPagesAreKnownByPath() {
+        for (var e : PRODUCTS.entrySet()) {
+            String[] p = e.getValue();
+            LoginPage page = new LoginPage(Kind.KNOWN_PATH, p[0], p[1]);
+            assertEquals(Optional.of(page), detect(p[2], 200, null, false), e.getKey());
+            assertEquals(Optional.of(page), detect(p[2].toUpperCase(java.util.Locale.ROOT), 302, null, false), e.getKey());
+            assertEquals(e.getKey(), page.code());
+            assertEquals(Optional.of(page), LoginPage.restore("KNOWN_PATH", p[0], p[1]), "restore " + e.getKey());
+            assertEquals(Optional.of(page), LoginPage.exported(e.getKey(), p[1], false), "exported " + e.getKey());
+            assertEquals(Optional.of(page), LoginPage.exported(p[0], p[1], true), "0.2 label " + e.getKey());
+            assertEquals(Optional.empty(), LoginPage.exported(e.getKey(), "/other/", false));
+        }
+        assertEquals(Optional.empty(), detect("/userportalx/", 200, null, false));
+        assertEquals(Optional.empty(), detect("/users/sign_in", 404, null, false));
+    }
+
+    LoginPage.Kind kindOf(Optional<LoginPage> p) {
+        return p.orElseThrow().kind();
+    }
+
+    Optional<LoginPage> withHeaders(String path, int status, java.util.Map<String, String> headers) {
+        return LoginPage.detect(path, status, headers::get, () -> false);
+    }
+
+    @Test
+    void jenkinsIsToldApartByItsHeaderNotByThePath() {
+        LoginPage jenkins = new LoginPage(Kind.KNOWN_PATH, "Jenkins", "/login");
+        assertEquals(Optional.of(jenkins), withHeaders("/login", 200, java.util.Map.of("X-Jenkins", "2.440.1")));
+        assertEquals(Optional.of(jenkins), withHeaders("/LOGIN", 200, java.util.Map.of("X-Jenkins", "2.440.1")));
+        assertEquals(Optional.empty(), withHeaders("/login", 200, java.util.Map.of()), "a plain /login is not Jenkins");
+        assertEquals(Optional.empty(), withHeaders("/login", 200, java.util.Map.of("Server", "Jenkins")));
+        assertEquals(Optional.empty(), withHeaders("/loginError", 200, java.util.Map.of("X-Jenkins", "2.440.1")));
+        assertEquals(Optional.empty(), withHeaders("/login", 404, java.util.Map.of("X-Jenkins", "2.440.1")));
+        assertEquals("jenkins", jenkins.code());
+        assertEquals(Optional.of(jenkins), LoginPage.restore("KNOWN_PATH", "Jenkins", "/login"));
+        assertEquals(Optional.of(jenkins), LoginPage.exported("jenkins", "/login", false));
+        assertEquals(Optional.empty(), LoginPage.exported("jenkins", "/", false));
+        assertEquals(Optional.empty(), LoginPage.exported("jenkins", "/login/x", false));
+    }
+
+    @Test
+    void aPlainLoginPathStaysAPasswordFormWithoutTheJenkinsHeader() {
+        assertEquals(Optional.of(new LoginPage(Kind.PASSWORD_FORM, "Password form", "/login")), detect("/login", 200, null, true));
+    }
+
+    static final java.util.Map<String, String[]> FEDERATED = java.util.Map.of(
+            "entra_id", new String[] {"Microsoft Entra ID sign-in", "https://login.microsoftonline.com/common/oauth2/authorize?x=1"},
+            "okta", new String[] {"Okta sign-in", "https://acme.okta.com/app/x/sso/saml"},
+            "google", new String[] {"Google sign-in", "https://accounts.google.com/o/saml2/idp?idpid=x"});
+
+    Optional<LoginPage> redirect(String path, int status, String location) {
+        return LoginPage.detect(path, status, name -> name.equals("Location") ? location : null, () -> false);
+    }
+
+    @Test
+    void aRedirectToAKnownProviderIsAFederatedSignIn() {
+        for (var e : FEDERATED.entrySet()) {
+            LoginPage page = new LoginPage(Kind.FEDERATED, e.getValue()[0], "/portal/");
+            assertEquals(Optional.of(page), redirect("/portal/home/x", 302, e.getValue()[1]), e.getKey());
+            assertEquals(Optional.of(page), redirect("/portal/home/x", 307, e.getValue()[1].toUpperCase(java.util.Locale.ROOT)), e.getKey());
+            assertEquals(e.getKey(), page.code());
+            assertEquals(Optional.of(page), LoginPage.restore("FEDERATED", e.getValue()[0], "/portal/"), "restore " + e.getKey());
+            assertEquals(Optional.of(page), LoginPage.exported(e.getKey(), "/portal/", false), "exported " + e.getKey());
+            assertEquals(Optional.of(page), LoginPage.exported(e.getValue()[0], "/portal/", true));
+            assertEquals(Optional.empty(), redirect("/portal/", 200, e.getValue()[1]), "only a redirect");
+            assertEquals(Optional.empty(), redirect("/portal/", 404, e.getValue()[1]));
+        }
+        assertEquals(Optional.of(new LoginPage(Kind.FEDERATED, "Okta sign-in", "/")),
+                redirect("/", 302, "//dev-1.okta.com/login"));
+        assertEquals("Okta sign-in", redirect("/", 301, "https://a.b.okta.com:443/x").orElseThrow().label());
+        assertEquals("Okta sign-in", redirect("/", 302, "HTTPS://ACME.OKTA.COM/x").orElseThrow().label());
+        assertEquals("Google sign-in", redirect("/", 302, "https://accounts.google.com").orElseThrow().label());
+        assertEquals("Google sign-in", redirect("/", 302, "https://accounts.google.com?x=1").orElseThrow().label());
+    }
+
+    @Test
+    void lookAlikeProviderHostsAreNotFederated() {
+        for (String location : new String[] {"https://okta.com.evil.org/x", "https://acme.okta.com.evil.org/x",
+                "https://evil-login.microsoftonline.com.attacker.net/x", "https://evil-login.microsoftonline.com/x",
+                "https://login.microsoftonline.com.example.org/x", "https://notaccounts.google.com/x",
+                "https://accounts.google.com.example.org/x", "https://okta.com/x", "https://evilokta.com/x",
+                "https://x.evilokta.com/x", "https://login.microsoftonline.com@example.org/x",
+                "https://example.org/login.microsoftonline.com", "https://example.org/?u=https://acme.okta.com/",
+                "https://example.org#@acme.okta.com", "https://example.org\\@acme.okta.com/x", "ftp://acme.okta.com/x",
+                "/relative/okta.com", "login.microsoftonline.com", "", "https:///acme.okta.com", "https://acme.okta.com\n.example.org/"}) {
+            assertEquals(Optional.empty(), redirect("/", 302, location), location);
+        }
+        assertEquals(Optional.empty(), redirect("/", 302, null));
+        assertEquals("Okta sign-in", redirect("/", 302, "https://user:pw@acme.okta.com/x").orElseThrow().label(),
+                "user info is not the host");
+    }
+
+    @Test
+    void theFederatedPageKeepsOnlyOurOwnPathAndNeverTheProviderAddress() {
+        LoginPage page = redirect("/portal/reset/token-123", 302, "https://acme.okta.com/app/x?SAMLRequest=abc").orElseThrow();
+        assertEquals("/portal/", page.path());
+        assertTrue(page.label().indexOf("acme") < 0 && page.path().indexOf("okta") < 0);
+        assertEquals("/", redirect("/%41/x", 302, "https://acme.okta.com/").orElseThrow().path());
+    }
+
+    @Test
+    void aKnownProductPathBeatsAFederatedRedirectAndRanksAboveAPasswordForm() {
+        assertEquals("Outlook on the web", redirect("/owa/", 302, "https://login.microsoftonline.com/x").orElseThrow().label());
+        LoginPage federated = new LoginPage(Kind.FEDERATED, "Okta sign-in", "/");
+        assertTrue(federated.betterThan(new LoginPage(Kind.HTTP_AUTH, "NTLM sign-in", "/")));
+        assertTrue(federated.betterThan(new LoginPage(Kind.PASSWORD_FORM, "Password form", "/")));
+        assertTrue(new LoginPage(Kind.KNOWN_PATH, "FortiGate SSL VPN", "/").betterThan(federated));
     }
 }

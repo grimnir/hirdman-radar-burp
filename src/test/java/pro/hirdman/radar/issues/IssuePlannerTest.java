@@ -1,6 +1,7 @@
 package pro.hirdman.radar.issues;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Instant;
@@ -60,6 +61,19 @@ class IssuePlannerTest {
         assertEquals(List.of(P + LOGIN), plan(row(HostStatus.CHECKED, f(STEALER, "low")).withLogin(page)).stream()
                 .map(IssueSpec::name).filter(n -> n.endsWith(LOGIN)).toList());
         assertTrue(plan(row(HostStatus.CLEAN).withLogin(page)).isEmpty());
+    }
+
+    @Test
+    void aFederatedSignInSaysSoInTheIssue() {
+        LoginPage page = new LoginPage(LoginPage.Kind.FEDERATED, "Okta sign-in", "/portal/");
+        String detail = IssuePlanner.planLogin(row(HostStatus.CHECKED, f(STEALER, "high")).withLogin(page), true, DEFAULTS, Set.of())
+                .get(0).detail();
+        assertTrue(detail.contains("<b>Okta sign-in</b> at <b>/portal/</b>."), detail);
+        assertTrue(detail.contains("This sign-in is federated: the page hands the user over to a shared company login, "
+                + "so leaked work accounts may open more than this host."), detail);
+        LoginPage plain = new LoginPage(LoginPage.Kind.PASSWORD_FORM, "Password form", "/login");
+        assertFalse(IssuePlanner.planLogin(row(HostStatus.CHECKED, f(STEALER, "high")).withLogin(plain), true, DEFAULTS, Set.of())
+                .get(0).detail().contains("federated"));
     }
 
     @Test

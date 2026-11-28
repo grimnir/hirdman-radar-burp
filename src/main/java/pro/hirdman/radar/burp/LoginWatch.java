@@ -56,7 +56,7 @@ public final class LoginWatch implements Consumer<HttpResponseReceived> {
             return;
         }
         int status = response.statusCode();
-        LoginPage.detect(request.pathWithoutQuery(), status, status == 401 ? response.headerValue("WWW-Authenticate") : null,
+        LoginPage.detect(request.pathWithoutQuery(), status, response::headerValue,
                         () -> known == null && budgetLeft(row.get().host()) && html(response) && readable(response)
                                 && withinBudget(row.get().host()) && passwordField(response))
                 .ifPresent(p -> store.noteLogin(host, p));

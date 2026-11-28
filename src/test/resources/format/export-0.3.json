@@ -109,7 +109,10 @@
       "personal_accounts": 4,
       "db_records": 9,
       "latest_breach": "2023-11-02",
-      "login_page": null,
+      "login_page": {
+        "type": "okta",
+        "path": "/portal/"
+      },
       "breach_sources": [
         {
           "name": "Stealer Logs",

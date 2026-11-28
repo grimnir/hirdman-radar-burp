@@ -162,7 +162,7 @@ public final class BurpOrganizer {
             return false;
         }
         int status = response.statusCode();
-        return LoginPage.detect(request.pathWithoutQuery(), status, status == 401 ? response.headerValue("WWW-Authenticate") : null,
+        return LoginPage.detect(request.pathWithoutQuery(), status, response::headerValue,
                 () -> html(response) && LoginWatch.passwordField(response)).filter(login::equals).isPresent();
     }
 

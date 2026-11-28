@@ -56,6 +56,28 @@ class ResultsJsonTest {
     }
 
     @Test
+    void everyLoginLabelIsSavedAndRestoredInTheProjectFormat() {
+        List<String> errors = new ArrayList<>();
+        ResultStore s = new ResultStore();
+        java.util.Map<String, LoginPage> pages = new java.util.LinkedHashMap<>();
+        int i = 0;
+        java.util.Map<String, String> paths = new java.util.LinkedHashMap<>();
+        LoginPageTest.PRODUCTS.forEach((code, p) -> paths.put(code, p[1]));
+        LoginPageTest.FEDERATED.keySet().forEach(code -> paths.put(code, "/portal/"));
+        paths.put("jenkins", "/login");
+        for (var e : paths.entrySet()) {
+            String host = "h" + i++ + ".example.com";
+            s.found("example.com", List.of(host));
+            LoginPage page = LoginPage.exported(e.getKey(), e.getValue(), false).orElseThrow();
+            s.noteLogin(host, page);
+            pages.put(host, page);
+        }
+        ResultStore back = ResultsJson.read(ResultsJson.write(s), errors::add);
+        pages.forEach((host, page) -> assertEquals(page, back.host(host).orElseThrow().login(), page.label()));
+        assertTrue(errors.isEmpty(), errors.toString());
+    }
+
+    @Test
     void emptyOrMissingLoadsEmptyQuietly() {
         List<String> errors = new ArrayList<>();
         assertTrue(ResultsJson.read(null, errors::add).all().isEmpty());

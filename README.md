@@ -84,7 +84,7 @@ The search runs on the HIRDMAN server, and Burp gets the finished list.
 | Message editor | Requests to a host from the plugin's table get a read-only *Hirdman Radar* tab with that host's counts |
 | *Check in-scope hosts* | Sends the in-scope hosts from the site map for a check, after you confirm |
 | Site map | Discovered subdomains that are in scope appear there as unrequested items (you can turn this off in the settings), and you can add any selected rows by hand |
-| Login pages | A form with a password field, HTTP authentication and known paths (FortiGate, Cisco, Ivanti and GlobalProtect VPN gateways, Citrix Gateway, plus Outlook on the web, AD FS and Keycloak) are marked from responses Burp has already received. The plugin itself never contacts the hosts. *Send login page to Organizer* sends the item Burp stored for such a page to Organizer with a note of the host's counts |
+| Login pages | A form with a password field, HTTP authentication and known paths (FortiGate, Cisco, Ivanti and GlobalProtect VPN gateways, Citrix Gateway, SonicWall, Check Point, plus Outlook on the web, AD FS, Keycloak, GitLab, Jira, Confluence, Jenkins, Sophos, VMware Horizon and Zimbra) and redirects to Microsoft Entra ID, Okta or Google sign-in are marked from responses Burp has already received. The plugin itself never contacts the hosts. *Send login page to Organizer* sends the item Burp stored for such a page to Organizer with a note of the host's counts |
 | Burp project | Results (numbers only) are saved in the project and stay visible after a restart, offline too |
 
 ## What leaves Burp

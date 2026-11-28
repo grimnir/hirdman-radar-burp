@@ -84,7 +84,7 @@ API-ключ не нужны. В списке расширений Burp он н�
 | Редактор сообщений | Для хоста из таблицы плагина у запроса появляется вкладка *Hirdman Radar* с его счётчиками, только для чтения |
 | *Check in-scope hosts* | Отправляет на проверку хосты из site map, которые входят в scope, после подтверждения |
 | Site map | Найденные поддомены из scope попадают туда незапрошенными узлами (выключается в настройках), любые выбранные строки можно добавить вручную |
-| Страницы входа | Форма с полем пароля, HTTP-аутентификация и известные пути (VPN-шлюзы FortiGate, Cisco, Ivanti, GlobalProtect, Citrix Gateway, а также Outlook on the web, AD FS, Keycloak) отмечаются по ответам, которые Burp уже получил. Сам плагин к хостам не обращается. *Send login page to Organizer* отправляет в Organizer сохранённый Burp запрос такой страницы с заметкой о счётчиках хоста |
+| Страницы входа | Форма с полем пароля, HTTP-аутентификация и известные пути (VPN-шлюзы FortiGate, Cisco, Ivanti, GlobalProtect, Citrix Gateway, SonicWall, Check Point, а также Outlook on the web, AD FS, Keycloak, GitLab, Jira, Confluence, Jenkins, Sophos, VMware Horizon, Zimbra) и редиректы на вход Microsoft Entra ID, Okta или Google отмечаются по ответам, которые Burp уже получил. Сам плагин к хостам не обращается. *Send login page to Organizer* отправляет в Organizer сохранённый Burp запрос такой страницы с заметкой о счётчиках хоста |
 | Проект Burp | Результаты (только числа) хранятся в проекте и видны после перезапуска, в том числе без сети |
 
 ## Что уходит из Burp

@@ -9,6 +9,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
+import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
@@ -16,14 +17,24 @@ import org.jspecify.annotations.Nullable;
 /** A login page seen in Burp's traffic on a host. Labels come from a fixed list, so saved data cannot bring in its own text. */
 public record LoginPage(Kind kind, String label, String path) {
 
-    /** Weakest first: a known product path says more than an HTTP 401, which says more than a password field. */
+    /**
+     * Weakest first: a known product path says more than a redirect to a shared sign-in, which says more than an HTTP 401,
+     * which says more than a password field.
+     */
     public enum Kind {
-        PASSWORD_FORM, HTTP_AUTH, KNOWN_PATH
+        PASSWORD_FORM, HTTP_AUTH, FEDERATED, KNOWN_PATH
     }
 
     /** A first path segment kept as it is; anything else, encoded tokens and bidi controls included, becomes "/". */
     private static final Pattern SEGMENT = Pattern.compile("/[A-Za-z0-9._~-]{1,64}(?:/|(?=;)|\\z)");
     static final String PASSWORD_FORM = "Password form";
+    /** Jenkins shares /login with others, so the X-Jenkins response header decides, not the path. */
+    private static final String JENKINS = "Jenkins";
+    private static final String JENKINS_PATH = "/login";
+    private static final String ENTRA = "Microsoft Entra ID sign-in";
+    private static final String OKTA = "Okta sign-in";
+    private static final String GOOGLE = "Google sign-in";
+    private static final Set<String> FEDERATED = Set.of(ENTRA, OKTA, GOOGLE);
     /** Lower-case path prefixes of common SSO, VPN and mail sign-in pages; a prefix ending in "/" also matches without it. */
     private static final Map<String, String> PATHS = new LinkedHashMap<>();
     private static final Map<String, String> SCHEMES = Map.of("basic", "HTTP Basic sign-in", "ntlm", "NTLM sign-in",
@@ -38,7 +49,11 @@ public record LoginPage(Kind kind, String label, String path) {
             Map.entry("Ivanti Connect Secure VPN", "ivanti_vpn"), Map.entry("Palo Alto GlobalProtect VPN", "globalprotect"),
             Map.entry("Citrix Gateway", "citrix_gateway"), Map.entry("F5 BIG-IP APM", "f5_apm"),
             Map.entry("Keycloak sign-in", "keycloak"), Map.entry("Remote Desktop Web Access", "rdweb"),
-            Map.entry("WordPress login", "wordpress"), Map.entry("CAS sign-in", "cas"));
+            Map.entry("WordPress login", "wordpress"), Map.entry("CAS sign-in", "cas"), Map.entry("GitLab", "gitlab"),
+            Map.entry("Jira", "jira"), Map.entry("Confluence", "confluence"), Map.entry("SonicWall SSL VPN", "sonicwall_vpn"),
+            Map.entry("Sophos", "sophos"), Map.entry("Check Point", "checkpoint_vpn"), Map.entry("VMware Horizon", "vmware_horizon"),
+            Map.entry("Zimbra", "zimbra"), Map.entry(JENKINS, "jenkins"), Map.entry(ENTRA, "entra_id"), Map.entry(OKTA, "okta"),
+            Map.entry(GOOGLE, "google"));
     private static final Map<String, String> BY_CODE = new HashMap<>();
 
     static {
@@ -56,7 +71,17 @@ public record LoginPage(Kind kind, String label, String path) {
         PATHS.put("/rdweb/", "Remote Desktop Web Access");
         PATHS.put("/wp-login.php", "WordPress login");
         PATHS.put("/cas/login", "CAS sign-in");
+        PATHS.put("/users/sign_in", "GitLab");
+        PATHS.put("/login.jsp", "Jira");
+        PATHS.put("/login.action", "Confluence");
+        PATHS.put("/cgi-bin/welcome", "SonicWall SSL VPN");
+        PATHS.put("/userportal/", "Sophos");
+        PATHS.put("/sslvpn/login/", "Check Point");
+        PATHS.put("/portal/webclient/", "VMware Horizon");
+        PATHS.put("/zimbra/", "Zimbra");
         LABELS.addAll(PATHS.values());
+        LABELS.add(JENKINS);
+        LABELS.addAll(FEDERATED);
         LABELS.addAll(SCHEMES.values());
         LABELS.add(PASSWORD_FORM);
         CODES.forEach((label, code) -> BY_CODE.put(code, label));
@@ -87,11 +112,12 @@ public record LoginPage(Kind kind, String label, String path) {
     }
 
     /**
-     * The strongest sign in one response, or empty. {@code passwordField} reads the body, so it runs last and only for a
-     * 200 that nothing cheaper matched. Only the start of the path is kept: deeper segments often carry reset or session
-     * tokens, and the path ends up in issues and exports.
+     * The strongest sign in one response, or empty. {@code header} gives a response header by name, null when absent, and
+     * is asked only for the headers a rule needs. {@code passwordField} reads the body, so it runs last and only for a
+     * 200 that nothing cheaper matched. Only the start of our own path is kept: deeper segments often carry reset or
+     * session tokens, and the path ends up in issues and exports. A redirect's target is never kept.
      */
-    public static Optional<LoginPage> detect(@Nullable String path, int status, @Nullable String wwwAuthenticate,
+    public static Optional<LoginPage> detect(@Nullable String path, int status, Function<String, @Nullable String> header,
             BooleanSupplier passwordField) {
         String p = path == null || path.isEmpty() ? "/" : path;
         if (status < 400 || status == 401) {
@@ -99,17 +125,77 @@ public record LoginPage(Kind kind, String label, String path) {
             if (prefix != null) {
                 return Optional.of(new LoginPage(Kind.KNOWN_PATH, Objects.requireNonNull(PATHS.get(prefix)), prefix));
             }
+            if (isJenkinsPath(p) && header.apply("X-Jenkins") != null) {
+                return Optional.of(new LoginPage(Kind.KNOWN_PATH, JENKINS, JENKINS_PATH));
+            }
         }
-        if (status == 401 && wwwAuthenticate != null) {
-            String label = SCHEMES.get(wwwAuthenticate.strip().split("[\\s,]", 2)[0].toLowerCase(Locale.ROOT));
+        if (status == 401) {
+            String wwwAuthenticate = header.apply("WWW-Authenticate");
+            String label = wwwAuthenticate == null ? null
+                    : SCHEMES.get(wwwAuthenticate.strip().split("[\\s,]", 2)[0].toLowerCase(Locale.ROOT));
             if (label != null) {
                 return Optional.of(new LoginPage(Kind.HTTP_AUTH, label, firstSegment(p)));
+            }
+        }
+        if (status >= 300 && status < 400) {
+            String location = header.apply("Location");
+            String label = location == null ? null : federatedLabel(location);
+            if (label != null) {
+                return Optional.of(new LoginPage(Kind.FEDERATED, label, firstSegment(p)));
             }
         }
         if (status == 200 && passwordField.getAsBoolean()) {
             return Optional.of(new LoginPage(Kind.PASSWORD_FORM, PASSWORD_FORM, firstSegment(p)));
         }
         return Optional.empty();
+    }
+
+    /** "/login" and what is under it, ignoring case; not "/loginError". */
+    private static boolean isJenkinsPath(String path) {
+        String lower = path.toLowerCase(Locale.ROOT);
+        return lower.equals(JENKINS_PATH) || lower.startsWith(JENKINS_PATH + "/");
+    }
+
+    /** The sign-in a redirect target belongs to, by whole host labels, or null. Only http and https targets count. */
+    private static @Nullable String federatedLabel(String location) {
+        String host = redirectHost(location.strip());
+        if (host == null) {
+            return null;
+        }
+        if (host.equals("login.microsoftonline.com")) {
+            return ENTRA;
+        }
+        if (host.equals("accounts.google.com")) {
+            return GOOGLE;
+        }
+        return host.endsWith(".okta.com") ? OKTA : null;
+    }
+
+    /** The lower-case host of an absolute or scheme-relative http(s) URL, or null for anything else or any odd character. */
+    private static @Nullable String redirectHost(String url) {
+        String lower = url.toLowerCase(Locale.ROOT);
+        int start = lower.startsWith("https://") ? 8 : lower.startsWith("http://") ? 7 : lower.startsWith("//") ? 2 : -1;
+        if (start < 0) {
+            return null;
+        }
+        int end = start;
+        while (end < lower.length() && "/\\?#".indexOf(lower.charAt(end)) < 0) {
+            end++;
+        }
+        String authority = lower.substring(start, end);
+        // What comes before the last "@" is user info, not the host.
+        authority = authority.substring(authority.lastIndexOf('@') + 1);
+        int colon = authority.indexOf(':');
+        if (colon >= 0) {
+            String port = authority.substring(colon + 1);
+            if (port.length() > 5 || !port.chars().allMatch(c -> c >= '0' && c <= '9')) {
+                return null;
+            }
+            authority = authority.substring(0, colon);
+        }
+        String host = authority.endsWith(".") ? authority.substring(0, authority.length() - 1) : authority;
+        return !host.isEmpty() && host.chars().allMatch(c -> (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '-')
+                ? host : null;
     }
 
     /** The listed prefix the path starts with, ignoring case, or null. */
@@ -145,7 +231,11 @@ public record LoginPage(Kind kind, String label, String path) {
         if (SCHEMES.containsValue(label)) {
             return restore(Kind.HTTP_AUTH.name(), label, path);
         }
-        return label.equals(PATHS.get(path)) ? restore(Kind.KNOWN_PATH.name(), label, path) : Optional.empty();
+        if (FEDERATED.contains(label)) {
+            return restore(Kind.FEDERATED.name(), label, path);
+        }
+        boolean known = label.equals(PATHS.get(path)) || (JENKINS.equals(label) && JENKINS_PATH.equals(path));
+        return known ? restore(Kind.KNOWN_PATH.name(), label, path) : Optional.empty();
     }
 
     /** A saved login page, or empty when anything in it is not what the plugin itself writes. */
@@ -162,7 +252,8 @@ public record LoginPage(Kind kind, String label, String path) {
         if (!LABELS.contains(label)) {
             return Optional.empty();
         }
-        String kept = k == Kind.KNOWN_PATH ? knownPrefix(path) : firstSegment(path);
+        String kept = k != Kind.KNOWN_PATH ? firstSegment(path)
+                : JENKINS.equals(label) ? JENKINS_PATH : knownPrefix(path);
         return path.equals(kept) ? Optional.of(new LoginPage(k, label, path)) : Optional.empty();
     }
 }
