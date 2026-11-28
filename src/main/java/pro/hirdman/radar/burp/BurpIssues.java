@@ -60,6 +60,13 @@ public final class BurpIssues {
     private final Map<String, Ask> pending = new LinkedHashMap<>();
     private boolean drainQueued;
     private boolean closed;
+    /** Guarded by this: counts {@link #reportAgain} clears; a walk begun before one does not feed the shared sets. */
+    private long generation;
+    /**
+     * Held while batches and the row menu create issues, so the menu's clear never meets a batch between its claim and
+     * Burp's add. The scan check does not take it.
+     */
+    private final Object createLock = new Object();
 
     /** Gathered rows wait on the shared {@code timer}, which hands each batch to {@code burpThread}. */
     public BurpIssues(MontoyaApi api, Supplier<IssueOptions> options, Executor burpThread, ScheduledExecutorService timer) {
@@ -152,14 +159,23 @@ public final class BurpIssues {
 
     /** The row menu's action: goes by what Burp has now, so issues deleted there are created again. */
     public int reportAgain(List<HostResult> rows) {
-        synchronized (this) {
-            reported.clear();
-            looked.clear();
+        synchronized (createLock) {
+            synchronized (this) {
+                reported.clear();
+                looked.clear();
+                generation++;
+            }
+            return reportAll(rows);
         }
-        return reportAll(rows);
     }
 
     private int create(List<Ask> asks, IssueOptions o) {
+        synchronized (createLock) {
+            return createNow(asks, o);
+        }
+    }
+
+    private int createNow(List<Ask> asks, IssueOptions o) {
         int added = 0;
         for (Missing m : missing(asks, o)) {
             for (IssueSpec s : m.specs()) {
@@ -236,13 +252,20 @@ public final class BurpIssues {
                 api.logging().logToError("Hirdman Radar: issues for " + r.host() + " could not be created", e);
             }
         }
+        Set<String> walked = new HashSet<>();
         if (!roots.isEmpty()) {
             try {
-                List<String> keys = new ArrayList<>();
-                existing.apply(roots).forEach(i -> key(i).ifPresent(keys::add));
+                long before;
                 synchronized (this) {
-                    reported.addAll(keys);
-                    looked.addAll(roots);
+                    before = generation;
+                }
+                existing.apply(roots).forEach(i -> key(i).ifPresent(walked::add));
+                synchronized (this) {
+                    // After a clear, what this walk saw holds for this call only: the row menu walks again itself.
+                    if (before == generation) {
+                        reported.addAll(walked);
+                        looked.addAll(roots);
+                    }
                 }
             } catch (RuntimeException e) {
                 List<Missing> unread = planned.stream().filter(m -> roots.contains(IssuePlanner.baseUrl(m.row().host()))).toList();
@@ -251,7 +274,8 @@ public final class BurpIssues {
                 planned.removeAll(unread);
             }
         }
-        return planned.stream().map(m -> new Missing(m.row(), m.specs().stream().filter(s -> !reported.contains(s.key())).toList()))
+        return planned.stream().map(m -> new Missing(m.row(), m.specs().stream()
+                        .filter(s -> !reported.contains(s.key()) && !walked.contains(s.key())).toList()))
                 .filter(m -> !m.specs().isEmpty()).toList();
     }
 

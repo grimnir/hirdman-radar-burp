@@ -33,8 +33,8 @@ class BurpIssuesTest {
     static final String P = "Hirdman Radar: ";
 
     final List<String> calls = new CopyOnWriteArrayList<>();
-    final List<String> added = new ArrayList<>();
-    final List<String> existing = new ArrayList<>();
+    final List<String> added = new CopyOnWriteArrayList<>();
+    final List<String> existing = new CopyOnWriteArrayList<>();
     final List<AuditIssue> others = new ArrayList<>();
     final List<String> errors = new CopyOnWriteArrayList<>();
     final List<Throwable> causes = new CopyOnWriteArrayList<>();
@@ -54,7 +54,11 @@ class BurpIssuesTest {
                 if (name.equals(refused)) {
                     throw new IllegalStateException("Burp says no");
                 }
+                duringAdd.run();
                 added.add(name);
+                if (addsShowInBurp) {
+                    existing.add(name);
+                }
                 return null;
             }
             return Fakes.DEFAULT;
@@ -72,12 +76,13 @@ class BurpIssuesTest {
             return options;
         }, roots -> {
             calls.add("existing " + String.join(" ", new java.util.TreeSet<>(roots)));
-            duringWalk.run();
             if (lookupFails) {
                 throw new IllegalStateException("lookup failed");
             }
+            // What Burp has when the walk starts.
             List<AuditIssue> all = new ArrayList<>(others);
             existing.forEach(n -> all.add(issue(n, "https://vpn.example.com/")));
+            duringWalk.run();
             return all;
         }, spec -> issue(spec.name()), (task, delay) -> {
             delays.add(delay);
@@ -86,7 +91,70 @@ class BurpIssuesTest {
     }
 
     final java.util.concurrent.atomic.AtomicInteger optionReads = new java.util.concurrent.atomic.AtomicInteger();
-    Runnable duringWalk = () -> { };
+    volatile Runnable duringWalk = () -> { };
+    volatile Runnable duringAdd = () -> { };
+    /** An issue added through the site map is in Burp's list from then on. */
+    boolean addsShowInBurp;
+
+    /** Blocks until {@code release} opens, after opening {@code reached}. */
+    static Runnable stopAt(java.util.concurrent.CountDownLatch reached, java.util.concurrent.CountDownLatch release) {
+        return () -> {
+            reached.countDown();
+            try {
+                release.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        };
+    }
+
+    @Test
+    void creatingAgainWaitsForABatchThatIsAddingTheSameIssue() throws Exception {
+        // The row menu runs on its own thread: clearing what this session knows while a batch adds an issue made it twice.
+        addsShowInBurp = true;
+        BurpIssues b = issues();
+        java.util.concurrent.CountDownLatch adding = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        duringAdd = stopAt(adding, release);
+        Thread batch = new Thread(() -> b.report(row(HostStatus.CHECKED, STEALER)));
+        batch.start();
+        assertTrue(adding.await(5, java.util.concurrent.TimeUnit.SECONDS));
+        duringAdd = () -> { };
+        Thread menu = new Thread(() -> b.reportAgain(List.of(row(HostStatus.CHECKED, STEALER))));
+        menu.start();
+        menu.join(300);
+        release.countDown();
+        batch.join();
+        menu.join();
+        assertEquals(List.of(P + STEALER), added);
+    }
+
+    @Test
+    void creatingAgainIgnoresAWalkThatStartedBeforeIt() throws Exception {
+        // A scan check's walk saw the issue before it was deleted in Burp; its late answer must not hide the issue asked for.
+        existing.add(P + STEALER);
+        BurpIssues b = issues();
+        java.util.concurrent.CountDownLatch scanWalking = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch scanRelease = new java.util.concurrent.CountDownLatch(1);
+        duringWalk = stopAt(scanWalking, scanRelease);
+        Thread scan = new Thread(() -> b.forScan(row(HostStatus.CHECKED, STEALER)));
+        scan.start();
+        assertTrue(scanWalking.await(5, java.util.concurrent.TimeUnit.SECONDS));
+        existing.clear();
+        java.util.concurrent.CountDownLatch menuWalking = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch menuRelease = new java.util.concurrent.CountDownLatch(1);
+        duringWalk = stopAt(menuWalking, menuRelease);
+        java.util.concurrent.atomic.AtomicInteger made = new java.util.concurrent.atomic.AtomicInteger(-1);
+        Thread menu = new Thread(() -> made.set(b.reportAgain(List.of(row(HostStatus.CHECKED, STEALER)))));
+        menu.start();
+        assertTrue(menuWalking.await(5, java.util.concurrent.TimeUnit.SECONDS));
+        scanRelease.countDown();
+        scan.join();
+        menuRelease.countDown();
+        menu.join();
+        assertEquals(1, made.get());
+        assertEquals(List.of(P + STEALER), added);
+    }
     java.util.concurrent.Executor burpThread = Runnable::run;
     final List<java.time.Duration> delays = new ArrayList<>();
     final List<Runnable> gathered = new ArrayList<>();
