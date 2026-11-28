@@ -63,6 +63,22 @@ class IssuePlannerTest {
     }
 
     @Test
+    void aLoginNotePlansOnlyTheLoginIssue() {
+        // A login page noted in traffic is news about the login only; the host's findings were planned at its check.
+        LoginPage page = new LoginPage(LoginPage.Kind.KNOWN_PATH, "FortiGate SSL VPN", "/remote/login");
+        HostResult r = row(HostStatus.CHECKED, f(STEALER, "high")).withLogin(page);
+        assertEquals(List.of(plan(r).get(1)), IssuePlanner.planLogin(r, true, DEFAULTS, Set.of()));
+        IssueOptions inScopeOnly = new IssueOptions(true, false, Risk.LOW, null);
+        assertEquals(List.of(), IssuePlanner.planLogin(r, false, inScopeOnly, Set.of()));
+        assertEquals(1, IssuePlanner.planLogin(r, true, inScopeOnly, Set.of()).size());
+        assertEquals(List.of(), IssuePlanner.planLogin(r, true, new IssueOptions(true, true, Risk.MEDIUM, null), Set.of()));
+        assertEquals(List.of(), IssuePlanner.planLogin(r, true, DEFAULTS,
+                Set.of(IssueSpec.key(P + LOGIN, "https://vpn.example.com/"))));
+        assertEquals(List.of(), IssuePlanner.planLogin(row(HostStatus.CHECKED, f(STEALER, "high")), true, DEFAULTS, Set.of()));
+        assertEquals(List.of(), IssuePlanner.planLogin(row(HostStatus.CLEAN).withLogin(page), true, DEFAULTS, Set.of()));
+    }
+
+    @Test
     void theLoginIssueCountsRecordsAndSkipsZeros() {
         LoginPage page = new LoginPage(LoginPage.Kind.PASSWORD_FORM, "Password form", "/login");
         HostResult all = new HostResult("vpn.example.com", "example.com", HostStatus.CHECKED, 5, 3, 2, 4, List.of(f(STEALER, "high")),

@@ -78,12 +78,26 @@ public final class IssuePlanner {
                     IssueHtml.clean(f.remediation(), server), baseUrl, severity(kind.risk()), "tentative",
                     IssueHtml.clean(f.background(), server)));
         }
-        LoginPage login = r.login();
-        if (login != null && Risk.LOW.compareTo(o.lowest()) >= 0 && !alreadyReported.contains(IssueSpec.key(PREFIX + LOGIN, baseUrl))) {
-            out.add(new IssueSpec(PREFIX + LOGIN, loginDetail(r, login) + sourcesLine(r) + checkedLine(r, o.site()),
-                    LOGIN_REMEDIATION, baseUrl, "low", "tentative", ""));
-        }
+        loginIssue(r, o, alreadyReported).ifPresent(out::add);
         return out;
+    }
+
+    /** Only the login page issue of {@link #plan}: a login page noted in traffic changes nothing else about the host. */
+    public static List<IssueSpec> planLogin(HostResult r, boolean inScope, IssueOptions o, Set<String> alreadyReported) {
+        if (r.status() != HostStatus.CHECKED || (!inScope && !o.includeOutOfScope())) {
+            return List.of();
+        }
+        return loginIssue(r, o, alreadyReported).map(List::of).orElse(List.of());
+    }
+
+    private static Optional<IssueSpec> loginIssue(HostResult r, IssueOptions o, Set<String> alreadyReported) {
+        LoginPage login = r.login();
+        String baseUrl = baseUrl(r.host());
+        if (login == null || Risk.LOW.compareTo(o.lowest()) < 0 || alreadyReported.contains(IssueSpec.key(PREFIX + LOGIN, baseUrl))) {
+            return Optional.empty();
+        }
+        return Optional.of(new IssueSpec(PREFIX + LOGIN, loginDetail(r, login) + sourcesLine(r) + checkedLine(r, o.site()),
+                LOGIN_REMEDIATION, baseUrl, "low", "tentative", ""));
     }
 
     /** Cautious on purpose: the page only looks like a login, and nobody checked whether a leaked password works. */
