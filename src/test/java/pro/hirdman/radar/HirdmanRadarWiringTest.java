@@ -373,9 +373,13 @@ class HirdmanRadarWiringTest {
     }
 
     @Test
-    void theMenuBarMenuComesAndGoesWithThePluginInEveryEdition() {
+    void theMenuBarMenuAndTheHotkeysComeAndGoWithThePluginInEveryEdition() {
         List<String> gone = new CopyOnWriteArrayList<>();
         answers.put("MenuBar.registerMenu", a -> registration("menu", gone));
+        answers.put("UserInterface.registerHotKeyHandler", a -> {
+            assertEquals(3, a.length, "the overload with a context and a named hotkey");
+            return registration("hotkey " + a[0] + " " + System.identityHashCode(a[1]), gone);
+        });
         List<Object> themed = new CopyOnWriteArrayList<>();
         answers.put("UserInterface.applyThemeToComponent", a -> {
             themed.add(a[0]);
@@ -385,10 +389,12 @@ class HirdmanRadarWiringTest {
         JMenu menu = (JMenu) registered("MenuBar.registerMenu");
         assertEquals("Hirdman Radar", menu.getText());
         assertTrue(themed.contains(menu), "the menu takes Burp's theme");
+        assertEquals(15, count("UserInterface.registerHotKeyHandler"), "three commands in five contexts");
         assertEquals(List.of(), gone);
         unload.extensionUnloaded();
         unload = null;
-        assertEquals(List.of("menu"), gone);
+        assertEquals(16, gone.size(), gone.toString());
+        assertTrue(gone.contains("menu"));
     }
 
     static final String CLAIM = "pro.hirdman.radar.project-1";

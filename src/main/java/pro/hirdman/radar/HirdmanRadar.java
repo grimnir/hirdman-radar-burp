@@ -33,6 +33,7 @@ import pro.hirdman.radar.burp.OwnRequests;
 import pro.hirdman.radar.burp.ProjectStore;
 import pro.hirdman.radar.burp.ProxyHighlight;
 import pro.hirdman.radar.burp.RadarEditor;
+import pro.hirdman.radar.burp.RadarHotKeys;
 import pro.hirdman.radar.burp.RadarMenu;
 import pro.hirdman.radar.burp.RadarMenuBar;
 import pro.hirdman.radar.burp.RadarPayloads;
@@ -171,8 +172,11 @@ public final class HirdmanRadar implements BurpExtension {
             tab.showSaving(project.savingFails());
         }));
         api.userInterface().registerSuiteTab("Hirdman Radar", tab);
-        api.userInterface().registerContextMenuItemsProvider(new RadarMenu(queue, tab, suiteFrame, projectSwitch::off,
-                tab::reveal, store::host, tab::sendToOrganizer));
+        RadarMenu radarMenu = new RadarMenu(queue, tab, suiteFrame, projectSwitch::off, tab::reveal, store::host,
+                tab::sendToOrganizer);
+        api.userInterface().registerContextMenuItemsProvider(radarMenu);
+        // The same actions on a hotkey or from Burp's command palette.
+        List<Registration> hotKeys = RadarHotKeys.register(api.userInterface(), radarMenu, suiteFrame, log::logToError);
         // Both editions: the main actions and the Private project switch, from any tool.
         Registration menuBar = Edt.call(() -> RadarMenuBar.register(api.userInterface(), new RadarMenuBar.Actions(
                 () -> RadarMenu.showTab(tab), tab::checkInScopeHosts, tab::importJson, api.userInterface()::openSettingsWindow),
@@ -215,7 +219,8 @@ public final class HirdmanRadar implements BurpExtension {
         api.extension().registerUnloadingHandler(() -> {
             long end = System.nanoTime() + UNLOAD_BUDGET.toNanos();
             // First: a load ending during unload must not start a job or the traffic check.
-            runAll(log::logToError, project::unloading, menuBar::deregister, traffic::close, () -> tab.close(left(end, TAB_WAIT)), siteMap::close,
+            runAll(log::logToError, project::unloading, menuBar::deregister, () -> hotKeys.forEach(Registration::deregister),
+                    traffic::close, () -> tab.close(left(end, TAB_WAIT)), siteMap::close,
                     () -> {
                         if (issues != null) {
                             issues.close();

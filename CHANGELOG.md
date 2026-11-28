@@ -57,6 +57,16 @@ All notable changes to this project are documented here. The format follows
   in-scope hosts...*, *Import JSON...*, *Settings...* and a *Private project*
   tick. The tick and the box at the bottom of the tab are the same switch:
   either one moves the other, and it is kept in the project as before.
+- Hotkeys on the requests selected in Proxy history, the site map, Organizer,
+  Intruder results or a message editor, also listed in Burp's command
+  palette (Ctrl+K): *Hirdman Radar: Check selected hosts for leaks*
+  (Ctrl+Alt+Shift+R), *Hirdman Radar: Show in Hirdman Radar tab*
+  (Ctrl+Alt+Shift+T) and *Hirdman Radar: Find and check domain of selected
+  host* (Ctrl+Alt+Shift+D, the domain of the first selected host). They ask
+  the same question before more than 50 hosts and send nothing in a Private
+  project. Burp notes a combination taken by something else in the
+  extension's Errors tab, and the command stays in the palette; Burp 2026.9
+  and later can change it in Settings > User interface > Hotkeys.
 
 ### Changed
 
