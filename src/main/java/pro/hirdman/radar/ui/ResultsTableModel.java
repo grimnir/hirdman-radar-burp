@@ -34,14 +34,19 @@ public final class ResultsTableModel extends AbstractTableModel {
     static final int CHANGE = 8;
     static final int LATEST = 9;
     static final int LOGIN = 10;
-    static final int STATUS = 11;
+    static final int BURP = 11;
+    static final int TRAFFIC = 12;
+    static final int STATUS = 13;
+    /** The columns of the copied CSV: those of earlier versions, without the two that come from Burp. */
+    private static final List<Integer> COPIED = List.of(HOST, RISK, SCOPE, TYPE, STEALER, WORK, PERSONAL, DB, CHANGE, LATEST, LOGIN,
+            STATUS);
     private static final DateTimeFormatter AT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneOffset.UTC);
     private static final List<String> COLUMNS = List.of("Host", "Risk", "Scope", "Type", "Infostealer", "Work", "Host logins", "DB records",
-            "Change", "Latest breach", "Login page", "Status");
+            "Change", "Latest breach", "Login page", "Burp issues", "Traffic", "Status");
     private static final Comparator<Row> ORDER = Comparator.comparing((Row r) -> r.result().risk()).reversed()
             .thenComparing(r -> r.result().host());
 
-    private record Row(HostResult result, boolean inScope, boolean seen) {
+    private record Row(HostResult result, boolean inScope, boolean seen, int burpIssues, @Nullable Boolean traffic) {
     }
 
     private final ResultStore store;
@@ -52,6 +57,9 @@ public final class ResultsTableModel extends AbstractTableModel {
     private String summary = "";
     private String cardLine = "";
     private long leaksOutOfScope;
+    private HostMarks marks = HostMarks.NONE;
+    /** The host count of the domain the marks were last told about. */
+    private int shownHosts = -1;
     private Optional<RestCheck> rest = Optional.empty();
     /** Burp's scope check is not free, and a refresh runs up to four times a second during a scan. */
     private final Map<String, Boolean> scopeCache = new HashMap<>();
@@ -66,8 +74,16 @@ public final class ResultsTableModel extends AbstractTableModel {
         return domain;
     }
 
+    /** What Burp knows about the hosts; the next refresh shows it. */
+    public void setMarks(HostMarks m) {
+        marks = m;
+        shownHosts = -1;
+        refresh();
+    }
+
     public void setDomain(@Nullable String d) {
         domain = d;
+        shownHosts = -1;
         scopeCache.clear();
         refresh();
     }
@@ -83,8 +99,14 @@ public final class ResultsTableModel extends AbstractTableModel {
 
     public void refresh() {
         List<HostResult> all = domain == null ? List.of() : store.domain(domain);
-        List<Row> scoped = all.stream().map(r -> new Row(r, inScope(r.host()), store.seenInResponses(r.host()))).toList();
-        List<Row> next = scoped.stream().filter(r -> filter.keeps(r.result(), r.inScope())).sorted(ORDER).toList();
+        if (domain != null && all.size() != shownHosts) {
+            shownHosts = all.size();
+            marks.shown(domain);
+        }
+        List<Row> scoped = all.stream().map(r -> new Row(r, inScope(r.host()), store.seenInResponses(r.host()),
+                marks.burpIssues(r.host()), marks.traffic(r.host()))).toList();
+        List<Row> next = scoped.stream().filter(r -> filter.keeps(r.result(), r.inScope(), r.burpIssues(), r.traffic()))
+                .sorted(ORDER).toList();
         leaksOutOfScope = scoped.stream().filter(r -> !r.inScope() && r.result().hasLeaks()).count();
         summary = summary(all);
         String d = domain;
@@ -161,7 +183,7 @@ public final class ResultsTableModel extends AbstractTableModel {
     public Class<?> getColumnClass(int column) {
         return switch (column) {
             case RISK -> Risk.class;
-            case HOST, SCOPE, TYPE, CHANGE, LATEST, LOGIN, STATUS -> String.class;
+            case HOST, SCOPE, TYPE, CHANGE, LATEST, LOGIN, STATUS, TRAFFIC -> String.class;
             default -> Object.class;
         };
     }
@@ -185,6 +207,8 @@ public final class ResultsTableModel extends AbstractTableModel {
             case LATEST -> Objects.toString(h.latestBreach(), "");
             case LOGIN -> h.login() == null ? "" : h.login().label();
             case STATUS -> r.seen() ? h.status().label() + " (seen in responses)" : h.status().label();
+            case BURP -> r.burpIssues() < 0 ? "" : r.burpIssues();
+            case TRAFFIC -> r.traffic() == null ? "" : r.traffic() ? "yes" : "no";
             default -> throw new IndexOutOfBoundsException(column);
         };
     }
@@ -197,10 +221,10 @@ public final class ResultsTableModel extends AbstractTableModel {
 
     /** CSV of the given model rows, column names first, quoted and defused as the CSV export does. */
     public String csv(int[] modelRows) {
-        StringBuilder b = new StringBuilder(String.join(",", COLUMNS)).append('\n');
+        StringBuilder b = new StringBuilder(COPIED.stream().map(COLUMNS::get).collect(Collectors.joining(","))).append('\n');
         for (int row : modelRows) {
-            for (int c = 0; c < COLUMNS.size(); c++) {
-                b.append(c == 0 ? "" : ",").append(ResultsExport.cell(text(row, c)));
+            for (int i = 0; i < COPIED.size(); i++) {
+                b.append(i == 0 ? "" : ",").append(ResultsExport.cell(text(row, COPIED.get(i))));
             }
             b.append('\n');
         }

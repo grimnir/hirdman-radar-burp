@@ -37,7 +37,7 @@ public final class ResultsTable extends JTable {
     private static final Comparator<Object> IMPORTANCE = Comparator.comparingInt(v -> TYPES.indexOf(String.valueOf(v)));
     /** Model columns that hold counts. */
     private static final Set<Integer> COUNT_COLUMNS = Set.of(ResultsTableModel.STEALER, ResultsTableModel.WORK,
-            ResultsTableModel.PERSONAL, ResultsTableModel.DB);
+            ResultsTableModel.PERSONAL, ResultsTableModel.DB, ResultsTableModel.BURP);
 
     /** Header tips by model column; Host needs none. */
     private static final List<String> HEADER_TIPS = Arrays.asList(null,
@@ -55,10 +55,14 @@ public final class ResultsTable extends JTable {
             "Newest known breach date among the 10 largest breach sources. Infostealer logs, database records and some"
                     + " sources have no date, so newer leaks may exist. Hover a cell for the sources.",
             "A login page seen in Burp traffic for this host.",
+            "Issues of Medium severity or higher that Burp holds for the host, not counting this plugin's own. Read from Burp"
+                    + " when the domain is shown, then kept up to date from the scanner. Not saved.",
+            "Whether Burp has traffic for the host: yes after a request passed Burp or the site map holds a response, no when"
+                    + " it holds none, blank until Burp was asked. Worked out here, not saved.",
             "Hover a cell for the time of the last check.");
     /** The widest usual value of each model column; Host is measured on its rows. */
     private static final List<String> SAMPLES = List.of("", "Medium", "out", "Remote access", "000,000", "000,000",
-            "000,000", "0,000,000", "Infostealer +000", "2024-03-21", "FortiGate SSL VPN", "Checked (nothing found)");
+            "000,000", "0,000,000", "Infostealer +000", "2024-03-21", "FortiGate SSL VPN", "000", "no", "Checked (nothing found)");
 
     /** Room for the sort arrow and the cell insets. */
     private static final int MARGIN = 24;
@@ -200,6 +204,17 @@ public final class ResultsTable extends JTable {
     @Override
     public TableCellRenderer getCellRenderer(int row, int column) {
         return renderer;
+    }
+
+    /** Community Edition has no Burp issues: the column is removed from the view, the model keeps it. */
+    public void hideBurpIssues() {
+        for (int c = 0; c < getColumnCount(); c++) {
+            TableColumn col = getColumnModel().getColumn(c);
+            if (col.getModelIndex() == ResultsTableModel.BURP) {
+                removeColumn(col);
+                return;
+            }
+        }
     }
 
     public int[] selectedModelRows() {

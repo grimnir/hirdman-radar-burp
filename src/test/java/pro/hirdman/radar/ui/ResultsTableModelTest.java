@@ -68,7 +68,7 @@ class ResultsTableModelTest {
             names.add(m.getColumnName(i));
         }
         assertEquals(List.of("Host", "Risk", "Scope", "Type", "Infostealer", "Work", "Host logins", "DB records", "Change", "Latest breach", "Login page",
-                "Status"), names);
+                "Burp issues", "Traffic", "Status"), names);
     }
 
     @Test
@@ -146,7 +146,7 @@ class ResultsTableModelTest {
     @Test
     void filterLabelsAreTheSpecOnes() {
         assertEquals(List.of("All", "With leaks", "Login page + leaks", "New since last check", "Not checked yet", "Check failed",
-                "In scope"),
+                "In scope", "Leaks + Burp findings", "Leaks, no traffic yet"),
                 List.of(ResultsFilter.values()).stream().map(ResultsFilter::toString).toList());
     }
 
@@ -375,5 +375,114 @@ class ResultsTableModelTest {
         assertEquals(Map.of("vpn." + D, "Remote access", "crm." + D, "Business", "dev." + D, "API/dev", "blog." + D, "Other",
                 "x." + D, ""), types);
         assertEquals("Type", m.getColumnName(ResultsTableModel.TYPE));
+    }
+
+    /** Marks from plain maps; a host that is not in a map is unknown. */
+    static final class Marks implements HostMarks {
+        final Map<String, Integer> burp = new HashMap<>();
+        final Map<String, Boolean> traffic = new HashMap<>();
+        final List<String> shown = new ArrayList<>();
+
+        @Override
+        public boolean hasBurpIssues() {
+            return true;
+        }
+
+        @Override
+        public int burpIssues(String host) {
+            return burp.getOrDefault(host, -1);
+        }
+
+        @Override
+        public Boolean traffic(String host) {
+            return traffic.get(host);
+        }
+
+        @Override
+        public void shown(String domain) {
+            shown.add(domain);
+        }
+    }
+
+    @Test
+    void burpIssuesAndTrafficShowWhenKnownAndStayBlankOtherwise() {
+        checked("a.example.com", 1, 0, 0, 0, 0, finding("high"));
+        checked("b.example.com", 1, 0, 0, 0, 0, finding("high"));
+        checked("c.example.com", 1, 0, 0, 0, 0, finding("high"));
+        Marks marks = new Marks();
+        marks.burp.put("a.example.com", 3);
+        marks.burp.put("b.example.com", 0);
+        marks.traffic.put("a.example.com", true);
+        marks.traffic.put("b.example.com", false);
+        ResultsTableModel m = model(h -> true);
+        m.setMarks(marks);
+        assertEquals(3, m.getValueAt(0, ResultsTableModel.BURP));
+        assertEquals(0, m.getValueAt(1, ResultsTableModel.BURP));
+        assertEquals("", m.getValueAt(2, ResultsTableModel.BURP));
+        assertEquals("yes", m.getValueAt(0, ResultsTableModel.TRAFFIC));
+        assertEquals("no", m.getValueAt(1, ResultsTableModel.TRAFFIC));
+        assertEquals("", m.getValueAt(2, ResultsTableModel.TRAFFIC));
+    }
+
+    @Test
+    void theLeaksAndBurpFindingsFilterNeedsBothAndTheLeaksNoTrafficFilterNeedsKnownNoTraffic() {
+        checked("a.example.com", 1, 0, 0, 0, 0, finding("high"));
+        checked("b.example.com", 1, 0, 0, 0, 0, finding("high"));
+        checked("c.example.com", 1, 0, 0, 0, 0, finding("high"));
+        checked("d.example.com", 0, 0, 0, 0, 0);
+        Marks marks = new Marks();
+        marks.burp.put("a.example.com", 2);
+        marks.burp.put("b.example.com", 0);
+        marks.burp.put("d.example.com", 5);
+        marks.traffic.put("a.example.com", true);
+        marks.traffic.put("b.example.com", false);
+        marks.traffic.put("d.example.com", false);
+        ResultsTableModel m = model(h -> true);
+        m.setMarks(marks);
+        m.setFilter(ResultsFilter.BURP_FINDINGS);
+        assertEquals(List.of("a.example.com"), hosts(m));
+        m.setFilter(ResultsFilter.NO_TRAFFIC);
+        assertEquals(List.of("b.example.com"), hosts(m));
+        marks.traffic.put("b.example.com", true);
+        m.refresh();
+        assertEquals(List.of(), hosts(m));
+    }
+
+    @Test
+    void withoutMarksNothingIsKnown() {
+        checked("a.example.com", 1, 0, 0, 0, 0, finding("high"));
+        ResultsTableModel m = model(h -> true);
+        assertEquals("", m.getValueAt(0, ResultsTableModel.BURP));
+        assertEquals("", m.getValueAt(0, ResultsTableModel.TRAFFIC));
+        m.setFilter(ResultsFilter.NO_TRAFFIC);
+        assertEquals(List.of(), hosts(m));
+    }
+
+    @Test
+    void theMarksAreToldWhichDomainIsShownAndWhenItGrows() {
+        checked("a.example.com", 1, 0, 0, 0, 0, finding("high"));
+        Marks marks = new Marks();
+        ResultsTableModel m = new ResultsTableModel(store, h -> true);
+        m.setMarks(marks);
+        m.setDomain(D);
+        m.refresh();
+        m.refresh();
+        assertEquals(List.of(D), marks.shown, "once for the domain, not on every refresh");
+        checked("b.example.com", 1, 0, 0, 0, 0, finding("high"));
+        m.refresh();
+        assertEquals(List.of(D, D), marks.shown, "new hosts are read too");
+        m.setDomain(D);
+        assertEquals(List.of(D, D, D), marks.shown);
+    }
+
+    @Test
+    void theCopiedCsvHasTheOriginalColumnsOnly() {
+        checked("a.example.com", 1, 0, 0, 0, 0, finding("high"));
+        Marks marks = new Marks();
+        marks.burp.put("a.example.com", 2);
+        ResultsTableModel m = model(h -> true);
+        m.setMarks(marks);
+        assertTrue(m.csv(new int[] {0}).startsWith("Host,Risk,Scope,Type,Infostealer,Work,Host logins,DB records,Change,Latest breach,"
+                + "Login page,Status\n"), m.csv(new int[] {0}));
     }
 }

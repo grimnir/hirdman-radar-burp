@@ -1,5 +1,6 @@
 package pro.hirdman.radar.ui;
 
+import org.jspecify.annotations.Nullable;
 import pro.hirdman.radar.model.HostResult;
 import pro.hirdman.radar.model.HostStatus;
 
@@ -11,7 +12,9 @@ public enum ResultsFilter {
     NEW_SINCE_LAST_CHECK("New since last check"),
     NOT_CHECKED_YET("Not checked yet"),
     FAILED("Check failed"),
-    IN_SCOPE("In scope");
+    IN_SCOPE("In scope"),
+    BURP_FINDINGS("Leaks + Burp findings"),
+    NO_TRAFFIC("Leaks, no traffic yet");
 
     private final String label;
 
@@ -19,7 +22,8 @@ public enum ResultsFilter {
         this.label = label;
     }
 
-    boolean keeps(HostResult r, boolean inScope) {
+    /** {@code burpIssues} is -1 and {@code traffic} null while not known; the filters that need them keep known hosts only. */
+    boolean keeps(HostResult r, boolean inScope, int burpIssues, @Nullable Boolean traffic) {
         return switch (this) {
             case ALL -> true;
             case WITH_LEAKS -> r.hasLeaks();
@@ -28,6 +32,8 @@ public enum ResultsFilter {
             case NOT_CHECKED_YET -> r.status() == HostStatus.FOUND;
             case FAILED -> r.status() == HostStatus.NOT_CHECKED;
             case IN_SCOPE -> inScope;
+            case BURP_FINDINGS -> r.hasLeaks() && burpIssues > 0;
+            case NO_TRAFFIC -> r.hasLeaks() && Boolean.FALSE.equals(traffic);
         };
     }
 

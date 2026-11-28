@@ -1529,4 +1529,41 @@ class RadarTabTest {
         assertTrue(queue.jobs().isEmpty());
         assertEquals(List.of(ServerLine.OFF_FOR_PROJECT.text()), said);
     }
+
+    @Test
+    void professionalShowsTheBurpIssuesColumnAndFilter() {
+        tab().setHostMarks(new ResultsTableModelTest.Marks());
+        assertEquals(14, tab().table.getColumnCount());
+        assertTrue(filterNames().contains("Leaks + Burp findings"));
+        assertTrue(filterNames().contains("Leaks, no traffic yet"));
+    }
+
+    @Test
+    void communityHidesTheBurpIssuesColumnAndFilterButKeepsTraffic() {
+        tab().setHostMarks(HostMarks.NONE);
+        assertEquals(13, tab().table.getColumnCount());
+        assertFalse(filterNames().contains("Leaks + Burp findings"));
+        assertTrue(filterNames().contains("Leaks, no traffic yet"));
+    }
+
+    @Test
+    void aNewMarkShowsOnTheNextFlush() {
+        checked("a.example.com", "high");
+        ResultsTableModelTest.Marks marks = new ResultsTableModelTest.Marks();
+        tab().setHostMarks(marks);
+        tab().flush();
+        assertEquals("", tab().model.getValueAt(0, ResultsTableModel.TRAFFIC));
+        marks.traffic.put("a.example.com", false);
+        tab().marksChanged();
+        tab().flush();
+        assertEquals("no", tab().model.getValueAt(0, ResultsTableModel.TRAFFIC));
+    }
+
+    private List<String> filterNames() {
+        List<String> names = new java.util.ArrayList<>();
+        for (int i = 0; i < tab().filterBox.getItemCount(); i++) {
+            names.add(tab().filterBox.getItemAt(i).toString());
+        }
+        return names;
+    }
 }

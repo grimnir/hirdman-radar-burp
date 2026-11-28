@@ -102,6 +102,18 @@ All notable changes to this project are documented here. The format follows
   same note as in Proxy history, for example "Hirdman Radar: High risk, 12
   infostealer records". Hosts not checked yet go in as before, and items that
   are already in the site map are never changed.
+- A *Burp issues* column (Burp Professional only) counts the issues of Medium
+  severity or higher that Burp holds for each host, not counting this plugin's
+  own, and the *Leaks + Burp findings* filter keeps the hosts that have both.
+  The counts are read once per shown domain, in one pass over Burp's issues,
+  and then follow new scanner findings. They are kept in memory only: nothing
+  is saved or exported. Community Edition does not show the column.
+- A *Traffic* column says whether Burp has traffic for a host, and the *Leaks,
+  no traffic yet* filter lists hosts with leaks that you have not touched yet.
+  After the saved results load, the plugin looks hosts with leaks up in the
+  site map one at a time, with a pause between them, and then marks a host when
+  a request for it passes Burp. Nothing is sent to any host, and the flag is
+  neither saved nor exported.
 
 ### Changed
 

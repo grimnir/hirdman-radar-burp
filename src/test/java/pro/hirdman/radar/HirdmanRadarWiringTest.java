@@ -214,6 +214,7 @@ class HirdmanRadarWiringTest {
         assertTrue(registered().containsAll(EVERY_EDITION), registered().toString());
         assertEquals(2, count("Scope.registerScopeChangeHandler"), "the tab's and the automatic issues'");
         assertEquals(1, count("Scanner.registerPassiveScanCheck"));
+        assertEquals(1, count("Scanner.registerAuditIssueHandler"), "the Burp issues column");
         Object[] check = registrations.stream().filter(r -> r[0].equals("Scanner.registerPassiveScanCheck")).findFirst().orElseThrow();
         assertEquals(ScanCheckType.PER_HOST, ((Object[]) check[1])[1]);
         assertEquals(3, count("Intruder.registerPayloadGeneratorProvider"));
@@ -437,6 +438,7 @@ class HirdmanRadarWiringTest {
             String warning = "Another copy of Hirdman Radar is loaded (/opt/burp/first.jar). Unload one in Extensions > Installed.";
             assertEquals(List.of(warning), errorEvents);
             assertEquals(0, count("Scanner.registerPassiveScanCheck"));
+            assertEquals(1, count("Scanner.registerAuditIssueHandler"), "it only counts, so it is not left to the first copy");
             assertEquals(1, count("Scope.registerScopeChangeHandler"), "only the tab's");
             // Everything else works: the tab, the menus, the editor tab and the handlers.
             assertTrue(registered().containsAll(EVERY_EDITION), registered().toString());

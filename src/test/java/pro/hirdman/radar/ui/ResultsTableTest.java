@@ -299,6 +299,10 @@ class ResultsTableTest {
                 "Newest known breach date among the 10 largest breach sources. Infostealer logs, database records and some"
                         + " sources have no date, so newer leaks may exist. Hover a cell for the sources.",
                 "A login page seen in Burp traffic for this host.",
+                "Issues of Medium severity or higher that Burp holds for the host, not counting this plugin's own. Read from Burp"
+                        + " when the domain is shown, then kept up to date from the scanner. Not saved.",
+                "Whether Burp has traffic for the host: yes after a request passed Burp or the site map holds a response, no when"
+                        + " it holds none, blank until Burp was asked. Worked out here, not saved.",
                 "Hover a cell for the time of the last check."), tips);
     }
 
@@ -329,5 +333,36 @@ class ResultsTableTest {
             assertTrue(t.getColumnModel().getColumn(c).getPreferredWidth() >= fm.stringWidth(t.getColumnName(c)) + 16,
                     t.getColumnName(c));
         }
+    }
+
+    @Test
+    void communityHidesTheBurpIssuesColumnOnly() {
+        assertEquals(14, table.getColumnCount());
+        table.hideBurpIssues();
+        assertEquals(13, table.getColumnCount());
+        List<String> names = new ArrayList<>();
+        for (int c = 0; c < table.getColumnCount(); c++) {
+            names.add(table.getColumnName(c));
+        }
+        assertTrue(names.contains("Traffic") && !names.contains("Burp issues"), names.toString());
+        assertEquals("Status", names.get(names.size() - 1));
+        assertEquals(14, model.getColumnCount());
+        checked("a.example.com", 0, 0, 0, 0, null);
+        show();
+        assertEquals("a.example.com", table.getValueAt(0, ResultsTableModel.HOST));
+    }
+
+    @Test
+    void burpIssuesSortAsCountsWithBlankLast() {
+        checked("a.example.com", 1, 0, 0, 0, "high");
+        checked("b.example.com", 1, 0, 0, 0, "high");
+        checked("c.example.com", 1, 0, 0, 0, "high");
+        ResultsTableModelTest.Marks marks = new ResultsTableModelTest.Marks();
+        marks.burp.put("a.example.com", 10);
+        marks.burp.put("b.example.com", 2);
+        model.setMarks(marks);
+        show();
+        table.getRowSorter().setSortKeys(List.of(new RowSorter.SortKey(ResultsTableModel.BURP, SortOrder.DESCENDING)));
+        assertEquals(List.of("a.example.com", "b.example.com", "c.example.com"), viewHosts());
     }
 }

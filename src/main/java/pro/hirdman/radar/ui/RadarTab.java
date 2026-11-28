@@ -1040,6 +1040,23 @@ public final class RadarTab extends JPanel {
         }
     }
 
+    /**
+     * What Burp knows about the hosts, set once after the tab is built, on the EDT. Without Burp issues (Community Edition)
+     * their column and filter are hidden.
+     */
+    public void setHostMarks(HostMarks marks) {
+        model.setMarks(marks);
+        if (!marks.hasBurpIssues()) {
+            table.hideBurpIssues();
+            filterBox.removeItem(ResultsFilter.BURP_FINDINGS);
+        }
+    }
+
+    /** A mark changed, on any thread: the table shows it on its next tick. */
+    public void marksChanged() {
+        rowUpdates.mark();
+    }
+
     /** Applies every change since the last flush; runs on the EDT. */
     void flush() {
         flushJobs();

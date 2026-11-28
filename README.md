@@ -72,13 +72,15 @@ The search runs on the HIRDMAN server, and Burp gets the finished list.
 | *Change* | How the counts moved since the host's previous check, for example `Infostealer +12`; *new* for a first check that found leaks. The tooltip shows the previous counts |
 | *Latest breach* | The newest known breach date among the 10 largest sources. Infostealer logs, database records and some sources have no date, so newer breaches are possible |
 | *Login page* | A login page seen in Burp's traffic |
+| *Burp issues* | Burp Professional only: issues of Medium severity or higher that Burp holds for the host, not counting this plugin's own. Worked out in memory, never saved or exported |
+| *Traffic* | *yes* when Burp has traffic for the host, *no* when its site map holds none, blank until Burp was asked. Worked out in memory, never saved or exported |
 | *Status* | The state of the check; the tooltip shows when it last ran |
 
 ## What the plugin adds to Burp
 
 | Where | What it does |
 |---|---|
-| *Hirdman Radar* tab | A field for the domain (a URL works too) and the *Find subdomains* and *Find and check* buttons. Jobs run in the background. Filters *With leaks*, *Login page + leaks*, *New since last check*, *Not checked yet*, *Check failed*, *In scope*. Export to JSON or CSV, import of a JSON export, and a Markdown summary for your report |
+| *Hirdman Radar* tab | A field for the domain (a URL works too) and the *Find subdomains* and *Find and check* buttons. Jobs run in the background. Filters *With leaks*, *Login page + leaks*, *New since last check*, *Not checked yet*, *Check failed*, *In scope*, *Leaks + Burp findings* (Professional) and *Leaks, no traffic yet*. Export to JSON or CSV, import of a JSON export, and a Markdown summary for your report |
 | Context menu | In Target, Proxy, Repeater and Logger: find the subdomains of the selected host's parent domains, or check the selected hosts |
 | Issues | Hosts with leaks get issues at `https://<host>/`, one per kind of finding, with *Tentative* confidence, because no analyst has verified the numbers |
 | Message editor | Requests to a host from the plugin's table get a read-only *Hirdman Radar* tab with that host's counts |

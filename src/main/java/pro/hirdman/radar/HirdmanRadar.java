@@ -21,7 +21,9 @@ import javax.swing.SwingUtilities;
 import pro.hirdman.radar.api.ConnectionSettings;
 import pro.hirdman.radar.api.Radar;
 import pro.hirdman.radar.api.RadarClient;
+import pro.hirdman.radar.burp.BurpFindings;
 import pro.hirdman.radar.burp.BurpIssues;
+import pro.hirdman.radar.burp.BurpMarks;
 import pro.hirdman.radar.burp.BurpOrganizer;
 import pro.hirdman.radar.burp.BurpRepeater;
 import pro.hirdman.radar.burp.BurpSiteMap;
@@ -30,6 +32,7 @@ import pro.hirdman.radar.burp.BurpTransport;
 import pro.hirdman.radar.burp.Diagnostics;
 import pro.hirdman.radar.burp.HistoryMarks;
 import pro.hirdman.radar.burp.HostHarvest;
+import pro.hirdman.radar.burp.HostTraffic;
 import pro.hirdman.radar.burp.LoginWatch;
 import pro.hirdman.radar.burp.OwnRequests;
 import pro.hirdman.radar.burp.ProjectStore;
@@ -164,6 +167,27 @@ public final class HirdmanRadar implements BurpExtension {
             }
         });
 
+        // What Burp knows about the hosts, for the Burp issues and Traffic columns; the tab hears each change.
+        Runnable marksChanged = () -> {
+            RadarTab t = tabRef.get();
+            if (t != null) {
+                t.marksChanged();
+            }
+        };
+        BurpFindings findings = pro ? new BurpFindings(api, store, burpThread, timer, marksChanged, log::logToError) : null;
+        // A copy that backs off watches no traffic, so it flags none.
+        HostTraffic hostTraffic = otherCopy == null ? new HostTraffic(api, h -> store.peek(h).isPresent(), burpThread, timer,
+                marksChanged) : null;
+        Registration findingsHandler = findings == null ? null : api.scanner().registerAuditIssueHandler(findings::handle);
+        if (hostTraffic != null) {
+            // A host that leaks after its check gets its site map lookup too.
+            store.addCheckListener(row -> {
+                if (row.hasLeaks()) {
+                    hostTraffic.lookUp(List.of(row.host()));
+                }
+            });
+        }
+
         Diagnostics.Burp burpFacts = Diagnostics.burp(api);
 
         RadarTab tab = Edt.call(() -> {
@@ -172,6 +196,7 @@ public final class HirdmanRadar implements BurpExtension {
                     inScope -> BurpSiteMap.inScopeHosts(api.siteMap(), inScope), settings::verifyTls, suiteFrame,
                     new Shortcuts(api.extension().isBapp(), api.userInterface()::openSettingsWindow,
                             (o, tls, rows, jobs) -> Diagnostics.text(burpFacts, Version.current(), o, tls, rows, jobs)));
+            t.setHostMarks(new BurpMarks(findings, hostTraffic));
             t.showLoad(true, false);
             if (otherCopy != null) {
                 t.showOtherCopy(otherCopy);
@@ -216,6 +241,9 @@ public final class HirdmanRadar implements BurpExtension {
                     }
                 }, timer, ownRequests, new TaskPause(() -> api.burpSuite().taskExecutionEngine())::paused,
                 waiting -> SwingUtilities.invokeLater(() -> tab.showAutoWait(waiting)));
+        if (hostTraffic != null) {
+            traffic.onHost(hostTraffic::seen);
+        }
         api.http().registerHttpHandler(traffic);
         api.proxy().registerResponseHandler(new ProxyHighlight(store, settings::highlightProxy, log::logToError));
         // Items logged before a host was checked get their mark in one history walk per 30 s; a backed-off copy leaves them.
@@ -232,6 +260,10 @@ public final class HirdmanRadar implements BurpExtension {
             if (otherCopy == null) {
                 traffic.start();
             }
+            // One site map lookup per host with leaks, one at a time on the Burp thread.
+            if (hostTraffic != null) {
+                hostTraffic.lookUpRows(store.all());
+            }
             // On the Burp thread: one scope question per checked row, so a later scope pass knows what came in.
             if (scopeIssues != null) {
                 scopeIssues.seed();
@@ -242,7 +274,19 @@ public final class HirdmanRadar implements BurpExtension {
             long end = System.nanoTime() + UNLOAD_BUDGET.toNanos();
             // First: a load ending during unload must not start a job or the traffic check.
             runAll(log::logToError, project::unloading, menuBar::deregister, () -> hotKeys.forEach(Registration::deregister),
-                    traffic::close, historyMarks::close, () -> tab.close(left(end, TAB_WAIT)), siteMap::close,
+                    traffic::close, historyMarks::close, () -> {
+                        if (findingsHandler != null) {
+                            findingsHandler.deregister();
+                        }
+                    }, () -> {
+                        if (findings != null) {
+                            findings.close();
+                        }
+                    }, () -> {
+                        if (hostTraffic != null) {
+                            hostTraffic.close();
+                        }
+                    }, () -> tab.close(left(end, TAB_WAIT)), siteMap::close,
                     () -> {
                         if (issues != null) {
                             issues.close();
