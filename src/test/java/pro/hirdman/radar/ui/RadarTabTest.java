@@ -145,7 +145,8 @@ class RadarTabTest {
             }, rows -> {
                 organized.add(rows);
                 return "organizer: " + rows.size();
-            }, this::walk, () -> true, () -> suiteFrame, new Shortcuts(false, () -> settingsOpened.add("settings")), Runnable::run);
+            }, this::walk, () -> true, () -> suiteFrame, new Shortcuts(false, () -> settingsOpened.add("settings"),
+                    (o, tls, rows, jobs) -> "diag tls=" + tls + " rows=" + rows + " jobs=" + jobs), Runnable::run);
         }
         return tab;
     }
@@ -677,6 +678,25 @@ class RadarTabTest {
     }
 
     @Test
+    void copyDiagnosticsIsInTheExportMenuAndOnTheVersion() {
+        List<String> copied = new ArrayList<>();
+        tab().clipboard = copied::add;
+        checked("a.example.com", null);
+        JMenuItem exportItem = null;
+        for (Component c : tab().export.menu.getComponents()) {
+            if (c instanceof JMenuItem i && i.getText().equals("Copy diagnostics")) {
+                exportItem = i;
+            }
+        }
+        assertTrue(exportItem != null, "no Copy diagnostics in the Export menu");
+        exportItem.doClick(0);
+        assertEquals(List.of("diag tls=true rows=1 jobs=0"), copied);
+        assertSame(tab().versionMenu, tab().versionLabel.getComponentPopupMenu());
+        tab().diagnosticsItem.doClick(0);
+        assertEquals(2, copied.size());
+    }
+
+    @Test
     void theServerLineOffersSettingsForATlsOrServerUrlProblem() throws Exception {
         tab().server.check();
         drainEdt();
@@ -804,7 +824,7 @@ class RadarTabTest {
     @Test
     void theFooterShowsThePluginVersionBesideTheSiteLink() {
         assertEquals("Hirdman Radar " + pro.hirdman.radar.Version.current(), tab().versionLabel.getText());
-        assertEquals("Plugin version. Quote it when you report a problem.", tab().versionLabel.getToolTipText());
+        assertEquals("Plugin version. Right-click to copy diagnostics for a problem report.", tab().versionLabel.getToolTipText());
         assertEquals(Boolean.TRUE, tab().versionLabel.getClientProperty("html.disable"));
         assertSame(tab().link.getParent(), tab().versionLabel.getParent());
         assertTrue(tab().versionLabel.getFont().getSize2D() < javax.swing.UIManager.getFont("Label.font").getSize2D());

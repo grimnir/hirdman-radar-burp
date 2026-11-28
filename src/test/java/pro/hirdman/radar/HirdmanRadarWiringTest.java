@@ -92,7 +92,10 @@ class HirdmanRadarWiringTest {
         if (r == boolean.class) {
             return false;
         }
-        if (r == int.class || r == long.class || r == short.class || r == byte.class) {
+        if (r == long.class) {
+            return 0L;
+        }
+        if (r == int.class || r == short.class || r == byte.class) {
             return 0;
         }
         if (r == Optional.class) {

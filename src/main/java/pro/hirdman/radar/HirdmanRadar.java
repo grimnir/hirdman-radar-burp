@@ -23,6 +23,7 @@ import pro.hirdman.radar.burp.BurpOrganizer;
 import pro.hirdman.radar.burp.BurpSiteMap;
 import pro.hirdman.radar.burp.BurpThread;
 import pro.hirdman.radar.burp.BurpTransport;
+import pro.hirdman.radar.burp.Diagnostics;
 import pro.hirdman.radar.burp.LoginWatch;
 import pro.hirdman.radar.burp.ProjectStore;
 import pro.hirdman.radar.burp.ProxyHighlight;
@@ -118,13 +119,16 @@ public final class HirdmanRadar implements BurpExtension {
             }
         });
 
+        Diagnostics.Burp burpFacts = Diagnostics.burp(api);
+
         // Dialogs open over Burp's main window (BApp Store rule), wherever the user is.
         Supplier<Component> suiteFrame = () -> api.userInterface().swingUtils().suiteFrame();
         RadarTab tab = Edt.call(() -> {
             RadarTab t = new RadarTab(api, store, queue, gate, settings::snapshot, projectSwitch, radar, createIssues,
                     siteMap::addSelected, new BurpOrganizer(api)::send,
                     () -> BurpSiteMap.inScopeHosts(api.siteMap(), api.scope()::isInScope), settings::verifyTls, suiteFrame,
-                    new Shortcuts(api.extension().isBapp(), api.userInterface()::openSettingsWindow));
+                    new Shortcuts(api.extension().isBapp(), api.userInterface()::openSettingsWindow,
+                            (o, tls, rows, jobs) -> Diagnostics.text(burpFacts, Version.current(), o, tls, rows, jobs)));
             t.showLoad(true, false);
             return t;
         });

@@ -32,6 +32,12 @@ All notable changes to this project are documented here. The format follows
   out-of-scope hosts, a server line or job that points to the settings (TLS
   problems, an invalid Server URL), and in the footer by the version. The
   texts still name the path Settings > Extensions > Hirdman Radar.
+- *Copy diagnostics* (Export menu, or right-click the version in the footer)
+  copies a block for problem reports: plugin, Burp version and build, edition,
+  BApp Store or jar, Java and OS, whether the server is the default or a custom
+  one, the on/off state of the settings, and the numbers of rows and jobs. It
+  holds no domains, hosts, Server URL, file paths, user names or keys, and
+  nothing is sent.
 
 ### Changed
 

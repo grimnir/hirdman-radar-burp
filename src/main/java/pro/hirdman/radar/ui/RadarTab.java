@@ -79,6 +79,7 @@ public final class RadarTab extends JPanel {
 
     static final String EMPTY = "No results yet. Enter a domain above, or right-click a host in Target, Proxy, Repeater or "
             + "Logger and choose Extensions > Hirdman Radar.";
+    static final String COPY_DIAGNOSTICS = "Copy diagnostics";
     static final String SITE = "https://hirdman.pro";
     /** The footer link: the site with source tags, so visits from Burp can be told apart. */
     static final String SITE_LINK = Link.tagged(SITE);
@@ -133,6 +134,8 @@ public final class RadarTab extends JPanel {
     final Link noticeSettings;
     final Link scopeSettings;
     final Link footerSettings;
+    final JMenuItem diagnosticsItem = new JMenuItem(COPY_DIAGNOSTICS);
+    final JPopupMenu versionMenu = new JPopupMenu();
     final JTextField domainField = new JTextField(24);
     final JButton findButton = new JButton("Find subdomains");
     final JButton checkButton = new JButton("Find and check");
@@ -273,6 +276,7 @@ public final class RadarTab extends JPanel {
         add(results(), BorderLayout.CENTER);
         add(south(), BorderLayout.SOUTH);
         buildRowMenu();
+        buildDiagnostics(shortcuts.diagnose(), verifyTls);
 
         doneLine.onFresh = this::freshCheck;
         store.addListener(rowUpdates::mark);
@@ -578,6 +582,20 @@ public final class RadarTab extends JPanel {
         corner.add(link);
         footer.add(corner, BorderLayout.EAST);
         return footer;
+    }
+
+    /** The block for a problem report: in the Export menu and on a right click on the version. */
+    private void buildDiagnostics(Shortcuts.Diagnose diagnose, BooleanSupplier verifyTls) {
+        JMenuItem exportItem = new JMenuItem(COPY_DIAGNOSTICS);
+        Runnable copyIt = () -> clipboard.accept(diagnose.text(options.get(), verifyTls.getAsBoolean(), store.all().size(),
+                queue.jobs().size()));
+        exportItem.addActionListener(e -> copyIt.run());
+        diagnosticsItem.addActionListener(e -> copyIt.run());
+        export.menu.addSeparator();
+        export.menu.add(exportItem);
+        versionMenu.add(diagnosticsItem);
+        versionLabel.setComponentPopupMenu(versionMenu);
+        api.userInterface().applyThemeToComponent(versionMenu);
     }
 
     private void buildRowMenu() {
@@ -1043,7 +1061,7 @@ public final class RadarTab extends JPanel {
         Note(String text) {
             super(text);
             putClientProperty("html.disable", Boolean.TRUE);
-            setToolTipText("Plugin version. Quote it when you report a problem.");
+            setToolTipText("Plugin version. Right-click to copy diagnostics for a problem report.");
         }
 
         @Override
