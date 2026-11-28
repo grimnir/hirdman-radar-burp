@@ -1,12 +1,15 @@
 package pro.hirdman.radar.burp;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static pro.hirdman.radar.burp.Fakes.fake;
 
 import burp.api.montoya.http.HttpService;
 import burp.api.montoya.http.message.HttpRequestResponse;
 import burp.api.montoya.http.message.requests.HttpRequest;
+import burp.api.montoya.scanner.audit.issues.AuditIssue;
+import burp.api.montoya.ui.contextmenu.AuditIssueContextMenuEvent;
 import burp.api.montoya.ui.contextmenu.ContextMenuEvent;
 import java.awt.Component;
 import java.time.Instant;
@@ -33,6 +36,8 @@ import pro.hirdman.radar.jobs.JobRunner;
 import pro.hirdman.radar.jobs.MetaGate;
 import pro.hirdman.radar.jobs.Sleeper;
 import pro.hirdman.radar.jobs.TestJobs;
+import pro.hirdman.radar.model.HostResult;
+import pro.hirdman.radar.model.LoginPage;
 import pro.hirdman.radar.model.ResultStore;
 import pro.hirdman.radar.ui.SendConfirm;
 
@@ -96,10 +101,15 @@ class RadarMenuTest {
     }
 
     final List<List<String>> revealed = new java.util.ArrayList<>();
+    final List<List<HostResult>> organized = new ArrayList<>();
     boolean off;
 
+    RadarMenu radarMenu() {
+        return new RadarMenu(queue, tab, confirm, () -> off, revealed::add, store::host, organized::add);
+    }
+
     JMenu menu(String... hosts) {
-        List<Component> items = new RadarMenu(queue, tab, confirm, () -> off, revealed::add).provideMenuItems(event(hosts));
+        List<Component> items = radarMenu().provideMenuItems(event(hosts));
         assertEquals(1, items.size());
         return (JMenu) items.get(0);
     }
@@ -168,7 +178,7 @@ class RadarMenuTest {
 
     @Test
     void nothingSelectedShowsNoMenu() {
-        assertTrue(new RadarMenu(queue, tab, confirm, () -> off, revealed::add).provideMenuItems(event()).isEmpty());
+        assertTrue(radarMenu().provideMenuItems(event()).isEmpty());
     }
 
     @Test
@@ -176,7 +186,7 @@ class RadarMenuTest {
         Map<String, Object> answers = new HashMap<>();
         answers.put("messageEditorRequestResponse", Optional.of(fake(
                 burp.api.montoya.ui.contextmenu.MessageEditorHttpRequestResponse.class, Map.of("requestResponse", rr("a.example.com")))));
-        List<Component> items = new RadarMenu(queue, tab, confirm, () -> off, revealed::add).provideMenuItems(fake(ContextMenuEvent.class, answers));
+        List<Component> items = radarMenu().provideMenuItems(fake(ContextMenuEvent.class, answers));
         assertTrue(texts((JMenu) items.get(0)).contains("Check a.example.com for leaks"));
     }
 
@@ -216,7 +226,7 @@ class RadarMenuTest {
         noRequest.put("request", null);
         Map<String, Object> answers = new HashMap<>();
         answers.put("selectedRequestResponses", List.of(fake(HttpRequestResponse.class, noRequest), rr("a.example.com")));
-        List<Component> items = new RadarMenu(queue, tab, confirm, () -> off, revealed::add).provideMenuItems(fake(ContextMenuEvent.class, answers));
+        List<Component> items = radarMenu().provideMenuItems(fake(ContextMenuEvent.class, answers));
         assertTrue(texts((JMenu) items.get(0)).contains("Check a.example.com for leaks"));
     }
 
@@ -233,7 +243,7 @@ class RadarMenuTest {
         }
         Map<String, Object> answers = new HashMap<>();
         answers.put("selectedRequestResponses", selected);
-        List<Component> items = new RadarMenu(queue, tab, confirm, () -> off, revealed::add).provideMenuItems(fake(ContextMenuEvent.class, answers));
+        List<Component> items = radarMenu().provideMenuItems(fake(ContextMenuEvent.class, answers));
         assertTrue(texts((JMenu) items.get(0)).contains("Check " + RadarMenu.MAX_HOSTS + " selected hosts for leaks"));
         assertEquals(RadarMenu.MAX_HOSTS, read.get());
     }
@@ -252,6 +262,105 @@ class RadarMenuTest {
         assertEquals(List.of(List.of("A.example.com", "10.0.0.1", "b.example.com")), revealed);
     }
 
+    static AuditIssue issue(String host) {
+        return fake(AuditIssue.class, Map.of("httpService", fake(HttpService.class, Map.of("host", host))));
+    }
+
+    static AuditIssueContextMenuEvent issues(AuditIssue... issues) {
+        return fake(AuditIssueContextMenuEvent.class, Map.of("selectedIssues", List.of(issues)));
+    }
+
+    JMenu issueMenu(AuditIssue... selected) {
+        List<Component> items = radarMenu().provideMenuItems(issues(selected));
+        assertEquals(1, items.size());
+        return (JMenu) items.get(0);
+    }
+
+    void checked(String host) {
+        store.apply("example.com", new Check(false, host, 0, 0, 0, 0, 0, true, List.of()), Instant.now());
+    }
+
+    @Test
+    void anIssueOffersTheCheckOfItsHostAndTheTab() {
+        JMenu m = issueMenu(issue("VPN.example.com"));
+        assertEquals("Hirdman Radar", m.getText());
+        assertEquals(List.of("Check vpn.example.com for leaks", "-", "Show in Hirdman Radar tab"), texts(m));
+        assertHtmlDisabled(m);
+        find(m, "Check vpn.example.com for leaks").doClick(0);
+        assertEquals(List.of("vpn.example.com"), queue.jobs().get(0).hosts());
+        assertFalse(queue.jobs().get(0).force());
+        find(m, "Show in Hirdman Radar tab").doClick(0);
+        assertEquals(List.of(List.of("VPN.example.com")), revealed);
+    }
+
+    @Test
+    void issuesOfCheckedHostsOfferCheckAgainAndAskBeforeManyHosts() {
+        AuditIssue[] many = IntStream.range(0, 51).mapToObj(i -> "h" + i + ".example.com").peek(this::checked)
+                .map(RadarMenuTest::issue).toArray(AuditIssue[]::new);
+        JMenu m = issueMenu(many);
+        assertEquals(List.of("Check again", "-", "Show in Hirdman Radar tab"), texts(m));
+        find(m, "Check again").doClick(0);
+        assertEquals(List.of("Send 51 host names to the Hirdman Radar server for a leak check?"), asked);
+        assertTrue(queue.jobs().isEmpty());
+        agree = true;
+        find(m, "Check again").doClick(0);
+        assertTrue(queue.jobs().get(0).force(), "a check again sends hosts checked in the last 24 h too");
+        assertEquals(51, queue.jobs().get(0).hosts().size());
+    }
+
+    @Test
+    void anIssueOfAHostWithALoginPageSendsItToOrganizer() {
+        checked("a.example.com");
+        store.noteLogin("a.example.com", new LoginPage(LoginPage.Kind.KNOWN_PATH, "Outlook on the web", "/owa/"));
+        JMenu m = issueMenu(issue("a.example.com"), issue("b.example.com"));
+        assertEquals(List.of("Check 2 selected hosts for leaks", "-", "Send login page to Organizer", "Show in Hirdman Radar tab"),
+                texts(m));
+        find(m, "Send login page to Organizer").doClick(0);
+        assertEquals(List.of("a.example.com"), organized.get(0).stream().map(HostResult::host).toList());
+    }
+
+    @Test
+    void aPrivateProjectStillOffersTheTabAndOrganizerForIssues() {
+        off = true;
+        checked("a.example.com");
+        store.noteLogin("a.example.com", new LoginPage(LoginPage.Kind.KNOWN_PATH, "Outlook on the web", "/owa/"));
+        JMenu m = issueMenu(issue("a.example.com"));
+        assertEquals(List.of("Private project: nothing is sent", "-", "Send login page to Organizer", "Show in Hirdman Radar tab"),
+                texts(m));
+        assertFalse(find(m, "Private project: nothing is sent").isEnabled());
+    }
+
+    @Test
+    void anIssueWithoutAServiceTakesTheHostOfItsUrl() {
+        Map<String, Object> answers = new HashMap<>();
+        answers.put("httpService", null);
+        answers.put("baseUrl", "https://portal.example.com:8443/login");
+        JMenu m = issueMenu(fake(AuditIssue.class, answers));
+        assertTrue(texts(m).contains("Check portal.example.com for leaks"), texts(m).toString());
+        Map<String, Object> none = new HashMap<>();
+        none.put("httpService", null);
+        none.put("baseUrl", "not a url");
+        assertTrue(radarMenu().provideMenuItems(issues(fake(AuditIssue.class, none))).isEmpty());
+        assertTrue(radarMenu().provideMenuItems(issues()).isEmpty());
+    }
+
+    @Test
+    void aHugeIssueSelectionStopsAtAThousandHosts() {
+        java.util.concurrent.atomic.AtomicInteger read = new java.util.concurrent.atomic.AtomicInteger();
+        List<AuditIssue> selected = new ArrayList<>();
+        for (int i = 0; i < 1500; i++) {
+            HttpService service = fake(HttpService.class, Map.of("host", "h" + i + ".example.com"));
+            selected.add(fake(AuditIssue.class, (m, a) -> {
+                read.incrementAndGet();
+                return m.equals("httpService") ? service : Fakes.DEFAULT;
+            }));
+        }
+        JMenu m = (JMenu) radarMenu().provideMenuItems(fake(AuditIssueContextMenuEvent.class, Map.of("selectedIssues", selected)))
+                .get(0);
+        assertTrue(texts(m).contains("Check " + RadarMenu.MAX_HOSTS + " selected hosts for leaks"));
+        assertEquals(RadarMenu.MAX_HOSTS, read.get());
+    }
+
     @Test
     void aRequestWithoutAHostNameStillGetsTheMenu() {
         Map<String, Object> noHost = new HashMap<>();
@@ -261,7 +370,7 @@ class RadarMenuTest {
         Map<String, Object> answers = new HashMap<>();
         answers.put("selectedRequestResponses", List.of(fake(HttpRequestResponse.class, Map.of("request", request)),
                 rr("vpn.example.com")));
-        List<Component> items = new RadarMenu(queue, tab, confirm, () -> off, revealed::add).provideMenuItems(fake(ContextMenuEvent.class,
+        List<Component> items = radarMenu().provideMenuItems(fake(ContextMenuEvent.class,
                 answers));
         assertEquals(1, items.size());
     }

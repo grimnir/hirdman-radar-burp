@@ -902,8 +902,8 @@ public final class RadarTab extends JPanel {
         background.execute(() -> log.info(addToSiteMap.apply(hosts)));
     }
 
-    /** Local to Burp, so it works in a private project too. */
-    private void sendToOrganizer(List<HostResult> rows) {
+    /** Copies the login pages of the rows to Organizer in the background; local to Burp, so it works in a private project too. */
+    public void sendToOrganizer(List<HostResult> rows) {
         List<HostResult> logins = rows.stream().filter(r -> r.login() != null).toList();
         background.execute(() -> log.info(toOrganizer.apply(logins)));
     }

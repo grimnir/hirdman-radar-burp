@@ -46,6 +46,13 @@ All notable changes to this project are documented here. The format follows
   later. That copy runs no traffic checks and creates no automatic issues, so
   the hourly limit is not spent twice; everything else works, and nothing is
   unloaded for you.
+- Right-click on issues in Target > Issues or the Dashboard (Professional):
+  Extensions > Hirdman Radar offers the leak check of the issues' hosts
+  (*Check again* when all of them are checked already), *Send login page to
+  Organizer* when a host has a login page found, and *Show in Hirdman Radar
+  tab*. This works on the radar's own issues and on scanner findings alike,
+  with the same question before more than 50 hosts and the same Private
+  project rule as the other menus.
 
 ### Changed
 

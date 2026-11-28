@@ -170,7 +170,7 @@ public final class HirdmanRadar implements BurpExtension {
         }));
         api.userInterface().registerSuiteTab("Hirdman Radar", tab);
         api.userInterface().registerContextMenuItemsProvider(new RadarMenu(queue, tab, suiteFrame, projectSwitch::off,
-                tab::reveal));
+                tab::reveal, store::host, tab::sendToOrganizer));
         api.userInterface().registerHttpRequestEditorProvider(context -> new RadarEditor(store,
                 host -> queue.checkAgain(List.of(host)), host -> RadarMenu.show(tab, tab::reveal, List.of(host)), projectSwitch::off,
                 url -> Browser.open(url, log::logToError), api.userInterface()::applyThemeToComponent));
