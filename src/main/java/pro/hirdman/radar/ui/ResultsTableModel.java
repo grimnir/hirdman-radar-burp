@@ -141,14 +141,14 @@ public final class ResultsTableModel extends AbstractTableModel {
             shownHosts = all.size();
             marks.shown(d);
         }
-        boolean[] unknown = {false};
+        List<String> unknown = new ArrayList<>();
         List<Row> scoped = rowsOf(all, unknown);
-        if (scopeWork != null && (scopeStale || unknown[0])) {
+        if (scopeWork != null && (scopeStale || !unknown.isEmpty())) {
             long before = scopeAnswers;
-            askScope(all);
+            askScope(all, unknown);
             // A task that ran in place has answered: the rows are made again, with its answer.
             if (scopeAnswers != before) {
-                scoped = rowsOf(all, unknown);
+                scoped = rowsOf(all, new ArrayList<>());
             }
         }
         cardLine = d == null ? "" : store.card(d).map(c -> c.line(d)).orElse("");
@@ -180,14 +180,14 @@ public final class ResultsTableModel extends AbstractTableModel {
 
     /** A row per host; a row whose values are the same as in the last build is that very object. */
     @SuppressWarnings("ReferenceEquality") // A store row is replaced, never changed: the same object is the same values.
-    private List<Row> rowsOf(List<HostResult> all, boolean[] unknown) {
+    private List<Row> rowsOf(List<HostResult> all, List<String> unknown) {
         List<Row> out = new ArrayList<>(all.size());
         for (int i = 0; i < all.size(); i++) {
             HostResult r = all.get(i);
             String host = r.host();
             Boolean in = scope.get(host);
             if (in == null) {
-                unknown[0] = true;
+                unknown.add(host);
                 in = scopeWork != null || inScope(host);
             }
             boolean seen = store.seenInResponses(host);
@@ -218,33 +218,41 @@ public final class ResultsTableModel extends AbstractTableModel {
         return hostsVersion;
     }
 
-    /** One background task at a time: it answers for the hosts of the domain as they were when it started. */
-    private void askScope(List<HostResult> all) {
+    /**
+     * One background task at a time. After a scope change it asks every host of the domain; otherwise only the hosts without
+     * an answer, merged into the map it had. The immutable map is built on the worker.
+     */
+    private void askScope(List<HostResult> all, List<String> unknown) {
         Executor work = scopeWork;
         if (work == null || scopeBusy) {
             return;
         }
+        boolean full = scopeStale;
         scopeStale = false;
         if (all.isEmpty()) {
             return;
         }
         scopeBusy = true;
-        List<String> hosts = all.stream().map(HostResult::host).toList();
+        List<String> hosts = full ? all.stream().map(HostResult::host).toList() : List.copyOf(unknown);
+        Map<String, Boolean> base = full ? Map.of() : scope;
         Thread caller = Thread.currentThread();
         work.execute(() -> {
-            Map<String, Boolean> answer = new HashMap<>();
+            Map<String, @Nullable Boolean> merged = new HashMap<>(base);
+            Map<String, Boolean> answer = null;
             try {
                 for (String h : hosts) {
-                    answer.put(h, inScope.test(h));
+                    merged.put(h, inScope.test(h));
                 }
+                answer = Map.copyOf(merged);
             } catch (RuntimeException e) {
-                answer.clear();
+                // The next refresh asks again.
             }
+            Map<String, Boolean> done = answer;
             boolean inPlace = Thread.currentThread() == caller;
             Runnable deliver = () -> {
                 scopeBusy = false;
-                if (!answer.isEmpty()) {
-                    scope = Map.copyOf(answer);
+                if (done != null) {
+                    scope = done;
                     scopeAnswers++;
                     if (!inPlace) {
                         scopeShown.run();

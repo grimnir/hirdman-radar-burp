@@ -29,6 +29,7 @@ class ResultsTableScopeTest {
     final Set<String> scope = java.util.concurrent.ConcurrentHashMap.newKeySet();
     final AtomicBoolean askedOnEdt = new AtomicBoolean();
     final AtomicBoolean asked = new AtomicBoolean();
+    final List<String> askedHosts = new java.util.concurrent.CopyOnWriteArrayList<>();
     volatile CountDownLatch hold = new CountDownLatch(0);
     final ExecutorService background = Executors.newSingleThreadExecutor();
 
@@ -49,6 +50,7 @@ class ResultsTableScopeTest {
         return onEdt(() -> {
             ResultsTableModel m = new ResultsTableModel(store, h -> {
                 asked.set(true);
+                askedHosts.add(h);
                 if (SwingUtilities.isEventDispatchThread()) {
                     askedOnEdt.set(true);
                 }
@@ -145,6 +147,82 @@ class ResultsTableScopeTest {
             return null;
         });
         until(() -> onEdt(m::leaksOutOfScope) == 0);
+    }
+
+    void refresh(ResultsTableModel m) {
+        onEdt(() -> {
+            m.refresh();
+            return null;
+        });
+    }
+
+    @Test
+    void aNewHostAsksOnlyForItself() throws Exception {
+        checked("a.example.com");
+        checked("b.example.com");
+        ResultsTableModel m = model();
+        until(() -> scopeOf(m, "b.example.com").equals("out"));
+        askedHosts.clear();
+        scope.add("c.example.com");
+        checked("c.example.com");
+        refresh(m);
+        until(() -> scopeOf(m, "c.example.com").equals("in"));
+        assertEquals(List.of("c.example.com"), askedHosts);
+        assertEquals("out", scopeOf(m, "a.example.com"));
+    }
+
+    @Test
+    void anOldAnswerAfterForgetScopeLeadsToANewAsk() throws Exception {
+        checked("a.example.com");
+        ResultsTableModel m = model();
+        until(() -> scopeOf(m, "a.example.com").equals("out"));
+        askedHosts.clear();
+        hold = new CountDownLatch(1);
+        checked("b.example.com");
+        refresh(m);
+        until(() -> !askedHosts.isEmpty());
+        // The scope changes while the answer is on its way.
+        scope.add("a.example.com");
+        onEdt(() -> {
+            m.forgetScope();
+            return null;
+        });
+        hold.countDown();
+        until(() -> scopeOf(m, "a.example.com").equals("in"));
+        assertTrue(askedHosts.stream().filter("a.example.com"::equals).count() == 1);
+    }
+
+    @Test
+    void aTaskDroppedOnCloseLeavesTheOldValues() throws Exception {
+        checked("a.example.com");
+        ResultsTableModel m = onEdt(() -> {
+            ResultsTableModel x = new ResultsTableModel(store, h -> {
+                asked.set(true);
+                return false;
+            });
+            x.scopeInBackground(r -> { }, SwingUtilities::invokeLater, x::refresh);
+            x.setDomain(D);
+            x.forgetScope();
+            x.refresh();
+            return x;
+        });
+        assertEquals("in", scopeOf(m, "a.example.com"));
+        assertFalse(asked.get());
+    }
+
+    @Test
+    void aRowsScopeAfterADomainSwitchIsThatDomains() throws Exception {
+        checked("a.example.com");
+        store.apply("other.org", new Check(false, "x.other.org", 0, 0, 0, 0, 1, true, List.of()), Instant.EPOCH);
+        scope.add("x.other.org");
+        ResultsTableModel m = model();
+        until(() -> scopeOf(m, "a.example.com").equals("out"));
+        onEdt(() -> {
+            m.setDomain("other.org");
+            return null;
+        });
+        until(() -> scopeOf(m, "x.other.org").equals("in"));
+        assertFalse(askedOnEdt.get());
     }
 
     static List<String> hostsOf(ResultsTableModel m) {

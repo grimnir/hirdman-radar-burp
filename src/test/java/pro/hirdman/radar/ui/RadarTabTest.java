@@ -1617,6 +1617,15 @@ class RadarTabTest {
         assertTrue(marks.reads > before);
     }
 
+    @Test
+    void rowsRestoredFromTheProjectShowAfterTheLoad() {
+        tab().shown = () -> true;
+        store.restore(List.of(new pro.hirdman.radar.model.HostResult("a.example.com", "example.com", pro.hirdman.radar.model.HostStatus.CHECKED,
+                0, 0, 0, 0, List.of(), Instant.EPOCH, List.of(), null, false, null, false, null)));
+        tab().showLoad(false, false);
+        assertEquals(1, tab().model.getRowCount());
+    }
+
     private List<String> filterNames() {
         List<String> names = new java.util.ArrayList<>();
         for (int i = 0; i < tab().filterBox.getItemCount(); i++) {

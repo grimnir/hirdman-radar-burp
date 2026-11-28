@@ -122,6 +122,8 @@ All notable changes to this project are documented here. The format follows
   and Burp's scope is asked in the background, so *Add to scope* no longer
   freezes the tab; the Scope column updates one tick later. The Jobs strip is
   redrawn only when a job's text or buttons change.
+- Text columns of the results table now sort by plain character order, so upper
+  case sorts before lower case. Host names and dates are unaffected.
 - The "new version" line knows where the plugin came from. Installed from the
   BApp Store, it says to update in Extensions > BApp Store and shows no jar
   link. Installed from a jar, it keeps the releases link and adds how to move
