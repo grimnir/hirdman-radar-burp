@@ -46,8 +46,7 @@ final class LoginLookup {
 
     /** The stored item that shows each row's login page, by {@link #key}; rows without a login page or an item are left out. */
     Map<String, HttpRequestResponse> find(Collection<HostResult> rows) {
-        Map<String, HostResult> byHost = new LinkedHashMap<>();
-        rows.stream().filter(r -> r.login() != null).forEach(r -> byHost.put(key(r), r));
+        Map<String, HostResult> byHost = withLogin(rows);
         if (byHost.isEmpty()) {
             return Map.of();
         }
@@ -94,6 +93,13 @@ final class LoginLookup {
         newest.forEach((host, p) -> found.put(host, pair.apply(p.finalRequest(), p.originalResponse())
                 .withAnnotations(p.annotations())));
         return found;
+    }
+
+    /** The rows that have a login page, by {@link #key}; a later row for the same host wins. */
+    static Map<String, HostResult> withLogin(Collection<HostResult> rows) {
+        Map<String, HostResult> byHost = new LinkedHashMap<>();
+        rows.stream().filter(r -> r.login() != null).forEach(r -> byHost.put(key(r), r));
+        return byHost;
     }
 
     /** The key of a row in the maps of this class. */

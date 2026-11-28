@@ -4,7 +4,6 @@ import burp.api.montoya.MontoyaApi;
 import burp.api.montoya.http.message.HttpRequestResponse;
 import burp.api.montoya.http.message.requests.HttpRequest;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -42,8 +41,7 @@ public final class BurpRepeater {
 
     /** Opens a tab for the login page of each row that has one and returns the event log line. */
     public String send(List<HostResult> rows) {
-        Map<String, HostResult> byHost = new LinkedHashMap<>();
-        rows.stream().filter(r -> r.login() != null).forEach(r -> byHost.put(LoginLookup.key(r), r));
+        Map<String, HostResult> byHost = LoginLookup.withLogin(rows);
         if (byHost.isEmpty()) {
             return "Hirdman Radar: none of the selected hosts has a login page";
         }

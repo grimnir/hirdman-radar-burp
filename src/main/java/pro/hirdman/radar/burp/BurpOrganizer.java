@@ -49,8 +49,7 @@ public final class BurpOrganizer {
 
     /** Sends the login page of each row that has one and returns the event log line. */
     public String send(List<HostResult> rows) {
-        Map<String, HostResult> byHost = new LinkedHashMap<>();
-        rows.stream().filter(r -> r.login() != null).forEach(r -> byHost.put(LoginLookup.key(r), r));
+        Map<String, HostResult> byHost = LoginLookup.withLogin(rows);
         if (byHost.isEmpty()) {
             return "Hirdman Radar: none of the selected hosts has a login page";
         }
@@ -120,7 +119,6 @@ public final class BurpOrganizer {
         return ". " + (already.size() == 1 ? "1 was" : already.size() + " were") + " in Organizer already"
                 + (statuses.isEmpty() ? "" : " (" + statuses.stream().map(OrganizerItemStatus::displayName).collect(Collectors.joining(", ")) + ")");
     }
-
 
     /** Counts only, in the words of the Proxy history note: what the radar knows about the host. */
     static String note(HostResult r) {
