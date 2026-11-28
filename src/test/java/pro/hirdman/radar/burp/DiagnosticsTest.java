@@ -18,7 +18,7 @@ import pro.hirdman.radar.model.Risk;
 
 class DiagnosticsTest {
 
-    static final String SECRET_FILE = "/Users/jdoe/Burp/extensions/hirdman-radar-secret.jar";
+    static final String SECRET_FILE = "/home/jdoe/Burp/extensions/hirdman-radar-secret.jar";
 
     static MontoyaApi api(BurpSuiteEdition edition, boolean bapp) {
         Version version = fake(Version.class, (m, a) -> switch (m) {
@@ -87,7 +87,7 @@ class DiagnosticsTest {
         String url = "https://secret-radar.client-internal.example:8443/api/v1?key=KEY-123456";
         String text = Diagnostics.text(new Diagnostics.Burp("2026.7.1", 1, "Professional", false), "0.3.0", options(url), true, 5, 2);
         List<String> sensitive = List.of(url, "secret-radar", "client-internal", "8443", "KEY-123456", "example.com", SECRET_FILE,
-                "hirdman-radar-secret", "/Users/jdoe", "jdoe", "http", "://");
+                "hirdman-radar-secret", "/home/jdoe", "jdoe", "http", "://");
         for (String value : sensitive) {
             assertFalse(text.contains(value), value + " in " + text);
         }

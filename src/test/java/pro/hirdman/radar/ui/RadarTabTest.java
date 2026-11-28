@@ -1205,6 +1205,26 @@ class RadarTabTest {
     }
 
     @Test
+    void theEstimateIsNotRecomputedOnRefreshesOfOtherDomains() throws Exception {
+        knownLimits(240);
+        store.found("example.com", List.of("a.example.com", "b.example.com"));
+        tab().domainField.setText("example.com");
+        tab().flush();
+        int base = tab().estimates;
+        assertEquals(RadarTab.CHECK_TIP + " Estimate: up to 2 hosts of the 240 left this hour.", tab().checkButton.getToolTipText());
+        store.found("other.org", List.of("x.other.org"));
+        tab().flush();
+        tab().flush();
+        assertEquals(base, tab().estimates);
+        store.found("example.com", List.of("c.example.com"));
+        tab().flush();
+        assertEquals(base + 1, tab().estimates);
+        assertEquals(RadarTab.CHECK_TIP + " Estimate: up to 3 hosts of the 240 left this hour.", tab().checkButton.getToolTipText());
+        tab().flush();
+        assertEquals(base + 1, tab().estimates);
+    }
+
+    @Test
     void aLargeRestOffersTheMostImportantWithTheCountTheHourAllows() throws Exception {
         restWithPriorities(60);
         tab().flush();

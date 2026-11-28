@@ -202,6 +202,11 @@ public final class RadarTab extends JPanel {
     private final JMenuItem copyHostsItem = new JMenuItem("Copy hosts");
     private final JMenuItem copyCsvItem = new JMenuItem("Copy as CSV");
     private final JMenuItem removeItem = new JMenuItem("Remove from results");
+    /** How often the estimate was computed; tests read it. */
+    int estimates;
+    /** The domain the estimate is for, and whether stored rows of it changed since; the store calls from any thread. */
+    private volatile @Nullable String estimateDomain;
+    private final AtomicBoolean estimateStale = new AtomicBoolean();
     private boolean updatingDomains;
     private boolean loading;
     private boolean anyStored;
@@ -280,6 +285,12 @@ public final class RadarTab extends JPanel {
 
         doneLine.onFresh = this::freshCheck;
         store.addListener(rowUpdates::mark);
+        store.addDomainListener(domains -> {
+            String typed = estimateDomain;
+            if (typed != null && domains.contains(typed)) {
+                estimateStale.set(true);
+            }
+        });
         // The limits of a new /meta answer decide how many hosts "Check the most important" names.
         gate.addListener(m -> SwingUtilities.invokeLater(() -> {
             showRest();
@@ -426,7 +437,10 @@ public final class RadarTab extends JPanel {
 
     /** The Find and check tip adds what the typed domain may cost this hour, when its subdomains are already known. */
     private void showEstimate() {
+        estimates++;
         Optional<String> domain = HostNames.domainInput(domainField.getText());
+        estimateDomain = domain.orElse(null);
+        estimateStale.set(false);
         Instant now = Instant.now();
         long hosts = domain.map(d -> store.domain(d).stream().filter(r -> rescanBox.isSelected() || !r.freshAt(now)).count())
                 .orElse(0L);
@@ -963,7 +977,10 @@ public final class RadarTab extends JPanel {
         table.refreshKeepingSelection();
         // A new scan can change the card without changing a row.
         showCard();
-        showEstimate();
+        // Only rows of the typed domain change the estimate.
+        if (estimateStale.get()) {
+            showEstimate();
+        }
     }
 
     /** The table, or what its place says when it has no rows to show. */
