@@ -46,7 +46,7 @@ public final class HistoryMarks {
 
     public HistoryMarks(MontoyaApi api, ResultStore store, BooleanSupplier enabled, Executor burpThread,
             ScheduledExecutorService timer, BiConsumer<String, Throwable> error) {
-        this(HistoryMarks.walker(api), store, enabled, burpThread, timer, error);
+        this(walker(api), store, enabled, burpThread, timer, error);
     }
 
     /** Burp's list comes back empty because the filter takes every item itself. */

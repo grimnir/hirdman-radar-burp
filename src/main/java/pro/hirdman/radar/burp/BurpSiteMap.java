@@ -91,8 +91,8 @@ public final class BurpSiteMap {
      * after a delay; {@code nanoTime} times the walks.
      */
     BurpSiteMap(MontoyaApi api, Predicate<String> inScope, Function<String, HttpRequestResponse> entry,
-            Function<String, Optional<HostResult>> rows, Marker marker, Function<Set<String>, Set<String>> presentAmong, Executor burpThread, BiConsumer<Runnable, Duration> later,
-            LongSupplier nanoTime) {
+            Function<String, Optional<HostResult>> rows, Marker marker, Function<Set<String>, Set<String>> presentAmong,
+            Executor burpThread, BiConsumer<Runnable, Duration> later, LongSupplier nanoTime) {
         this.api = api;
         this.inScope = inScope;
         this.entry = entry;

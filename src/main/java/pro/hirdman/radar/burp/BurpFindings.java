@@ -79,7 +79,10 @@ public final class BurpFindings {
     /** The issues counted for a host, or -1 while none were read and none were reported. */
     public int count(String host) {
         Set<String> k = keys.get(host);
-        return k != null ? k.size() : loaded.contains(host) ? 0 : -1;
+        if (k != null) {
+            return k.size();
+        }
+        return loaded.contains(host) ? 0 : -1;
     }
 
     /** The domain is on screen: its hosts not read yet are read on the Burp thread, in one walk. */

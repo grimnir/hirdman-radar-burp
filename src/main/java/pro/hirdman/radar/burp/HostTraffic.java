@@ -66,7 +66,10 @@ public final class HostTraffic {
     /** True when Burp has traffic for the host, false when the site map had none, null while it is not known. */
     public @Nullable Boolean traffic(String host) {
         String h = host.toLowerCase(Locale.ROOT);
-        return yes.contains(h) ? Boolean.TRUE : no.contains(h) ? Boolean.FALSE : null;
+        if (yes.contains(h)) {
+            return Boolean.TRUE;
+        }
+        return no.contains(h) ? Boolean.FALSE : null;
     }
 
     /** A request for the host passed Burp: on any thread, without a lock; only hosts with a row are kept. */
