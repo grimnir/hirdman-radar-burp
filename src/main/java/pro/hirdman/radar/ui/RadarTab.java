@@ -194,6 +194,8 @@ public final class RadarTab extends JPanel {
     /** Whether the tab is on screen; tests replace it. */
     BooleanSupplier shown = this::isShowing;
     private final AtomicBoolean scopeChanged = new AtomicBoolean();
+    /** The domains the list showed at the last flush. */
+    private volatile Set<String> listed = Set.of();
 
     private final CardLayout cardLayout = new CardLayout();
     private final JPanel cards = new JPanel(cardLayout);
@@ -298,8 +300,10 @@ public final class RadarTab extends JPanel {
                 m -> background.ifOpen(() -> api.logging().logToError(m)),
                 (m, e) -> background.ifOpen(() -> api.logging().logToError(m, e)));
         Predicate<String> inScope = h -> api.scope().isInScope(IssuePlanner.baseUrl(h));
-        this.model = new ResultsTableModel(store, inScope);
+        // The table asks it on the background tasks only, and after unload no more.
+        this.model = new ResultsTableModel(store, h -> !background.closed() && inScope.test(h));
         this.table = new ResultsTable(model);
+        model.scopeInBackground(background, SwingUtilities::invokeLater, table::refreshKeepingSelection);
         this.jobsPanel = new JobsPanel(queue, shortcuts.openSettings());
         this.jobsScroll = new JobsScroll(jobsPanel);
         // The parts call the tab's dialogs and clipboard through these lambdas, so tests can replace them later.
@@ -323,8 +327,11 @@ public final class RadarTab extends JPanel {
         buildDiagnostics(shortcuts.diagnose(), verifyTls);
 
         doneLine.onFresh = this::freshCheck;
-        store.addListener(rowUpdates::mark);
+        // Only a change to the shown domain, a new or gone domain, or one the list lacks redraws the table.
         store.addDomainListener(domains -> {
+            if (touchesShownRows(domains)) {
+                rowUpdates.mark();
+            }
             String typed = estimateDomain;
             if (typed != null && domains.contains(typed)) {
                 estimateStale.set(true);
@@ -1057,6 +1064,18 @@ public final class RadarTab extends JPanel {
         rowUpdates.mark();
     }
 
+    /** Whether a store change touches what the table and the domain list show; on any thread. */
+    private boolean touchesShownRows(Set<String> domains) {
+        String shownDomain = model.domain();
+        Set<String> known = listed;
+        for (String d : domains) {
+            if (d.equals(shownDomain) || !known.contains(d) || !store.hasDomain(d)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** Applies every change since the last flush; runs on the EDT. */
     void flush() {
         flushJobs();
@@ -1077,6 +1096,7 @@ public final class RadarTab extends JPanel {
             model.forgetScope();
         }
         List<String> stored = store.domains();
+        listed = Set.copyOf(stored);
         anyStored = !stored.isEmpty();
         refreshDomains(stored);
         table.refreshKeepingSelection();

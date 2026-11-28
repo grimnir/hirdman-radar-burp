@@ -35,6 +35,10 @@ public final class ResultsTable extends JTable {
     /** Type sorts by importance, not by letters; an empty cell is the least. */
     private static final List<String> TYPES = List.of("", "Other", "API/dev", "Business", "Remote access");
     private static final Comparator<Object> IMPORTANCE = Comparator.comparingInt(v -> TYPES.indexOf(String.valueOf(v)));
+    private static final Comparator<Object> TEXT = (a, b) -> ((String) a).compareTo((String) b);
+    private static final List<Integer> STRING_COLUMNS = List.of(ResultsTableModel.HOST, ResultsTableModel.SCOPE,
+            ResultsTableModel.CHANGE, ResultsTableModel.LATEST, ResultsTableModel.LOGIN, ResultsTableModel.STATUS,
+            ResultsTableModel.TRAFFIC);
     /** Model columns that hold counts. */
     private static final Set<Integer> COUNT_COLUMNS = Set.of(ResultsTableModel.STEALER, ResultsTableModel.WORK,
             ResultsTableModel.PERSONAL, ResultsTableModel.DB, ResultsTableModel.BURP);
@@ -71,6 +75,8 @@ public final class ResultsTable extends JTable {
     private final Renderer renderer = new Renderer();
     /** Status's own fitted width, the least it gets when the rest is shared out. */
     private int statusWidth;
+    /** The host set Host's width was fitted to. */
+    private long fittedHosts = -1;
 
     public ResultsTable(ResultsTableModel model) {
         super(model);
@@ -80,6 +86,10 @@ public final class ResultsTable extends JTable {
             sorter.setComparator(c, COUNTS);
         }
         sorter.setComparator(ResultsTableModel.TYPE, IMPORTANCE);
+        // Host names are lower-case ASCII and dates ISO, so code point order is the order; the Collator is far slower.
+        for (int c : STRING_COLUMNS) {
+            sorter.setComparator(c, TEXT);
+        }
         setRowSorter(sorter);
         setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
         setFillsViewportHeight(true);
@@ -93,7 +103,11 @@ public final class ResultsTable extends JTable {
         // JTable answers tooltips only once registered.
         setToolTipText("");
         getTableHeader().addPropertyChangeListener("font", e -> fitColumns());
-        model.addTableModelListener(e -> fitHost());
+        model.addTableModelListener(e -> {
+            if (model.hostsVersion() != fittedHosts) {
+                fitHost();
+            }
+        });
         fitColumns();
     }
 
@@ -136,6 +150,7 @@ public final class ResultsTable extends JTable {
 
     /** Host is capped at its longest name, so the counts sit next to the names. */
     private void fitHost() {
+        fittedHosts = model.hostsVersion();
         FontMetrics cells = getFontMetrics(getFont());
         int width = headerMetrics(cells).stringWidth(model.getColumnName(ResultsTableModel.HOST));
         for (int i = 0; i < model.getRowCount(); i++) {

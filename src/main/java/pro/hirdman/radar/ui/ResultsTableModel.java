@@ -2,12 +2,14 @@ package pro.hirdman.radar.ui;
 
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.Executor;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import javax.swing.table.AbstractTableModel;
@@ -43,15 +45,20 @@ public final class ResultsTableModel extends AbstractTableModel {
     private static final DateTimeFormatter AT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneOffset.UTC);
     private static final List<String> COLUMNS = List.of("Host", "Risk", "Scope", "Type", "Infostealer", "Work", "Host logins", "DB records",
             "Change", "Latest breach", "Login page", "Burp issues", "Traffic", "Status");
-    private static final Comparator<Row> ORDER = Comparator.comparing((Row r) -> r.result().risk()).reversed()
-            .thenComparing(r -> r.result().host());
+    private static final Comparator<Row> ORDER = Comparator.comparing(Row::risk).reversed().thenComparing(r -> r.result().host());
 
-    private record Row(HostResult result, boolean inScope, boolean seen, int burpIssues, @Nullable Boolean traffic) {
+    /** A host's row; risk, change and latest breach are worked out once, when the row is made. */
+    private record Row(HostResult result, boolean inScope, boolean seen, int burpIssues, @Nullable Boolean traffic, Risk risk,
+            String change, String latest) {
+
+        static Row of(HostResult h, boolean inScope, boolean seen, int burpIssues, @Nullable Boolean traffic) {
+            return new Row(h, inScope, seen, burpIssues, traffic, h.risk(), h.changeText(), Objects.toString(h.latestBreach(), ""));
+        }
     }
 
     private final ResultStore store;
     private final Predicate<String> inScope;
-    private @Nullable String domain;
+    private volatile @Nullable String domain;
     private ResultsFilter filter = ResultsFilter.ALL;
     private List<Row> rows = List.of();
     private String summary = "";
@@ -61,8 +68,25 @@ public final class ResultsTableModel extends AbstractTableModel {
     /** The host count of the domain the marks were last told about. */
     private int shownHosts = -1;
     private Optional<RestCheck> rest = Optional.empty();
-    /** Burp's scope check is not free, and a refresh runs up to four times a second during a scan. */
-    private final Map<String, Boolean> scopeCache = new HashMap<>();
+    /**
+     * Burp's scope per host. Asked inline on first use, unless {@link #scopeInBackground} was called: then it is swapped as a
+     * whole when the background answer arrives, and a host without an answer counts as in scope until then.
+     */
+    private Map<String, Boolean> scope = new HashMap<>();
+    private @Nullable Executor scopeWork;
+    private Executor scopeResult = Runnable::run;
+    private Runnable scopeShown = () -> { };
+    /** The scope map is out of date: the next refresh asks again. */
+    private boolean scopeStale;
+    private boolean scopeBusy;
+    /** Counts the changes of the set of shown hosts, for whoever fits column widths to them. */
+    private long hostsVersion;
+    private long hostsKey;
+    /** The rows of the last refresh before the filter, and the filter that was applied to them. */
+    private List<Row> built = List.of();
+    private @Nullable ResultsFilter filterShown;
+    /** Counts the answers swapped in. */
+    private long scopeAnswers;
 
     /** {@code inScope} takes a host name. */
     public ResultsTableModel(ResultStore store, Predicate<String> inScope) {
@@ -84,7 +108,7 @@ public final class ResultsTableModel extends AbstractTableModel {
     public void setDomain(@Nullable String d) {
         domain = d;
         shownHosts = -1;
-        scopeCache.clear();
+        forgetScope();
         refresh();
     }
 
@@ -97,26 +121,142 @@ public final class ResultsTableModel extends AbstractTableModel {
         refresh();
     }
 
+    /**
+     * From now on Burp's scope is asked on {@code work}, never on the calling thread, once per domain and after each
+     * {@link #forgetScope}. The answer reaches the model through {@code onEdt}; {@code shown} then redraws the table. A task
+     * that ran on the calling thread itself delivers in place.
+     */
+    public void scopeInBackground(Executor work, Executor onEdt, Runnable shown) {
+        scopeWork = work;
+        scopeResult = onEdt;
+        scopeShown = shown;
+        scope = Map.of();
+        scopeStale = true;
+    }
+
     public void refresh() {
-        List<HostResult> all = domain == null ? List.of() : store.domain(domain);
-        if (domain != null && all.size() != shownHosts) {
+        String d = domain;
+        List<HostResult> all = d == null ? List.of() : store.domain(d);
+        if (d != null && all.size() != shownHosts) {
             shownHosts = all.size();
-            marks.shown(domain);
+            marks.shown(d);
         }
-        List<Row> scoped = all.stream().map(r -> new Row(r, inScope(r.host()), store.seenInResponses(r.host()),
-                marks.burpIssues(r.host()), marks.traffic(r.host()))).toList();
+        boolean[] unknown = {false};
+        List<Row> scoped = rowsOf(all, unknown);
+        if (scopeWork != null && (scopeStale || unknown[0])) {
+            long before = scopeAnswers;
+            askScope(all);
+            // A task that ran in place has answered: the rows are made again, with its answer.
+            if (scopeAnswers != before) {
+                scoped = rowsOf(all, unknown);
+            }
+        }
+        cardLine = d == null ? "" : store.card(d).map(c -> c.line(d)).orElse("");
+        // Rows that are all the same objects as before, under the same filter, give the same table.
+        if (filter == filterShown && sameRows(scoped, built)) {
+            return;
+        }
+        built = scoped;
+        filterShown = filter;
         List<Row> next = scoped.stream().filter(r -> filter.keeps(r.result(), r.inScope(), r.burpIssues(), r.traffic()))
                 .sorted(ORDER).toList();
         leaksOutOfScope = scoped.stream().filter(r -> !r.inScope() && r.result().hasLeaks()).count();
         summary = summary(all);
-        String d = domain;
-        cardLine = d == null ? "" : store.card(d).map(c -> c.line(d)).orElse("");
-        rest = RestCheck.of(domain, all, this::inScope);
+        rest = RestCheck.of(d, all, this::inScope);
+        long key = next.size();
+        for (Row r : next) {
+            key += r.result().host().hashCode();
+        }
+        if (key != hostsKey) {
+            hostsKey = key;
+            hostsVersion++;
+        }
         // An unchanged poll page must not reset the selection and the sort.
         if (!next.equals(rows)) {
             rows = next;
             fireTableDataChanged();
         }
+    }
+
+    /** A row per host; a row whose values are the same as in the last build is that very object. */
+    @SuppressWarnings("ReferenceEquality") // A store row is replaced, never changed: the same object is the same values.
+    private List<Row> rowsOf(List<HostResult> all, boolean[] unknown) {
+        List<Row> out = new ArrayList<>(all.size());
+        for (int i = 0; i < all.size(); i++) {
+            HostResult r = all.get(i);
+            String host = r.host();
+            Boolean in = scope.get(host);
+            if (in == null) {
+                unknown[0] = true;
+                in = scopeWork != null || inScope(host);
+            }
+            boolean seen = store.seenInResponses(host);
+            int burp = marks.burpIssues(host);
+            Boolean traffic = marks.traffic(host);
+            Row old = i < built.size() ? built.get(i) : null;
+            out.add(old != null && old.result() == r && old.inScope() == in && old.seen() == seen && old.burpIssues() == burp
+                    && Objects.equals(old.traffic(), traffic) ? old : Row.of(r, in, seen, burp, traffic));
+        }
+        return out;
+    }
+
+    @SuppressWarnings("ReferenceEquality") // The rows are reused objects, see rowsOf.
+    private static boolean sameRows(List<Row> a, List<Row> b) {
+        if (a.size() != b.size()) {
+            return false;
+        }
+        for (int i = 0; i < a.size(); i++) {
+            if (a.get(i) != b.get(i)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Changes when the set of shown hosts does, not when only their values change. */
+    long hostsVersion() {
+        return hostsVersion;
+    }
+
+    /** One background task at a time: it answers for the hosts of the domain as they were when it started. */
+    private void askScope(List<HostResult> all) {
+        Executor work = scopeWork;
+        if (work == null || scopeBusy) {
+            return;
+        }
+        scopeStale = false;
+        if (all.isEmpty()) {
+            return;
+        }
+        scopeBusy = true;
+        List<String> hosts = all.stream().map(HostResult::host).toList();
+        Thread caller = Thread.currentThread();
+        work.execute(() -> {
+            Map<String, Boolean> answer = new HashMap<>();
+            try {
+                for (String h : hosts) {
+                    answer.put(h, inScope.test(h));
+                }
+            } catch (RuntimeException e) {
+                answer.clear();
+            }
+            boolean inPlace = Thread.currentThread() == caller;
+            Runnable deliver = () -> {
+                scopeBusy = false;
+                if (!answer.isEmpty()) {
+                    scope = Map.copyOf(answer);
+                    scopeAnswers++;
+                    if (!inPlace) {
+                        scopeShown.run();
+                    }
+                }
+            };
+            if (inPlace) {
+                deliver.run();
+            } else {
+                scopeResult.execute(deliver);
+            }
+        });
     }
 
     private String summary(List<HostResult> all) {
@@ -144,9 +284,18 @@ public final class ResultsTableModel extends AbstractTableModel {
         return leaksOutOfScope;
     }
 
-    /** Burp's scope for the host, asked once until {@link #forgetScope}. */
+    /** Burp's scope for the host, asked once until {@link #forgetScope}; the last answer while a new one is on its way. */
     public boolean inScope(String host) {
-        return scopeCache.computeIfAbsent(host, inScope::test);
+        Boolean v = scope.get(host);
+        if (v != null) {
+            return v;
+        }
+        if (scopeWork != null) {
+            return true;
+        }
+        boolean in = inScope.test(host);
+        scope.put(host, in);
+        return in;
     }
 
     /** "120 hosts, 9 with leaks, 40 not checked yet, 3 failed" over the whole domain, whatever the filter. */
@@ -196,15 +345,15 @@ public final class ResultsTableModel extends AbstractTableModel {
         boolean counted = h.checked();
         return switch (column) {
             case HOST -> h.host();
-            case RISK -> h.risk();
+            case RISK -> r.risk();
             case SCOPE -> r.inScope() ? "in" : "out";
             case TYPE -> h.typeLabel();
             case STEALER -> counted ? h.stealer() : "";
             case WORK -> counted ? h.work() : "";
             case PERSONAL -> counted ? h.personal() : "";
             case DB -> counted ? h.dbRecords() : "";
-            case CHANGE -> h.changeText();
-            case LATEST -> Objects.toString(h.latestBreach(), "");
+            case CHANGE -> r.change();
+            case LATEST -> r.latest();
             case LOGIN -> h.login() == null ? "" : h.login().label();
             case STATUS -> r.seen() ? h.status().label() + " (seen in responses)" : h.status().label();
             case BURP -> r.burpIssues() < 0 ? "" : r.burpIssues();
@@ -274,8 +423,12 @@ public final class ResultsTableModel extends AbstractTableModel {
                 .collect(Collectors.joining("; ")) + ". Newer leaks may exist: not every record is dated.";
     }
 
-    /** Burp's scope changed: the next refresh asks Burp again. */
+    /** Burp's scope changed: the next refresh asks Burp again. The rows keep their old values until the answer arrives. */
     public void forgetScope() {
-        scopeCache.clear();
+        if (scopeWork == null) {
+            scope.clear();
+        } else {
+            scopeStale = true;
+        }
     }
 }

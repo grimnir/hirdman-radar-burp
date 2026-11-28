@@ -365,4 +365,30 @@ class ResultsTableTest {
         table.getRowSorter().setSortKeys(List.of(new RowSorter.SortKey(ResultsTableModel.BURP, SortOrder.DESCENDING)));
         assertEquals(List.of("a.example.com", "b.example.com", "c.example.com"), viewHosts());
     }
+
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    void stringColumnsCompareByCodePointNotByCollator() {
+        javax.swing.table.TableRowSorter<ResultsTableModel> sorter =
+                (javax.swing.table.TableRowSorter<ResultsTableModel>) table.getRowSorter();
+        for (int c : new int[] {ResultsTableModel.HOST, ResultsTableModel.SCOPE, ResultsTableModel.CHANGE,
+                ResultsTableModel.LATEST, ResultsTableModel.LOGIN, ResultsTableModel.STATUS, ResultsTableModel.TRAFFIC}) {
+            java.util.Comparator order = sorter.getComparator(c);
+            assertTrue(order.compare("B", "a") < 0, "column " + c);
+        }
+    }
+
+    @Test
+    void theHostWidthIsFittedOnlyWhenTheSetOfHostsChanges() {
+        checked("a.example.com", 1, 0, 0, 0, "high");
+        show();
+        long first = model.hostsVersion();
+        // Another count on the same host: the same hosts.
+        checked("a.example.com", 2, 0, 0, 0, "high");
+        model.refresh();
+        assertEquals(first, model.hostsVersion());
+        checked("longer-name.example.com", 1, 0, 0, 0, "high");
+        model.refresh();
+        assertTrue(model.hostsVersion() != first);
+    }
 }
