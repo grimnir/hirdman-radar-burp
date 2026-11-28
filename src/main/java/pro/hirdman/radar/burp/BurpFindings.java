@@ -135,9 +135,11 @@ public final class BurpFindings {
     }
 
     private void read(String domain) {
+        boolean skipped = false;
         try {
             // Only the domain on screen is read: one the user has moved on from is asked for again when it is shown again.
             if (closed || !domain.equals(current)) {
+                skipped = true;
                 return;
             }
             List<String> hosts = hostsOf.apply(domain).stream().map(h -> h.toLowerCase(Locale.ROOT)).filter(h -> !loaded.contains(h))
@@ -155,7 +157,9 @@ public final class BurpFindings {
         } finally {
             synchronized (this) {
                 queued.remove(domain);
-                readOnce.add(domain);
+                if (!skipped) {
+                    readOnce.add(domain);
+                }
             }
         }
     }

@@ -29,6 +29,7 @@ class HostTrafficTest {
     final AtomicLong nanos = new AtomicLong(1_000);
     long walkMillis;
     int changes;
+    boolean throwOnChange;
     final Set<String> failing = new HashSet<>();
     final HostTraffic traffic = new HostTraffic((host, stop) -> {
         asked.add(host);
@@ -40,7 +41,12 @@ class HostTrafficTest {
     }, rows::contains, (task, delay) -> {
         delays.add(delay);
         queued.add(task);
-    }, () -> changes++, nanos::get);
+    }, () -> {
+        changes++;
+        if (throwOnChange) {
+            throw new IllegalStateException("redraw");
+        }
+    }, nanos::get);
 
     void runAll() {
         while (!queued.isEmpty()) {
@@ -202,5 +208,14 @@ class HostTrafficTest {
         });
         assertFalse(HostTraffic.inSiteMap(map, "a.example.com", () -> stop[0]));
         assertEquals(List.of("https://a.example.com/bad", "https://a.example.com/ok"), loaded);
+    }
+
+    @Test
+    void aRedrawThatThrowsNeitherHidesTheLookupNorStopsTheNextHosts() {
+        throwOnChange = true;
+        traffic.lookUp(List.of("a.example.com", "b.example.com"));
+        runAll();
+        assertEquals(List.of("a.example.com", "b.example.com"), asked);
+        assertEquals(Boolean.FALSE, traffic.traffic("b.example.com"));
     }
 }

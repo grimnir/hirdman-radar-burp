@@ -46,10 +46,12 @@ public final class HistoryMarks {
     /** Guarded by this: lower-case hosts waiting for the next walk. */
     private final Set<String> pending = new LinkedHashSet<>();
     private @Nullable ScheduledFuture<?> ticks;
-    private boolean closed;
+    private volatile boolean closed;
     private final LongSupplier nanoTime;
     /** No walk starts before this time. */
     private volatile long notBefore;
+    /** Whether a walk was ever made; the clock may be negative, so zero is no start value. */
+    private volatile boolean walked;
 
     public HistoryMarks(MontoyaApi api, ResultStore store, BooleanSupplier enabled, Executor burpThread,
             ScheduledExecutorService timer, BiConsumer<String, Throwable> error) {
@@ -110,7 +112,7 @@ public final class HistoryMarks {
 
     void tick() {
         synchronized (this) {
-            if (closed || pending.isEmpty() || nanoTime.getAsLong() - notBefore < 0) {
+            if (closed || pending.isEmpty() || (walked && nanoTime.getAsLong() - notBefore < 0)) {
                 return;
             }
         }
@@ -153,6 +155,8 @@ public final class HistoryMarks {
             return false;
         });
         long took = nanoTime.getAsLong() - start;
-        notBefore = start + (took > SLOW_WALK.toNanos() ? SLOW_PERIOD : PERIOD).toNanos();
+        // A second under the period, so the tick that comes one period after this walk's start is not turned away.
+        notBefore = start + (took > SLOW_WALK.toNanos() ? SLOW_PERIOD : PERIOD).minusSeconds(1).toNanos();
+        walked = true;
     }
 }

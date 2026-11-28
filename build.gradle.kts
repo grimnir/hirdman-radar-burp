@@ -83,7 +83,7 @@ tasks.test {
     systemProperty("java.awt.headless", "true")
     // Rule tests read the sources and READMEs, so a comment change reruns them.
     inputs.dir("src/main").withPathSensitivity(PathSensitivity.RELATIVE)
-    inputs.dir("docs").withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.files(fileTree("docs")).withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.files(fileTree(".") { include("README*.md") }).withPathSensitivity(PathSensitivity.RELATIVE)
 }
 

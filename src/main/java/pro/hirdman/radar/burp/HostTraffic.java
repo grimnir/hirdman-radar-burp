@@ -151,7 +151,11 @@ public final class HostTraffic {
                 } else if (!yes.contains(host)) {
                     no.add(host);
                 }
-                changed.run();
+                try {
+                    changed.run();
+                } catch (RuntimeException e) {
+                    // Only a redraw request: it must not hide the lookup's own failure or stop the next hosts.
+                }
             }
             boolean more;
             synchronized (this) {

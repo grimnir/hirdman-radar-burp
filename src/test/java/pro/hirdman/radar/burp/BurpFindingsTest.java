@@ -193,4 +193,14 @@ class BurpFindingsTest {
         runQueued();
         assertEquals(2, walks.size());
     }
+
+    @Test
+    void aSkippedDomainIsReadAfterTheShortDelayWhenItComesBack() {
+        findings.shown("example.com");
+        findings.shown("example.org");
+        runQueued();
+        delays.clear();
+        findings.shown("example.com");
+        assertEquals(List.of(BurpFindings.SHOW_DELAY), delays, "it was never read, so no long wait");
+    }
 }

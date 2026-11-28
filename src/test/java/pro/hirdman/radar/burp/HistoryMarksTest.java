@@ -231,12 +231,37 @@ class HistoryMarksTest {
     @Test
     void aClosedMarkerStopsAWalkInProgress() {
         checked("vpn.example.com", "high", 2);
-        Mutable m = new Mutable("", HighlightColor.NONE);
-        items.add(item("vpn.example.com", m));
-        walkMillis = 0;
-        marks.close();
-        // Closed before the walk: nothing is marked.
+        Mutable first = new Mutable("", HighlightColor.NONE);
+        Mutable later = new Mutable("", HighlightColor.NONE);
+        // The unload comes while the filter is going through the items.
+        ProxyHttpRequestResponse closing = fake(ProxyHttpRequestResponse.class, (m, a) -> {
+            if (m.equals("httpService")) {
+                marks.close();
+                return fake(HttpService.class, Map.of("host", "vpn.example.com"));
+            }
+            return m.equals("annotations") ? first.fake() : Fakes.DEFAULT;
+        });
+        items.addAll(List.of(closing, item("vpn.example.com", later)));
         marks.tick();
-        assertEquals("", m.notes);
+        assertEquals(1, walks.size());
+        assertEquals("", later.notes, "items after the unload are left alone");
+    }
+
+    @Test
+    void aNegativeClockDoesNotBlockTheFirstWalk() {
+        nanos.set(-5_000_000_000_000L);
+        checked("vpn.example.com", "high", 2);
+        marks.tick();
+        assertEquals(1, walks.size());
+    }
+
+    @Test
+    void aFastWalkRepeatsOnTheNextTick() {
+        checked("vpn.example.com", "high", 2);
+        marks.tick();
+        checked("mail.example.com", "high", 2);
+        nanos.addAndGet(HistoryMarks.PERIOD.toNanos());
+        marks.tick();
+        assertEquals(2, walks.size(), "every 30 s, not every 60 s");
     }
 }
