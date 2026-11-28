@@ -1559,6 +1559,64 @@ class RadarTabTest {
         assertEquals("no", tab().model.getValueAt(0, ResultsTableModel.TRAFFIC));
     }
 
+    /** Counts how often the table reads a host's marks, which it does when it makes rows of the shown domain. */
+    static final class CountingMarks implements HostMarks {
+        int reads;
+
+        @Override
+        public boolean hasBurpIssues() {
+            return true;
+        }
+
+        @Override
+        public int burpIssues(String host) {
+            reads++;
+            return -1;
+        }
+
+        @Override
+        public Boolean traffic(String host) {
+            return null;
+        }
+
+        @Override
+        public void shown(String domain) {
+            // Not needed.
+        }
+    }
+
+    @Test
+    void aChangeInAnotherDomainDoesNotRefreshTheShownRows() {
+        checked("a.example.com", "high");
+        tab().shown = () -> true;
+        CountingMarks marks = new CountingMarks();
+        tab().setHostMarks(marks);
+        tab().flush();
+        store.apply("other.org", new Check(false, "x.other.org", 0, 0, 0, 0, 1, true, List.of()), Instant.EPOCH);
+        // The new domain joins the list: one flush.
+        tab().tick();
+        int afterNew = marks.reads;
+        store.apply("other.org", new Check(false, "x.other.org", 0, 0, 0, 0, 2, true, List.of()), Instant.EPOCH);
+        tab().tick();
+        assertEquals(afterNew, marks.reads, "a known domain's change leaves the shown rows alone");
+        checked("b.example.com", "high");
+        tab().tick();
+        assertTrue(marks.reads > afterNew, "a change of the shown domain refreshes");
+    }
+
+    @Test
+    void aMarkChangeStillRefreshesTheShownRows() {
+        checked("a.example.com", "high");
+        tab().shown = () -> true;
+        CountingMarks marks = new CountingMarks();
+        tab().setHostMarks(marks);
+        tab().flush();
+        int before = marks.reads;
+        tab().marksChanged();
+        tab().tick();
+        assertTrue(marks.reads > before);
+    }
+
     private List<String> filterNames() {
         List<String> names = new java.util.ArrayList<>();
         for (int i = 0; i < tab().filterBox.getItemCount(); i++) {
