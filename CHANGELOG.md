@@ -155,6 +155,11 @@ All notable changes to this project are documented here. The format follows
   gathers found hosts for 5 minutes instead of 30 seconds, and adds all of
   them when the job ends. Target no longer stalls every 30 seconds during a
   long scan. Hosts appear in the site map later, but they are the same hosts.
+- Automatic issues are created in batches: the results of a job that arrive
+  within a second take one look through Burp's issues instead of one per
+  host, and Burp's scanner no longer waits for that look. Replaying a scan of
+  hundreds of hosts costs Burp a fraction of the work. Issue names, texts and
+  the rule of one issue per name and host are unchanged.
 
 ### Fixed
 

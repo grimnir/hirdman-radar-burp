@@ -15,6 +15,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import org.junit.jupiter.api.Test;
 import pro.hirdman.radar.api.ServerEvent.Finding;
@@ -66,15 +67,145 @@ class BurpIssuesTest {
             return null;
         });
         MontoyaApi api = fake(MontoyaApi.class, Map.of("scope", scope, "siteMap", siteMap, "logging", logging));
-        return new BurpIssues(api, () -> options, prefix -> {
-            calls.add("existing " + prefix);
+        return new BurpIssues(api, () -> {
+            optionReads.incrementAndGet();
+            return options;
+        }, roots -> {
+            calls.add("existing " + String.join(" ", new java.util.TreeSet<>(roots)));
+            duringWalk.run();
             if (lookupFails) {
                 throw new IllegalStateException("lookup failed");
             }
             List<AuditIssue> all = new ArrayList<>(others);
             existing.forEach(n -> all.add(issue(n, "https://vpn.example.com/")));
             return all;
-        }, spec -> issue(spec.name()));
+        }, spec -> issue(spec.name()), (task, delay) -> {
+            delays.add(delay);
+            gathered.add(() -> burpThread.execute(task));
+        });
+    }
+
+    final java.util.concurrent.atomic.AtomicInteger optionReads = new java.util.concurrent.atomic.AtomicInteger();
+    Runnable duringWalk = () -> { };
+    java.util.concurrent.Executor burpThread = Runnable::run;
+    final List<java.time.Duration> delays = new ArrayList<>();
+    final List<Runnable> gathered = new ArrayList<>();
+
+    static final String LOGIN = "Login page on a host with leaked records";
+
+    @Test
+    void aBatchOfHostsIsOneWalkOfBurpsIssues() {
+        // A replay of a scan with 400 hosts walked every issue of the project 400 times.
+        BurpIssues b = issues();
+        assertEquals(3, b.reportAll(List.of(row(HostStatus.CHECKED, STEALER), row("mail.example.com", HostStatus.CHECKED, STEALER),
+                row("www.example.com", HostStatus.CLEAN), row("web.example.com", HostStatus.CHECKED, STEALER))));
+        assertEquals(List.of("existing https://mail.example.com/ https://vpn.example.com/ https://web.example.com/"),
+                calls.stream().filter(c -> c.startsWith("existing")).toList());
+        assertEquals(1, optionReads.get(), "the settings are read once per batch");
+    }
+
+    @Test
+    void burpsIssuesAreWalkedForTheirRootsOnly() {
+        List<Boolean> matched = new ArrayList<>();
+        SiteMap siteMap = fake(SiteMap.class, (m, a) -> {
+            burp.api.montoya.sitemap.SiteMapFilter f = (burp.api.montoya.sitemap.SiteMapFilter) a[0];
+            for (String url : new String[] {"https://VPN.example.com:443/login", "https://vpn.example.com", "http://vpn.example.com/",
+                    "https://other.example.com/", "https://vpn.example.com:8443/", "not a url"}) {
+                matched.add(f.matches(fake(burp.api.montoya.sitemap.SiteMapNode.class, Map.of("url", url))));
+            }
+            return List.of();
+        });
+        BurpIssues.existing(fake(MontoyaApi.class, Map.of("siteMap", siteMap)), Set.of("https://vpn.example.com/"));
+        assertEquals(List.of(true, true, false, false, false, false), matched);
+    }
+
+    @Test
+    void theWalkDoesNotHoldUpTheScanner() throws Exception {
+        // The passive scan check runs on Burp's scanner threads; it must not wait while another batch walks.
+        BurpIssues b = issues();
+        b.report(row(HostStatus.CHECKED, STEALER));
+        java.util.concurrent.CountDownLatch walking = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        duringWalk = () -> {
+            walking.countDown();
+            try {
+                release.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        };
+        Thread other = new Thread(() -> b.report(row("mail.example.com", HostStatus.CHECKED, STEALER)));
+        other.start();
+        try {
+            assertTrue(walking.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            java.util.concurrent.CompletableFuture<List<AuditIssue>> scan = java.util.concurrent.CompletableFuture.supplyAsync(
+                    () -> b.forScan(row(HostStatus.CHECKED, STEALER)));
+            assertEquals(List.of(), scan.get(2, java.util.concurrent.TimeUnit.SECONDS));
+        } finally {
+            release.countDown();
+            other.join();
+        }
+        assertEquals(List.of(P + STEALER, P + STEALER), added);
+    }
+
+    @Test
+    void checkedRowsGatherIntoOneBatchOnTheBurpThread() {
+        List<Runnable> queued = new ArrayList<>();
+        burpThread = queued::add;
+        BurpIssues b = issues();
+        b.offer(row(HostStatus.CHECKED, STEALER));
+        b.offer(row("mail.example.com", HostStatus.CHECKED, STEALER));
+        b.offer(row(HostStatus.CHECKED, STEALER, WORK));
+        assertEquals(List.of(BurpIssues.GATHER), delays);
+        assertEquals(List.of(), calls, "the job thread never waits on Burp");
+        gathered.remove(0).run();
+        assertEquals(1, queued.size());
+        queued.remove(0).run();
+        assertEquals(List.of("existing https://mail.example.com/ https://vpn.example.com/"),
+                calls.stream().filter(c -> c.startsWith("existing")).toList());
+        assertEquals(List.of(P + STEALER, P + WORK, P + STEALER), added, "the newest row of a host counts");
+        assertEquals(1, optionReads.get());
+        b.offer(row("web.example.com", HostStatus.CHECKED, STEALER));
+        assertEquals(2, delays.size());
+    }
+
+    @Test
+    void gatheredRowsGetNoIssueWhenTheyAreNotAutomatic() {
+        options = new IssueOptions(false, false, Risk.LOW, null);
+        BurpIssues b = issues();
+        b.offer(row(HostStatus.CHECKED, STEALER));
+        b.offerLogin(row(HostStatus.CHECKED, STEALER).withLogin(LOGIN_PAGE));
+        gathered.forEach(Runnable::run);
+        assertEquals(List.of(), added);
+        assertEquals(List.of(), calls);
+    }
+
+    static final pro.hirdman.radar.model.LoginPage LOGIN_PAGE = new pro.hirdman.radar.model.LoginPage(
+            pro.hirdman.radar.model.LoginPage.Kind.PASSWORD_FORM, "Password form", "/login");
+
+    @Test
+    void aLoginNoteCreatesOnlyTheLoginIssue() {
+        // The findings of the host were up at its check; an issue deleted in Burp as a false one stays deleted.
+        BurpIssues b = issues();
+        b.offerLogin(row(HostStatus.CHECKED, STEALER).withLogin(LOGIN_PAGE));
+        gathered.remove(0).run();
+        assertEquals(List.of(P + LOGIN), added);
+        // A host that is also checked in the same batch gets everything.
+        b.offerLogin(row("mail.example.com", HostStatus.CHECKED, STEALER).withLogin(LOGIN_PAGE));
+        b.offer(row("mail.example.com", HostStatus.CHECKED, STEALER).withLogin(LOGIN_PAGE));
+        gathered.remove(0).run();
+        assertEquals(List.of(P + LOGIN, P + STEALER, P + LOGIN), added);
+    }
+
+    @Test
+    void afterUnloadGatheredRowsAreDropped() {
+        BurpIssues b = issues();
+        b.offer(row(HostStatus.CHECKED, STEALER));
+        b.close();
+        b.offer(row("mail.example.com", HostStatus.CHECKED, STEALER));
+        gathered.forEach(Runnable::run);
+        assertEquals(List.of(), added);
+        assertEquals(1, delays.size());
     }
 
     static AuditIssue issue(String name) {

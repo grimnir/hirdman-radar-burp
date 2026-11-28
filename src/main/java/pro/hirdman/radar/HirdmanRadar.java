@@ -115,7 +115,8 @@ public final class HirdmanRadar implements BurpExtension {
         project.throttleWhile(queue::busy);
 
         // Community Edition has no issues, so the tab offers no issue action.
-        ToIntFunction<List<HostResult>> createIssues = pro ? issues(api, settings, store, burpThread, timer) : null;
+        BurpIssues issues = pro ? issues(api, settings, store, burpThread, timer) : null;
+        ToIntFunction<List<HostResult>> createIssues = issues == null ? null : issues::reportAgain;
         store.addCheckListener(row -> {
             if (settings.snapshot().addToSiteMap()) {
                 siteMap.addFound(List.of(row.host()));
@@ -169,7 +170,11 @@ public final class HirdmanRadar implements BurpExtension {
         api.extension().registerUnloadingHandler(() -> {
             long end = System.nanoTime() + UNLOAD_BUDGET.toNanos();
             // First: a load ending during unload must not start a job or the traffic check.
-            runAll(log::logToError, project::unloading, traffic::close, tab::close, siteMap::close, queue::shutdown,
+            runAll(log::logToError, project::unloading, traffic::close, tab::close, siteMap::close, () -> {
+                if (issues != null) {
+                    issues.close();
+                }
+            }, queue::shutdown,
                     () -> burpThread.close(left(end, BURP_THREAD_WAIT)), () -> project.close(left(end, LOAD_WAIT)),
                     () -> stop(timer, left(end, TIMER_WAIT)));
         });
@@ -182,24 +187,20 @@ public final class HirdmanRadar implements BurpExtension {
 
     /**
      * Professional: automatic issues on checks, login pages and scope changes, and the passive scan check; all of them
-     * dedupe through one {@link BurpIssues}. Returns the row menu's action.
+     * dedupe through the one {@link BurpIssues} returned. Checked rows and login notes go in batches; the settings are read
+     * once per batch.
      */
-    private static ToIntFunction<List<HostResult>> issues(MontoyaApi api, RadarSettings settings, ResultStore store,
-            BurpThread burpThread, ScheduledExecutorService timer) {
+    private static BurpIssues issues(MontoyaApi api, RadarSettings settings, ResultStore store, BurpThread burpThread,
+            ScheduledExecutorService timer) {
         Logging log = api.logging();
-        BurpIssues issues = new BurpIssues(api, () -> settings.snapshot().issueOptions());
-        Consumer<HostResult> auto = row -> {
-            if (settings.snapshot().autoIssues()) {
-                burpThread.execute(() -> issues.report(row));
-            }
-        };
-        store.addCheckListener(auto);
-        store.addLoginListener(auto);
+        BurpIssues issues = new BurpIssues(api, () -> settings.snapshot().issueOptions(), burpThread, timer);
+        store.addCheckListener(issues::offer);
+        store.addLoginListener(issues::offerLogin);
         api.scope().registerScopeChangeHandler(new ScopeIssues(store::all, () -> settings.snapshot().autoIssues(),
                 issues::reportAll, burpThread, log::logToError, (task, delay) -> SharedTimer.later(timer, task, delay)));
         api.scanner().registerPassiveScanCheck(new RadarScanCheck(store::host, issues::forScan, log::logToError),
                 ScanCheckType.PER_HOST);
-        return issues::reportAgain;
+        return issues;
     }
 
     /** The last unload step: the shared timer, once nothing else can queue on it, gets up to {@code wait} to end. */
