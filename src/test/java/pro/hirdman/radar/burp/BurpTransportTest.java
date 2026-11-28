@@ -52,6 +52,7 @@ class BurpTransportTest {
         return x;
     });
 
+    final OwnRequests own = new OwnRequests(() -> "https://scan.hirdman.pro");
     final BurpTransport transport = new BurpTransport(http, url -> {
         calls.add("url " + url);
         request.set(fake(HttpRequest.class, (m, a) -> {
@@ -62,7 +63,7 @@ class BurpTransportTest {
     }, d -> {
         timeout.set(d);
         return options;
-    }, () -> verify, () -> off, warnings::add);
+    }, () -> verify, () -> off, warnings::add, own);
 
     @Test
     void nothingIsSentWhileTheProjectIsOff() {
@@ -274,5 +275,50 @@ class BurpTransportTest {
         answer.set(response(200, List.of(), "{}", sent));
         transport.send("GET", JOBS, own, null, Duration.ofSeconds(5));
         assertEquals(List.of(), warnings);
+    }
+
+    @Test
+    void aRequestDroppedForCredentialsIsAlteredWhateverTheDropLooksLike() {
+        // How Burp reports a dropped request (an exception, no response, an empty one) is not known: any of them counts.
+        String expected = "Burp added credentials to the radar request (Cookie)."
+                + " Exclude the radar server from session handling rules.";
+        AtomicReference<Object> result = new AtomicReference<>();
+        Http dropping = fake(Http.class, (m, a) -> {
+            own.dropped(List.of("Cookie"));
+            if (result.get() instanceof RuntimeException e) {
+                throw e;
+            }
+            return result.get();
+        });
+        BurpTransport t = new BurpTransport(dropping, url -> fake(HttpRequest.class, Map.of("withMethod",
+                fake(HttpRequest.class, Map.of()))), d -> options, () -> false, () -> false, warnings::add, own);
+        for (Object r : new Object[] {new IllegalStateException("dropped"), null,
+                fake(HttpRequestResponse.class, Map.of("response", fake(HttpResponse.class, Map.of("toByteArray",
+                        fake(ByteArray.class, Map.of("length", 0)), "statusCode", (short) 0))))}) {
+            result.set(r);
+            Transport.Altered e = assertThrows(Transport.Altered.class,
+                    () -> t.send("GET", JOBS, Map.of(), null, Duration.ofSeconds(5)));
+            assertEquals(expected, e.getMessage());
+        }
+        assertEquals(List.of("Hirdman Radar: " + expected), warnings, "noted once");
+    }
+
+    @Test
+    void aFailureWithoutADropIsAnOrdinaryError() {
+        answer.set(new IllegalStateException("network down"));
+        IOException e = assertThrows(IOException.class, () -> transport.send("GET", JOBS, Map.of(), null, Duration.ofSeconds(1)));
+        assertTrue(!(e instanceof Transport.Altered));
+        assertEquals(List.of(), warnings);
+    }
+
+    @Test
+    void aDropElsewhereDoesNotSpoilAnAnswerThatCame() throws IOException {
+        Http other = fake(Http.class, (m, a) -> {
+            own.dropped(List.of("Cookie"));
+            return response(200, List.of(), "{}");
+        });
+        BurpTransport t = new BurpTransport(other, url -> fake(HttpRequest.class, Map.of("withMethod",
+                fake(HttpRequest.class, Map.of()))), d -> options, () -> false, () -> false, warnings::add, own);
+        assertEquals(200, t.send("GET", JOBS, Map.of(), null, Duration.ofSeconds(5)).status());
     }
 }

@@ -84,6 +84,7 @@ public final class RadarTab extends JPanel {
     /** The footer link: the site with source tags, so visits from Burp can be told apart. */
     static final String SITE_LINK = Link.tagged(SITE);
     static final String WORKING = "Results appear here as hosts are checked.";
+    static final String AUTO_WAIT = "Automatic checks wait while Burp's tasks are paused";
     static final String NOT_SAVED = "Results are not being saved to the project";
     static final String LOADING = "Loading saved results...";
     static final String NOT_LOADED = "Saved results could not be loaded. Details are in the extension's Errors tab.";
@@ -167,6 +168,8 @@ public final class RadarTab extends JPanel {
     final ServerStatus server;
     /** Shown while Burp refuses to save the results: they are lost when Burp closes. */
     final JLabel savingWarning = label(NOT_SAVED);
+    /** While Burp's tasks are paused and automatic checks of hosts seen in traffic wait. */
+    final JLabel autoWait = label(AUTO_WAIT);
     /** While the saved results load, or when they could not be. */
     final JLabel loadNote = label(LOADING);
     final JCheckBox projectBox = new JCheckBox("Private project: send nothing to the radar server");
@@ -574,6 +577,8 @@ public final class RadarTab extends JPanel {
                 + "disk full. Results checked since then are lost when Burp closes. Details are in the extension's Errors tab.");
         savingWarning.setVisible(false);
         notes.add(savingWarning);
+        autoWait.setVisible(false);
+        notes.add(autoWait);
         loadNote.setVisible(false);
         notes.add(loadNote);
         line.add(notes, BorderLayout.EAST);
@@ -912,6 +917,11 @@ public final class RadarTab extends JPanel {
     /** Whether saving results to the project fails; on the EDT. */
     public void showSaving(boolean fails) {
         savingWarning.setVisible(fails);
+    }
+
+    /** Whether automatic checks of hosts seen in traffic wait because Burp's tasks are paused; on the EDT. */
+    public void showAutoWait(boolean waiting) {
+        autoWait.setVisible(waiting);
     }
 
     /** Called by the job queue from any thread. */

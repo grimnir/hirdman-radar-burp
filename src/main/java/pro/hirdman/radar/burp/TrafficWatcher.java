@@ -21,6 +21,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
+import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 import pro.hirdman.radar.jobs.Job;
 import pro.hirdman.radar.jobs.JobQueue;
@@ -47,6 +48,12 @@ public final class TrafficWatcher implements HttpHandler {
     private final AtomicBoolean loggedResponse = new AtomicBoolean();
     private final Consumer<HttpResponseReceived> responses;
     private final Function<HttpRequestToBeSent, RequestToBeSentAction> passRequest;
+    private final Supplier<RequestToBeSentAction> dropRequest;
+    private final OwnRequests own;
+    private final BooleanSupplier paused;
+    private final Consumer<Boolean> waiting;
+    /** Last state told to {@code waiting}; only the drain thread touches it. */
+    private boolean told;
     private final Function<HttpResponseReceived, ResponseReceivedAction> passResponse;
     private final RepeatedFailure drainFailure;
     private final ScheduledExecutorService timer;
@@ -60,12 +67,15 @@ public final class TrafficWatcher implements HttpHandler {
      * {@code enabled} is read at most once a second on the request path and at every drain. {@code notes} takes log lines
      * without a stack, {@code error} failures with theirs. {@code responses} gets every response except the plugin's own, on
      * Burp's threads, whatever {@code enabled} says: it only looks and sends nothing. The drain runs on {@code timer}, the
-     * plugin's shared one, which this watcher never shuts down.
+     * plugin's shared one, which this watcher never shuts down. {@code own} finds the plugin's own calls that carry
+     * credentials, and they are dropped. {@code paused}: Burp's task execution is paused, so the drain waits;
+     * {@code waiting} hears when that wait starts and ends, whatever thread.
      */
     public TrafficWatcher(NewHostBatcher batcher, BooleanSupplier enabled, JobQueue queue, Consumer<String> notes,
-            BiConsumer<String, Throwable> error, Consumer<HttpResponseReceived> responses, ScheduledExecutorService timer) {
+            BiConsumer<String, Throwable> error, Consumer<HttpResponseReceived> responses, ScheduledExecutorService timer,
+            OwnRequests own, BooleanSupplier paused, Consumer<Boolean> waiting) {
         this(batcher, enabled, queue, notes, error, responses, RequestToBeSentAction::continueWith,
-                ResponseReceivedAction::continueWith, System::nanoTime, timer);
+                ResponseReceivedAction::continueWith, System::nanoTime, timer, own, RequestToBeSentAction::drop, paused, waiting);
     }
 
     /** The pass-through factories work only inside Burp, so tests hand in their own, and a clock. */
@@ -73,7 +83,12 @@ public final class TrafficWatcher implements HttpHandler {
             BiConsumer<String, Throwable> error, Consumer<HttpResponseReceived> responses,
             Function<HttpRequestToBeSent, RequestToBeSentAction> passRequest,
             Function<HttpResponseReceived, ResponseReceivedAction> passResponse, LongSupplier nanoTime,
-            ScheduledExecutorService timer) {
+            ScheduledExecutorService timer, OwnRequests own, Supplier<RequestToBeSentAction> dropRequest, BooleanSupplier paused,
+            Consumer<Boolean> waiting) {
+        this.own = own;
+        this.dropRequest = dropRequest;
+        this.paused = paused;
+        this.waiting = waiting;
         this.batcher = batcher;
         this.timer = timer;
         this.enabled = enabled;
@@ -89,9 +104,13 @@ public final class TrafficWatcher implements HttpHandler {
 
     @Override
     public RequestToBeSentAction handleHttpRequestToBeSent(HttpRequestToBeSent request) {
-        // The plugin's own calls to the radar server come from EXTENSIONS and are never noted; Intruder, Scanner and
-        // Sequencer only repeat hosts already seen.
+        // The plugin's own calls to the radar server come from EXTENSIONS and are never noted, and one that carries
+        // credentials is dropped; Intruder, Scanner and Sequencer only repeat hosts already seen. Burp AI's hosts are
+        // noted like a person's.
         try {
+            if (own.shouldDrop(request)) {
+                return dropRequest.get();
+            }
             if (watching.get() && !request.toolSource().isFromTool(ToolType.EXTENSIONS, ToolType.INTRUDER, ToolType.SCANNER,
                     ToolType.SEQUENCER)) {
                 note(request);
@@ -121,8 +140,9 @@ public final class TrafficWatcher implements HttpHandler {
     @Override
     public ResponseReceivedAction handleHttpResponseReceived(HttpResponseReceived response) {
         try {
-            // Intruder, Scanner and Sequencer replay pages already seen; their volume is not worth parsing.
-            if (!response.toolSource().isFromTool(ToolType.EXTENSIONS, ToolType.INTRUDER, ToolType.SCANNER, ToolType.SEQUENCER)) {
+            // Intruder, Scanner, Sequencer and Burp AI send pages in volume; their responses are not worth parsing.
+            if (!response.toolSource().isFromTool(ToolType.EXTENSIONS, ToolType.INTRUDER, ToolType.SCANNER, ToolType.SEQUENCER,
+                    ToolType.BURP_AI)) {
                 responses.accept(response);
             }
         } catch (RuntimeException e) {
@@ -178,6 +198,13 @@ public final class TrafficWatcher implements HttpHandler {
         }
         if (!enabled.getAsBoolean()) {
             batcher.clear();
+            tell(false);
+            return;
+        }
+        // Paused tasks in Burp are paused here too: the hosts stay in the batcher for the first drain after the resume.
+        boolean wait = paused.getAsBoolean();
+        tell(wait);
+        if (wait) {
             return;
         }
         // While the last check waits (hourly limit, busy server), new hosts stay in the batcher instead of piling up jobs.
@@ -187,6 +214,13 @@ public final class TrafficWatcher implements HttpHandler {
         List<String> hosts = batcher.drain(now);
         if (!hosts.isEmpty()) {
             last = queue.checkFromTraffic(hosts);
+        }
+    }
+
+    private void tell(boolean wait) {
+        if (wait != told) {
+            told = wait;
+            waiting.accept(wait);
         }
     }
 

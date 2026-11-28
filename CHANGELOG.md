@@ -169,6 +169,18 @@ All notable changes to this project are documented here. The format follows
   again on purpose. Rows checked while *Create issues automatically* was off
   no longer get issues from a later scope change, only from a check or that
   menu item.
+- A request of the plugin to its radar server that carries credentials added by
+  a session handling rule or another extension (a cookie, an authorization
+  header, a token) is dropped before it leaves Burp, and the job stops with the
+  usual message about excluding the radar server from the rules. Before, such
+  a request was sent once and only its answer was refused. Requests to targets
+  are never touched.
+- Responses of Burp AI are not searched for login pages, like those of the
+  Scanner and Intruder. New in-scope hosts it contacts still count as seen in
+  traffic.
+- While Burp's task execution is paused (Dashboard), automatic checks of hosts
+  seen in traffic wait and the Hirdman Radar tab says so. The hosts are sent
+  after the resume. Checks you start yourself are not affected.
 
 ### Fixed
 

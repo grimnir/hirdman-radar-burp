@@ -26,6 +26,7 @@ import pro.hirdman.radar.burp.BurpThread;
 import pro.hirdman.radar.burp.BurpTransport;
 import pro.hirdman.radar.burp.Diagnostics;
 import pro.hirdman.radar.burp.LoginWatch;
+import pro.hirdman.radar.burp.OwnRequests;
 import pro.hirdman.radar.burp.ProjectStore;
 import pro.hirdman.radar.burp.ProxyHighlight;
 import pro.hirdman.radar.burp.RadarEditor;
@@ -35,6 +36,7 @@ import pro.hirdman.radar.burp.RadarScanCheck;
 import pro.hirdman.radar.burp.RadarSettings;
 import pro.hirdman.radar.burp.ScopeIssues;
 import pro.hirdman.radar.burp.SharedTimer;
+import pro.hirdman.radar.burp.TaskPause;
 import pro.hirdman.radar.burp.TrafficWatcher;
 import pro.hirdman.radar.config.ProjectSwitch;
 import pro.hirdman.radar.jobs.JobQueue;
@@ -77,7 +79,9 @@ public final class HirdmanRadar implements BurpExtension {
         // Starts empty: the saved results load in the background once everything is built, see the end.
         ResultStore store = new ResultStore();
 
-        BurpTransport transport = new BurpTransport(api.http(), settings::verifyTls, projectSwitch::off, log::logToError);
+        OwnRequests ownRequests = new OwnRequests(settings::serverUrl);
+        BurpTransport transport = new BurpTransport(api.http(), settings::verifyTls, projectSwitch::off, log::logToError,
+                ownRequests);
         Supplier<Radar> radar = () -> RadarClient.of(settings.serverUrl(), transport);
         Consumer<String> events = e -> {
             if (JobRunner.isFailure(e)) {
@@ -157,7 +161,8 @@ public final class HirdmanRadar implements BurpExtension {
         NewHostBatcher batcher = new NewHostBatcher(Duration.ofSeconds(60), Duration.ofHours(24),
                 store::lastChecked, () -> settings.snapshot().serverHost());
         TrafficWatcher traffic = new TrafficWatcher(batcher, settings::watchTraffic, queue, log::logToError, log::logToError,
-                new LoginWatch(store), timer);
+                new LoginWatch(store), timer, ownRequests, new TaskPause(() -> api.burpSuite().taskExecutionEngine())::paused,
+                waiting -> SwingUtilities.invokeLater(() -> tab.showAutoWait(waiting)));
         api.http().registerHttpHandler(traffic);
         api.proxy().registerResponseHandler(new ProxyHighlight(store, settings::highlightProxy, log::logToError));
         RadarPayloads.all(store::all, api.scope()::isInScope).forEach(api.intruder()::registerPayloadGeneratorProvider);

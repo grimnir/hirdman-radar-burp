@@ -1154,6 +1154,17 @@ class RadarTabTest {
     }
 
     @Test
+    void whileBurpsTasksArePausedTheTabSaysAutomaticChecksWait() {
+        assertFalse(tab().autoWait.isVisible());
+        tab().showAutoWait(true);
+        assertTrue(tab().autoWait.isVisible());
+        assertEquals("Automatic checks wait while Burp's tasks are paused", tab().autoWait.getText());
+        assertSame(tab().server.tlsWarning.getParent(), tab().autoWait.getParent(), "next to the server line");
+        tab().showAutoWait(false);
+        assertFalse(tab().autoWait.isVisible());
+    }
+
+    @Test
     void whileSavedResultsLoadTheTabSaysSo() {
         assertFalse(tab().loadNote.isVisible());
         tab().showLoad(true, false);

@@ -10,10 +10,8 @@ import burp.api.montoya.http.message.responses.HttpResponse;
 import java.io.IOException;
 import java.net.URI;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -21,7 +19,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
-import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 import pro.hirdman.radar.api.BodyReader;
 import pro.hirdman.radar.api.Reply;
@@ -33,13 +30,6 @@ import pro.hirdman.radar.api.Transport;
  */
 public final class BurpTransport implements Transport {
 
-    /** Headers Burp itself sets on every request; the rest must be the plugin's own. */
-    private static final Set<String> BURP_HEADERS = Set.of("host", "content-length", "connection");
-
-    /** Header names that carry a login, a session or a key. */
-    private static final Pattern CREDENTIAL =
-            Pattern.compile("cookie|authorization|auth|token|session|key|secret|csrf|xsrf|password|jwt|bearer");
-
     private final Http http;
     private final Function<String, HttpRequest> fromUrl;
     private final Function<Duration, RequestOptions> options;
@@ -48,24 +38,27 @@ public final class BurpTransport implements Transport {
     private final Consumer<String> warn;
     private final AtomicBoolean warnedCredentials = new AtomicBoolean();
     private final AtomicBoolean warnedOther = new AtomicBoolean();
+    private final OwnRequests own;
 
     /**
      * {@code off}: the project keeps everything in Burp, so nothing is sent, not even a job already running.
      * {@code warn} gets one note when Burp adds credentials, and one when it adds other headers, to the plugin's requests.
+     * {@code own} tells of requests the handler dropped for credentials.
      */
-    public BurpTransport(Http http, BooleanSupplier verifyTls, BooleanSupplier off, Consumer<String> warn) {
-        this(http, HttpRequest::httpRequestFromUrl, BurpTransport::options, verifyTls, off, warn);
+    public BurpTransport(Http http, BooleanSupplier verifyTls, BooleanSupplier off, Consumer<String> warn, OwnRequests own) {
+        this(http, HttpRequest::httpRequestFromUrl, BurpTransport::options, verifyTls, off, warn, own);
     }
 
     /** Burp's factories work only inside Burp, so tests pass their own. */
     BurpTransport(Http http, Function<String, HttpRequest> fromUrl, Function<Duration, RequestOptions> options,
-            BooleanSupplier verifyTls, BooleanSupplier off, Consumer<String> warn) {
+            BooleanSupplier verifyTls, BooleanSupplier off, Consumer<String> warn, OwnRequests own) {
         this.http = http;
         this.fromUrl = fromUrl;
         this.options = options;
         this.verifyTls = verifyTls;
         this.off = off;
         this.warn = warn;
+        this.own = own;
     }
 
     @Override
@@ -86,14 +79,17 @@ public final class BurpTransport implements Transport {
         if (verifyTls.getAsBoolean()) {
             o = o.withUpstreamTLSVerification();
         }
+        long dropsBefore = own.drops();
         HttpRequestResponse sent;
         try {
             sent = http.sendRequest(request, o);
         } catch (RuntimeException e) {
+            throwIfDropped(dropsBefore);
             throw new IOException("No response from " + url.getHost() + ": " + e.getMessage(), e);
         }
         HttpResponse response = sent == null ? null : sent.response();
-        if (response == null) {
+        if (response == null || (own.drops() != dropsBefore && empty(response))) {
+            throwIfDropped(dropsBefore);
             throw new IOException("No response from " + url.getHost());
         }
         checkSentHeaders(sent.request(), headers);
@@ -113,38 +109,43 @@ public final class BurpTransport implements Transport {
         return new Reply(response.statusCode(), replyHeaders, BodyReader.read(response.body().getBytes(), encoding));
     }
 
+    /** A request the handler dropped has no answer; only a failed send is blamed on a drop, so a drop on another thread is harmless. */
+    private void throwIfDropped(long dropsBefore) throws Altered {
+        if (own.drops() != dropsBefore) {
+            throw altered(own.lastCredentials());
+        }
+    }
+
+    private static boolean empty(HttpResponse response) {
+        return response.statusCode() == 0 || response.toByteArray().length() == 0;
+    }
+
+    private Altered altered(String names) {
+        String message = "Burp added credentials to the radar request (" + names
+                + "). Exclude the radar server from session handling rules.";
+        if (warnedCredentials.compareAndSet(false, true)) {
+            warn.accept("Hirdman Radar: " + message);
+        }
+        return new Altered(message);
+    }
+
     /**
      * Burp's session handling rules and other extensions can add the target's cookies or tokens to any request it
      * sends. A request carrying such credentials is reported and its answer dropped, so the job stops instead of
      * sending them again. Other added headers, such as a bug bounty marker, are noted once and the request goes on.
      */
-    private void checkSentHeaders(@Nullable HttpRequest sent, Map<String, String> own) throws Altered {
+    private void checkSentHeaders(@Nullable HttpRequest sent, Map<String, String> ownHeaders) throws Altered {
         if (sent == null) {
             return;
         }
-        Set<String> expected = new HashSet<>(BURP_HEADERS);
-        own.keySet().forEach(k -> expected.add(k.toLowerCase(Locale.ROOT)));
-        List<String> credentials = new ArrayList<>();
-        List<String> other = new ArrayList<>();
-        for (HttpHeader h : sent.headers()) {
-            String name = h.name();
-            String lower = name.toLowerCase(Locale.ROOT);
-            // HTTP/2 pseudo-headers carry the method, path and host.
-            if (name.startsWith(":") || expected.contains(lower) || credentials.contains(name) || other.contains(name)) {
-                continue;
-            }
-            (CREDENTIAL.matcher(lower).find() ? credentials : other).add(name);
+        Set<String> expected = new HashSet<>(CredentialHeaders.BURP_HEADERS);
+        ownHeaders.keySet().forEach(k -> expected.add(k.toLowerCase(Locale.ROOT)));
+        CredentialHeaders.Added added = CredentialHeaders.classify(sent.headers(), expected);
+        if (!added.credentials().isEmpty()) {
+            throw altered(String.join(", ", added.credentials()));
         }
-        if (!credentials.isEmpty()) {
-            String message = "Burp added credentials to the radar request (" + String.join(", ", credentials)
-                    + "). Exclude the radar server from session handling rules.";
-            if (warnedCredentials.compareAndSet(false, true)) {
-                warn.accept("Hirdman Radar: " + message);
-            }
-            throw new Altered(message);
-        }
-        if (!other.isEmpty() && warnedOther.compareAndSet(false, true)) {
-            warn.accept("Hirdman Radar: Burp added headers to the radar request (" + String.join(", ", other)
+        if (!added.other().isEmpty() && warnedOther.compareAndSet(false, true)) {
+            warn.accept("Hirdman Radar: Burp added headers to the radar request (" + String.join(", ", added.other())
                     + "). They are sent to the radar server too.");
         }
     }

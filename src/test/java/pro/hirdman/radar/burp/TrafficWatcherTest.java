@@ -72,6 +72,11 @@ class TrafficWatcherTest {
     NewHostBatcher batcher = new NewHostBatcher(Duration.ofSeconds(60), Duration.ofHours(24), h -> Optional.empty(),
             () -> "scan.hirdman.pro");
     TrafficWatcher watcher;
+    final RequestToBeSentAction dropped = fake(RequestToBeSentAction.class, Map.of());
+    String serverUrl = "https://scan.hirdman.pro";
+    final OwnRequests own = new OwnRequests(() -> serverUrl);
+    final AtomicBoolean paused = new AtomicBoolean();
+    final List<Boolean> waiting = new CopyOnWriteArrayList<>();
     /** The watcher's clock for repeated failures, in nanoseconds. */
     final java.util.concurrent.atomic.AtomicLong nanos = new java.util.concurrent.atomic.AtomicLong(1_000);
 
@@ -83,7 +88,7 @@ class TrafficWatcherTest {
             }, r -> {
                 passed.add(r);
                 return received;
-            }, nanos::get, TestJobs.timer());
+            }, nanos::get, TestJobs.timer(), own, () -> dropped, paused::get, waiting::add);
         }
         return watcher;
     }
@@ -94,6 +99,24 @@ class TrafficWatcherTest {
             watcher.close();
         }
         queue.shutdown();
+    }
+
+    /** A request of {@code tool} to {@code host}:{@code port} with the given path and header names. */
+    static HttpRequestToBeSent to(ToolType tool, String host, int port, boolean secure, String path, String... headerNames) {
+        ToolSource source = fake(ToolSource.class, (m, a) -> switch (m) {
+            case "toolType" -> tool;
+            case "isFromTool" -> Arrays.asList((ToolType[]) a[0]).contains(tool);
+            default -> Fakes.DEFAULT;
+        });
+        HttpService service = fake(HttpService.class, Map.of("host", host, "port", port, "secure", secure));
+        List<burp.api.montoya.http.message.HttpHeader> headers = Arrays.stream(headerNames)
+                .map(n -> fake(burp.api.montoya.http.message.HttpHeader.class, Map.of("name", n, "value", "v"))).toList();
+        return fake(HttpRequestToBeSent.class, Map.of("toolSource", source, "httpService", service, "path", path,
+                "headers", headers, "isInScope", false));
+    }
+
+    static HttpRequestToBeSent radarCall(String... headerNames) {
+        return to(ToolType.EXTENSIONS, "scan.hirdman.pro", 443, true, "/api/v1/jobs", headerNames);
     }
 
     static HttpRequestToBeSent request(String host, boolean inScope, ToolType tool) {
@@ -354,5 +377,87 @@ class TrafficWatcherTest {
         watcher().handleHttpRequestToBeSent(request("a.example.com", true, ToolType.PROXY));
         watcher().drainNow(T0.plusSeconds(120));
         assertEquals(List.of(List.of("a.example.com"), List.of("a.example.com")), queue.jobs().stream().map(Job::hosts).toList());
+    }
+
+    @Test
+    void aRadarCallWithTheTargetsCookieIsDroppedAndCounted() {
+        HttpRequestToBeSent r = radarCall("Host", "User-Agent", "Accept", "Content-Type", "Cookie");
+        assertSame(dropped, watcher().handleHttpRequestToBeSent(r));
+        assertEquals(1, own.drops());
+        assertEquals("Cookie", own.lastCredentials());
+        assertEquals(List.of(), passed, "a dropped request is not passed on");
+    }
+
+    @Test
+    void aRadarCallWithoutCredentialsContinues() {
+        HttpRequestToBeSent r = radarCall("Host", "User-Agent", "Accept", "Accept-Encoding", "Content-Type", "X-Bug-Bounty");
+        assertSame(sent, watcher().handleHttpRequestToBeSent(r));
+        assertEquals(0, own.drops());
+        assertEquals(List.of(r), passed);
+    }
+
+    @Test
+    void onlyTheRadarsOwnCallsToItsServerAreDropped() {
+        // Another tool, another host, another port, plain http, or a path outside /api/v1/: all continue.
+        List<HttpRequestToBeSent> others = List.of(
+                to(ToolType.PROXY, "scan.hirdman.pro", 443, true, "/api/v1/jobs", "Cookie"),
+                to(ToolType.EXTENSIONS, "target.example.com", 443, true, "/api/v1/jobs", "Cookie"),
+                to(ToolType.EXTENSIONS, "scan.hirdman.pro", 8443, true, "/api/v1/jobs", "Cookie"),
+                to(ToolType.EXTENSIONS, "scan.hirdman.pro", 443, false, "/api/v1/jobs", "Cookie"),
+                to(ToolType.EXTENSIONS, "scan.hirdman.pro", 443, true, "/other", "Cookie"));
+        for (HttpRequestToBeSent r : others) {
+            assertSame(sent, watcher().handleHttpRequestToBeSent(r));
+        }
+        assertEquals(0, own.drops());
+    }
+
+    @Test
+    void theServerUrlOfTheMomentDecidesAndAnOddOneDropsNothing() {
+        serverUrl = "https://scan.example.org:8443";
+        assertSame(dropped, watcher().handleHttpRequestToBeSent(
+                to(ToolType.EXTENSIONS, "SCAN.example.org", 8443, true, "/api/v1/meta", "Authorization")));
+        serverUrl = "not a url";
+        assertSame(sent, watcher().handleHttpRequestToBeSent(radarCall("Cookie")));
+        assertEquals(1, own.drops());
+    }
+
+    @Test
+    void aRequestThatCannotBeReadContinuesAndIsLoggedOnce() {
+        HttpRequestToBeSent broken = fake(HttpRequestToBeSent.class, (m, a) -> {
+            throw new IllegalStateException("broken " + m);
+        });
+        assertSame(sent, watcher().handleHttpRequestToBeSent(broken));
+        assertEquals(0, own.drops());
+    }
+
+    @Test
+    void burpAiResponsesAreNotLookedAtButItsHostsAreNoted() {
+        watcher().handleHttpResponseReceived(response(ToolType.BURP_AI));
+        assertEquals(List.of(), looked);
+        watcher().handleHttpRequestToBeSent(request("a.example.com", true, ToolType.BURP_AI));
+        watcher().drainNow(T0);
+        assertEquals(List.of(List.of("a.example.com")), queue.jobs().stream().map(Job::hosts).toList());
+    }
+
+    @Test
+    void whilePausedNothingIsSentAndTheHostsStayForTheNextDrain() {
+        watcher().handleHttpRequestToBeSent(request("a.example.com", true, ToolType.PROXY));
+        paused.set(true);
+        watcher().drainNow(T0);
+        watcher().drainNow(T0.plusSeconds(60));
+        assertTrue(queue.jobs().isEmpty());
+        assertEquals(List.of(true), waiting, "the tab hears of the wait once");
+        paused.set(false);
+        watcher().drainNow(T0.plusSeconds(120));
+        assertEquals(List.of(List.of("a.example.com")), queue.jobs().stream().map(Job::hosts).toList());
+        assertEquals(List.of(true, false), waiting);
+    }
+
+    @Test
+    void theWaitIsNotShownWhileTheWatchIsOffAndItsStateIsNotAskedThen() {
+        enabled.set(false);
+        paused.set(true);
+        watcher().drainNow(T0);
+        assertEquals(List.of(), waiting);
     }
 }
