@@ -54,6 +54,13 @@ class SingleCopyTest {
     }
 
     @Test
+    void aCopyWithoutAFileNameIsNamedWithoutOne() {
+        new SingleCopy(properties, "project-1", null, "t1").check(() -> false);
+        assertEquals("Another copy of Hirdman Radar is loaded. Unload one in Extensions > Installed.",
+                copy("t2", "/opt/burp/second.jar").check(() -> false));
+    }
+
+    @Test
     void anotherProjectInTheSameBurpIsNotAnotherCopy() {
         copy("t1", "/opt/burp/first.jar").check(() -> false);
         assertNull(new SingleCopy(properties, "project-2", "/opt/burp/first.jar", "t2").check(() -> false));

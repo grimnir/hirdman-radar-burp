@@ -223,12 +223,14 @@ public final class RadarTab extends JPanel {
     /**
      * {@code report} turns the selected rows into Burp issues and returns how many it created, null where Burp has no
      * issues (Community Edition); {@code toOrganizer} copies the login pages of the rows from Burp's stores to Organizer and
-     * returns the event log line; {@code scopeHosts} lists the in-scope hosts of the site map. Both run in the background.
+     * returns the event log line; {@code scopeHosts} lists the hosts of the site map that the given scope test passes. Both
+     * run in the background.
      */
     public RadarTab(MontoyaApi api, ResultStore store, JobQueue queue, MetaGate gate, Supplier<Options> options,
             ProjectSwitch projectSwitch, Supplier<Radar> radar, @Nullable ToIntFunction<List<HostResult>> report,
             Function<List<String>, String> addToSiteMap, Function<List<HostResult>, String> toOrganizer,
-            Supplier<List<String>> scopeHosts, BooleanSupplier verifyTls, Supplier<Component> dialogParent, Shortcuts shortcuts) {
+            Function<Predicate<String>, List<String>> scopeHosts, BooleanSupplier verifyTls, Supplier<Component> dialogParent,
+            Shortcuts shortcuts) {
         this(api, store, queue, gate, options, projectSwitch, radar, report, addToSiteMap, toOrganizer, scopeHosts, verifyTls,
                 dialogParent, shortcuts, TabTasks.threads());
     }
@@ -236,7 +238,8 @@ public final class RadarTab extends JPanel {
     RadarTab(MontoyaApi api, ResultStore store, JobQueue queue, MetaGate gate, Supplier<Options> options,
             ProjectSwitch projectSwitch, Supplier<Radar> radar, @Nullable ToIntFunction<List<HostResult>> report,
             Function<List<String>, String> addToSiteMap, Function<List<HostResult>, String> toOrganizer,
-            Supplier<List<String>> scopeHosts, BooleanSupplier verifyTls, Supplier<Component> dialogParent, Executor background) {
+            Function<Predicate<String>, List<String>> scopeHosts, BooleanSupplier verifyTls, Supplier<Component> dialogParent,
+            Executor background) {
         this(api, store, queue, gate, options, projectSwitch, radar, report, addToSiteMap, toOrganizer, scopeHosts, verifyTls,
                 dialogParent, Shortcuts.NONE, TabTasks.on(background));
     }
@@ -244,8 +247,8 @@ public final class RadarTab extends JPanel {
     RadarTab(MontoyaApi api, ResultStore store, JobQueue queue, MetaGate gate, Supplier<Options> options,
             ProjectSwitch projectSwitch, Supplier<Radar> radar, @Nullable ToIntFunction<List<HostResult>> report,
             Function<List<String>, String> addToSiteMap, Function<List<HostResult>, String> toOrganizer,
-            Supplier<List<String>> scopeHosts, BooleanSupplier verifyTls, Supplier<Component> dialogParent, Shortcuts shortcuts,
-            Executor background) {
+            Function<Predicate<String>, List<String>> scopeHosts, BooleanSupplier verifyTls, Supplier<Component> dialogParent,
+            Shortcuts shortcuts, Executor background) {
         this(api, store, queue, gate, options, projectSwitch, radar, report, addToSiteMap, toOrganizer, scopeHosts, verifyTls,
                 dialogParent, shortcuts, TabTasks.on(background));
     }
@@ -253,8 +256,8 @@ public final class RadarTab extends JPanel {
     private RadarTab(MontoyaApi api, ResultStore store, JobQueue queue, MetaGate gate, Supplier<Options> options,
             ProjectSwitch projectSwitch, Supplier<Radar> radar, @Nullable ToIntFunction<List<HostResult>> report,
             Function<List<String>, String> addToSiteMap, Function<List<HostResult>, String> toOrganizer,
-            Supplier<List<String>> scopeHosts, BooleanSupplier verifyTls, Supplier<Component> dialogParent, Shortcuts shortcuts,
-            TabTasks background) {
+            Function<Predicate<String>, List<String>> scopeHosts, BooleanSupplier verifyTls, Supplier<Component> dialogParent,
+            Shortcuts shortcuts, TabTasks background) {
         super(new BorderLayout(0, 6));
         this.api = api;
         this.dialogParent = dialogParent;
@@ -273,7 +276,9 @@ public final class RadarTab extends JPanel {
         this.report = issues == null ? null : rows -> background.closed() ? 0 : issues.applyAsInt(rows);
         this.addToSiteMap = background.guard(addToSiteMap, "");
         this.toOrganizer = background.guard(toOrganizer, "");
-        scopeHosts = background.guard(scopeHosts, List.of());
+        // The walk asks Burp's scope about each origin once it is done; after unload it asks no more.
+        Predicate<String> askScope = url -> !background.closed() && api.scope().isInScope(url);
+        Supplier<List<String>> walk = background.guard(() -> scopeHosts.apply(askScope), List.of());
         Supplier<Radar> client = radar;
         radar = () -> {
             if (background.closed()) {
@@ -299,7 +304,8 @@ public final class RadarTab extends JPanel {
                 System::nanoTime, shortcuts.bapp(), shortcuts.openSettings());
         this.export = new ExportActions(model, store, options, inScope, background, log, tell, t -> clipboard.accept(t),
                 dialogParent, api.userInterface()::applyThemeToComponent);
-        this.scopeCheck = new ScopeCheckButton(options, store, queue, scopeHosts, server::limitsNow, background, log, tell, ask);
+        this.scopeCheck = new ScopeCheckButton(options, store, queue, walk, server::limitsNow, background, background::closed,
+                log, tell, ask);
 
         setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
         add(north(), BorderLayout.NORTH);

@@ -28,15 +28,16 @@ public final class SingleCopy {
     private final String mine;
 
     /** {@code projectId} null: the project is unknown, so only the tabs tell. */
-    SingleCopy(Map<Object, Object> properties, @Nullable String projectId, String filename, String token) {
+    SingleCopy(Map<Object, Object> properties, @Nullable String projectId, @Nullable String filename, String token) {
         this.properties = properties;
         this.key = projectId == null || projectId.isBlank() ? null : KEY + projectId;
-        this.mine = token + " " + filename;
+        // Without a file name the warning of another copy names none.
+        this.mine = token + " " + (filename == null ? "" : filename);
     }
 
     public static SingleCopy of(MontoyaApi api) {
-        return new SingleCopy(System.getProperties(), quietly(() -> api.project().id()), String.valueOf(quietly(
-                () -> api.extension().filename())), UUID.randomUUID().toString());
+        return new SingleCopy(System.getProperties(), quietly(() -> api.project().id()),
+                quietly(() -> api.extension().filename()), UUID.randomUUID().toString());
     }
 
     /**

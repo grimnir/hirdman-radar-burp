@@ -20,7 +20,6 @@ import java.awt.event.KeyEvent;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -75,7 +74,9 @@ class RadarTabTest {
     }
     final JobQueue queue = new JobQueue(runner, j -> { }, TestJobs.timer());
 
-    final Set<String> scope = new HashSet<>();
+    final Set<String> scope = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    /** Every URL Burp's scope was asked about. */
+    final List<String> scopeAsked = new CopyOnWriteArrayList<>();
     final List<String> included = new CopyOnWriteArrayList<>();
     final List<String> infos = new CopyOnWriteArrayList<>();
     final List<String> errors = new CopyOnWriteArrayList<>();
@@ -107,7 +108,10 @@ class RadarTabTest {
                 default -> pro.hirdman.radar.burp.Fakes.DEFAULT;
             }))),
             "scope", fake(Scope.class, (m, a) -> switch (m) {
-                case "isInScope" -> scope.contains(a[0]);
+                case "isInScope" -> {
+                    scopeAsked.add((String) a[0]);
+                    yield scope.contains(a[0]);
+                }
                 case "includeInScope" -> {
                     included.add((String) a[0]);
                     scope.add((String) a[0]);
@@ -165,7 +169,7 @@ class RadarTabTest {
 
     int walks;
 
-    List<String> walk() {
+    List<String> walk(java.util.function.Predicate<String> inScope) {
         walks++;
         return List.copyOf(scopeHosts);
     }
@@ -225,28 +229,37 @@ class RadarTabTest {
     void closeStopsTheBackgroundThreadsAndAWalkCutShortAsksNothing() throws Exception {
         Set<Thread> before = Set.copyOf(Thread.getAllStackTraces().keySet());
         java.util.concurrent.CountDownLatch walking = new java.util.concurrent.CountDownLatch(1);
+        String sample = "https://a.example.com/login";
+        scope.add(sample);
         tab = new RadarTab(api, store, queue, gate, this::currentOptions, projectSwitch, () -> radar, List::size, hosts -> {
             siteMapped.add(hosts);
             return "site map";
-        }, rows -> "", () -> {
+        }, rows -> "", inScope -> {
             walking.countDown();
-            // A site map walk that ends on the interrupt with what it has.
+            // A site map walk that ends on the interrupt, then asks Burp's scope about its samples.
             try {
                 new java.util.concurrent.CountDownLatch(1).await();
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
-            return List.of("a.example.com");
+            return inScope.test(sample) ? List.of("a.example.com") : List.of();
         }, () -> true, () -> suiteFrame, Shortcuts.NONE);
-        tab.confirm = q -> false;
-        tab.message = m -> { };
+        List<String> dialogs = new CopyOnWriteArrayList<>();
+        tab.confirm = q -> {
+            dialogs.add("confirm " + q);
+            return false;
+        };
+        tab.message = m -> dialogs.add("message " + m);
         int metaCalls = radar.metaCalls.get();
         tab.scopeCheck.button.doClick(0);
         assertTrue(walking.await(5, java.util.concurrent.TimeUnit.SECONDS));
         assertTrue(Thread.getAllStackTraces().keySet().stream().anyMatch(t -> !before.contains(t)
                 && t.getName().equals("hirdman-radar-ui")));
         assertTrue(tab.close(java.time.Duration.ofSeconds(2)), "the walk ended within the wait");
+        drainEdt();
         assertEquals(metaCalls, radar.metaCalls.get(), "the walk cut short does not ask the server for its limits");
+        assertFalse(scopeAsked.contains(sample), "nor Burp's scope: " + scopeAsked);
+        assertEquals(List.of(), dialogs, "and opens no dialog");
         assertFalse(Thread.getAllStackTraces().keySet().stream().anyMatch(t -> !before.contains(t) && t.isAlive()
                 && t.getName().equals("hirdman-radar-ui")));
         // A task asked for after close does not start.
@@ -255,6 +268,23 @@ class RadarTabTest {
         menuItem("Add selected to site map").doClick(0);
         assertEquals(List.of(), siteMapped);
         assertEquals(List.of(), infos);
+    }
+
+    @Test
+    void theWalkAsksBurpsScopeThroughTheTab() throws Exception {
+        scope.add("https://a.example.com/login");
+        tab = new RadarTab(api, store, queue, gate, this::currentOptions, projectSwitch, () -> radar, List::size, hosts -> "",
+                rows -> "", inScope -> inScope.test("https://a.example.com/login") ? List.of("a.example.com") : List.of(),
+                () -> true, () -> suiteFrame, Runnable::run);
+        List<String> asked = new ArrayList<>();
+        tab.confirm = q -> {
+            asked.add(q);
+            return false;
+        };
+        tab.scopeCheck.button.doClick(0);
+        drainEdt();
+        assertTrue(scopeAsked.contains("https://a.example.com/login"), scopeAsked.toString());
+        assertEquals(1, asked.size(), asked.toString());
     }
 
     @Test

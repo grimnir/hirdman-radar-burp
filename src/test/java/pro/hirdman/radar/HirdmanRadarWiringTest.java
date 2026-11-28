@@ -2,6 +2,7 @@ package pro.hirdman.radar;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import burp.api.montoya.MontoyaApi;
@@ -14,6 +15,9 @@ import burp.api.montoya.scanner.scancheck.ScanCheckType;
 import burp.api.montoya.ui.settings.SettingsPanelBuilder;
 import burp.api.montoya.ui.settings.SettingsPanelSetting;
 import burp.api.montoya.ui.settings.SettingsPanelWithData;
+import burp.api.montoya.http.handler.HttpHandler;
+import burp.api.montoya.http.handler.HttpRequestToBeSent;
+import burp.api.montoya.http.handler.HttpResponseReceived;
 import burp.api.montoya.http.message.HttpRequestResponse;
 import burp.api.montoya.ui.contextmenu.ContextMenuEvent;
 import burp.api.montoya.ui.contextmenu.ContextMenuItemsProvider;
@@ -341,15 +345,20 @@ class HirdmanRadarWiringTest {
             privateBox.doClick(0);
             privateBox.doClick(0);
         });
-        for (int i = 0; i < 500 && requests.size() < 3; i++) {
+        // A job may ask for the limits first, so the requests are told apart by their threads.
+        for (int i = 0; i < 500 && !(requests.contains("hirdman-radar-ui")
+                && requests.stream().filter("hirdman-radar-http"::equals).count() >= 2); i++) {
             Thread.sleep(10);
         }
-        assertTrue(requests.containsAll(List.of("hirdman-radar-http", "hirdman-radar-ui")), requests.toString());
-        assertEquals(3, requests.size(), requests.toString());
+        assertTrue(requests.contains("hirdman-radar-ui"), requests.toString());
+        assertTrue(requests.stream().filter("hirdman-radar-http"::equals).count() >= 2, requests.toString());
 
-        long end = System.nanoTime() + HirdmanRadar.UNLOAD_BUDGET.toNanos();
+        long start = System.nanoTime();
+        long end = start + HirdmanRadar.UNLOAD_BUDGET.toNanos();
         unload.extensionUnloaded();
         unload = null;
+        Duration took = Duration.ofNanos(System.nanoTime() - start);
+        assertTrue(took.compareTo(HirdmanRadar.UNLOAD_BUDGET.plusMillis(500)) <= 0, "unload took " + took);
         for (Thread t : pluginThreads(before)) {
             t.join(Math.max(1, TimeUnit.NANOSECONDS.toMillis(end - System.nanoTime())));
         }
@@ -440,6 +449,48 @@ class HirdmanRadarWiringTest {
         } finally {
             System.clearProperty(CLAIM);
         }
+    }
+
+    @Test
+    void aBackedOffCopyReadsNoResponsesButStillDropsCredentialedRadarCalls() {
+        System.setProperty(CLAIM, "other-token /opt/burp/first.jar");
+        try {
+            inProject("/opt/burp/second.jar");
+            start(BurpSuiteEdition.PROFESSIONAL);
+            HttpHandler handler = (HttpHandler) registered("Http.registerHttpHandler");
+            handler.handleHttpResponseReceived(burp(HttpResponseReceived.class));
+            assertFalse(calls.contains("HttpResponseReceived.initiatingRequest"), "no login page check: " + calls);
+            assertFalse(calls.contains("HttpResponseReceived.toByteArray"), "no harvest of subdomains");
+            handler.handleHttpRequestToBeSent(burp(HttpRequestToBeSent.class));
+            assertTrue(calls.contains("HttpRequestToBeSent.toolSource"), "the plugin's own calls are still looked at");
+        } finally {
+            System.clearProperty(CLAIM);
+        }
+    }
+
+    @Test
+    void theFirstCopyReadsResponses() {
+        start(BurpSuiteEdition.PROFESSIONAL);
+        ((HttpHandler) registered("Http.registerHttpHandler")).handleHttpResponseReceived(burp(HttpResponseReceived.class));
+        assertTrue(calls.contains("HttpResponseReceived.initiatingRequest"), calls.toString());
+    }
+
+    @Test
+    void aLoadThatFailsGivesTheProjectBack() {
+        System.clearProperty(CLAIM);
+        inProject("/opt/burp/radar.jar");
+        answers.put("UserInterface.registerSuiteTab", a -> {
+            throw new IllegalStateException("Burp refused the tab");
+        });
+        assertThrows(IllegalStateException.class, () -> start(BurpSuiteEdition.PROFESSIONAL));
+        assertEquals(null, System.getProperty(CLAIM), "no claim is left behind");
+        answers.remove("UserInterface.registerSuiteTab");
+        start(BurpSuiteEdition.PROFESSIONAL);
+        assertEquals(List.of(), errorEvents, "the next load is not told about another copy");
+        assertTrue(System.getProperty(CLAIM, "").endsWith(" /opt/burp/radar.jar"));
+        unload.extensionUnloaded();
+        unload = null;
+        assertEquals(null, System.getProperty(CLAIM));
     }
 
     static boolean findText(Component root, String text) {

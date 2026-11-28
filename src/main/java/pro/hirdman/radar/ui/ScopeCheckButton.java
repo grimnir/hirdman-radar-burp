@@ -4,6 +4,7 @@ import java.awt.event.KeyEvent;
 import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.Executor;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -30,6 +31,7 @@ final class ScopeCheckButton {
     private final Supplier<List<String>> scopeHosts;
     private final Function<Options, Meta.Limits> limitsNow;
     private final Executor background;
+    private final BooleanSupplier closed;
     private final TabLog log;
     private final Consumer<String> message;
     private final SendConfirm confirm;
@@ -41,6 +43,14 @@ final class ScopeCheckButton {
     ScopeCheckButton(Supplier<Options> options, ResultStore store, JobQueue queue, Supplier<List<String>> scopeHosts,
             Function<Options, Meta.Limits> limitsNow, Executor background, TabLog log, Consumer<String> message,
             SendConfirm confirm) {
+        this(options, store, queue, scopeHosts, limitsNow, background, () -> false, log, message, confirm);
+    }
+
+    /** {@code closed}: the tab is unloaded, so a walk that ends now asks nothing. */
+    ScopeCheckButton(Supplier<Options> options, ResultStore store, JobQueue queue, Supplier<List<String>> scopeHosts,
+            Function<Options, Meta.Limits> limitsNow, Executor background, BooleanSupplier closed, TabLog log,
+            Consumer<String> message, SendConfirm confirm) {
+        this.closed = closed;
         this.options = options;
         this.store = store;
         this.queue = queue;
@@ -67,7 +77,11 @@ final class ScopeCheckButton {
         background.execute(() -> {
             ScopeCheck plan = scopePlan(o);
             Meta.Limits limits = plan == null || plan.isEmpty() ? null : limitsNow.apply(o);
-            SwingUtilities.invokeLater(() -> askScope(plan, limits == null ? null : limits.hostsLeft()));
+            SwingUtilities.invokeLater(() -> {
+                if (!closed.getAsBoolean()) {
+                    askScope(plan, limits == null ? null : limits.hostsLeft());
+                }
+            });
         });
     }
 

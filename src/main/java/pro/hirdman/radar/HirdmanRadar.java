@@ -76,6 +76,17 @@ public final class HirdmanRadar implements BurpExtension {
     @Override
     public void initialize(MontoyaApi api) {
         api.extension().setName(NAME);
+        SingleCopy copy = SingleCopy.of(api);
+        try {
+            start(api, copy);
+        } catch (RuntimeException | Error e) {
+            // No unload handler runs after a failed load: a claim left here would make every later load back off.
+            copy.release();
+            throw e;
+        }
+    }
+
+    private void start(MontoyaApi api, SingleCopy copy) {
         Logging log = api.logging();
         // Community Edition has no scanner and no issues: everything else works the same.
         boolean pro = hasScanner(api.burpSuite().version().edition());
@@ -130,7 +141,6 @@ public final class HirdmanRadar implements BurpExtension {
         // Dialogs open over Burp's main window (BApp Store rule), wherever the user is.
         Supplier<Component> suiteFrame = () -> api.userInterface().swingUtils().suiteFrame();
         // A second copy in the project leaves traffic checks and automatic issues to the first: both would spend the limit.
-        SingleCopy copy = SingleCopy.of(api);
         String otherCopy = copy.check(suiteFrame);
         if (otherCopy != null) {
             log.raiseErrorEvent(otherCopy);
@@ -157,7 +167,7 @@ public final class HirdmanRadar implements BurpExtension {
         RadarTab tab = Edt.call(() -> {
             RadarTab t = new RadarTab(api, store, queue, gate, settings::snapshot, projectSwitch, radar, createIssues,
                     siteMap::addSelected, new BurpOrganizer(api)::send,
-                    () -> BurpSiteMap.inScopeHosts(api.siteMap(), api.scope()::isInScope), settings::verifyTls, suiteFrame,
+                    inScope -> BurpSiteMap.inScopeHosts(api.siteMap(), inScope), settings::verifyTls, suiteFrame,
                     new Shortcuts(api.extension().isBapp(), api.userInterface()::openSettingsWindow,
                             (o, tls, rows, jobs) -> Diagnostics.text(burpFacts, Version.current(), o, tls, rows, jobs)));
             t.showLoad(true, false);
@@ -190,9 +200,13 @@ public final class HirdmanRadar implements BurpExtension {
         // Both only read responses Burp already has; one failing must not stop the other.
         LoginWatch loginWatch = new LoginWatch(store);
         HostHarvest harvest = new HostHarvest(store, settings::harvestResponses);
+        // A second copy watches nothing; it still drops its own radar calls that Burp gave credentials.
         BooleanSupplier watchTraffic = () -> otherCopy == null && settings.watchTraffic();
         TrafficWatcher traffic = new TrafficWatcher(batcher, watchTraffic, queue, log::logToError, log::logToError,
                 r -> {
+                    if (otherCopy != null) {
+                        return;
+                    }
                     try {
                         loginWatch.accept(r);
                     } finally {
