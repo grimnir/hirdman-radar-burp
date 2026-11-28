@@ -9,6 +9,7 @@ import java.awt.GridBagLayout;
 import java.awt.Insets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.Consumer;
 import javax.swing.JButton;
 import javax.swing.JLabel;
@@ -44,8 +45,11 @@ public final class JobsPanel extends JPanel {
         return !rows.isEmpty();
     }
 
-    /** Updates rows in place while the job list is the same, so focus stays on a button; rebuilds when it changes. */
-    public void show(List<Job> jobs) {
+    /**
+     * Updates rows in place while the job list is the same, so focus stays on a button; rebuilds when it changes. True when
+     * something was redrawn: a rebuild, or a row whose text or buttons changed.
+     */
+    public boolean show(List<Job> jobs) {
         // One finished job already has its own Remove button.
         boolean manyFinished = jobs.stream().filter(j -> j.state().finished()).count() > 1;
         boolean same = manyFinished == removeFinishedShown && jobs.size() == rows.size();
@@ -65,9 +69,15 @@ public final class JobsPanel extends JPanel {
             }
             removeFinishedShown = manyFinished;
         }
-        rows.forEach(Row::update);
-        revalidate();
-        repaint();
+        boolean changed = !same;
+        for (Row row : rows) {
+            changed |= row.update();
+        }
+        if (changed) {
+            revalidate();
+            repaint();
+        }
+        return changed;
     }
 
     private final class Row {
@@ -95,15 +105,19 @@ public final class JobsPanel extends JPanel {
             p.add(buttons, cell(3, y, 0));
         }
 
-        void update() {
-            kind.setText(job.kind().label());
-            label.setText(job.label());
-            status.setText(job.status());
-            PlainText.tip(status, job.status());
+        /** True when a text or the buttons changed. */
+        boolean update() {
+            boolean changed = set(kind, job.kind().label());
+            changed |= set(label, job.label());
+            boolean statusChanged = set(status, job.status());
+            if (statusChanged) {
+                PlainText.tip(status, job.status());
+            }
+            changed |= statusChanged;
             JobState state = job.state();
             boolean settings = StatusText.namesSettings(job.status());
             if (state == shownState && settings == shownSettings) {
-                return;
+                return changed;
             }
             shownState = state;
             shownSettings = settings;
@@ -123,6 +137,15 @@ public final class JobsPanel extends JPanel {
                 }
                 case DONE, CANCELLED -> button("Remove", queue::remove);
             }
+            return true;
+        }
+
+        private static boolean set(JLabel l, @Nullable String text) {
+            if (Objects.equals(text, l.getText())) {
+                return false;
+            }
+            l.setText(text);
+            return true;
         }
 
         private void button(String text, Consumer<Job> action) {

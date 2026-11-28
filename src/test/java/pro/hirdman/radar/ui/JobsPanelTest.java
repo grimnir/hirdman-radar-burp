@@ -232,4 +232,24 @@ class JobsPanelTest {
         assertTrue(queue.jobs().isEmpty());
         assertTrue(a.state().finished());
     }
+
+    @Test
+    void theStripIsRedrawnOnlyWhenSomethingChanged() {
+        Job running = job(JobState.RUNNING, "Checking 1 of 3");
+        assertTrue(panel.show(List.of(running)), "rebuilt");
+        assertFalse(panel.show(List.of(running)), "same texts and buttons");
+        Job again = job(JobState.RUNNING, "Checking 2 of 3");
+        assertTrue(panel.show(List.of(again)), "another job object rebuilds");
+        assertTrue(panel.show(List.of(job(JobState.RUNNING, "Checking 3 of 3"))));
+    }
+
+    @Test
+    void aChangedStatusOrButtonRedraws() {
+        Job j = TestJobs.job(JobKind.FIND_AND_CHECK, "example.com", List.of(), JobState.RUNNING, "one");
+        panel.show(List.of(j));
+        assertFalse(panel.show(List.of(j)));
+        TestJobs.update(j, JobState.RUNNING, "two");
+        assertTrue(panel.show(List.of(j)));
+        assertFalse(panel.show(List.of(j)));
+    }
 }
