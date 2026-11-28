@@ -1,6 +1,8 @@
 package pro.hirdman.radar.burp;
 
 import burp.api.montoya.MontoyaApi;
+import burp.api.montoya.core.Annotations;
+import burp.api.montoya.core.HighlightColor;
 import burp.api.montoya.http.message.HttpRequestResponse;
 import burp.api.montoya.http.message.requests.HttpRequest;
 import burp.api.montoya.sitemap.SiteMap;
@@ -13,6 +15,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ScheduledExecutorService;
@@ -23,9 +26,13 @@ import java.util.function.Predicate;
 import org.jspecify.annotations.Nullable;
 import pro.hirdman.radar.issues.IssuePlanner;
 import pro.hirdman.radar.jobs.StatusText;
+import pro.hirdman.radar.model.HostResult;
+import pro.hirdman.radar.model.ResultStore;
+import pro.hirdman.radar.model.Risk;
 
 /**
- * Puts hosts into Target > Site map as entries without a response. Nothing is sent to the hosts. Burp overwrites a matching
+ * Puts hosts into Target > Site map as entries without a response; checked High and Medium hosts carry the note and
+ * colour of the Proxy history marks. Nothing is sent to the hosts. Burp overwrites a matching
  * item, so a host that already has anything in the site map is left alone. Found hosts go in only when in scope: a Scan
  * started on a site map branch would reach every host in it.
  */
@@ -45,6 +52,8 @@ public final class BurpSiteMap {
     private final MontoyaApi api;
     private final Predicate<String> inScope;
     private final Function<String, HttpRequestResponse> entry;
+    private final Function<String, Optional<HostResult>> rows;
+    private final Marker marker;
     private final Function<Set<String>, Set<String>> presentAmong;
     private final Executor burpThread;
     private final BiConsumer<Runnable, Duration> later;
@@ -60,9 +69,19 @@ public final class BurpSiteMap {
     private volatile boolean slow;
     private volatile boolean off;
 
-    /** Batches of found hosts wait on the shared {@code timer}, which hands them to {@code burpThread}. */
-    public BurpSiteMap(MontoyaApi api, Executor burpThread, ScheduledExecutorService timer) {
+    /** The entry with a note and a colour, as Burp's site map shows them. */
+    @FunctionalInterface
+    interface Marker {
+        HttpRequestResponse mark(HttpRequestResponse entry, String note, HighlightColor color);
+    }
+
+    /**
+     * Batches of found hosts wait on the shared {@code timer}, which hands them to {@code burpThread}. A host that is
+     * checked with High or Medium risk goes in with the Proxy note and a colour.
+     */
+    public BurpSiteMap(MontoyaApi api, ResultStore store, Executor burpThread, ScheduledExecutorService timer) {
         this(api, url -> api.scope().isInScope(url), url -> HttpRequestResponse.httpRequestResponse(HttpRequest.httpRequestFromUrl(url), null),
+                store::peek, (entry, note, color) -> entry.withAnnotations(Annotations.annotations(note, color)),
                 roots -> walk(api, roots), burpThread,
                 (task, delay) -> SharedTimer.later(timer, () -> burpThread.execute(task), delay), System::nanoTime);
     }
@@ -72,11 +91,13 @@ public final class BurpSiteMap {
      * after a delay; {@code nanoTime} times the walks.
      */
     BurpSiteMap(MontoyaApi api, Predicate<String> inScope, Function<String, HttpRequestResponse> entry,
-            Function<Set<String>, Set<String>> presentAmong, Executor burpThread, BiConsumer<Runnable, Duration> later,
+            Function<String, Optional<HostResult>> rows, Marker marker, Function<Set<String>, Set<String>> presentAmong, Executor burpThread, BiConsumer<Runnable, Duration> later,
             LongSupplier nanoTime) {
         this.api = api;
         this.inScope = inScope;
         this.entry = entry;
+        this.rows = rows;
+        this.marker = marker;
         this.presentAmong = presentAmong;
         this.burpThread = burpThread;
         this.later = later;
@@ -180,17 +201,17 @@ public final class BurpSiteMap {
 
     /** One site map walk for the whole batch; null when Burp refused, which turns automatic adds off. */
     private @Nullable Put put(List<String> hosts) {
-        Set<String> roots = new LinkedHashSet<>();
-        hosts.forEach(h -> roots.add(IssuePlanner.baseUrl(h)));
+        Map<String, String> roots = new LinkedHashMap<>();
+        hosts.forEach(h -> roots.put(IssuePlanner.baseUrl(h), h));
         synchronized (walkLock) {
             try {
                 long start = nanoTime.getAsLong();
-                Set<String> there = presentAmong.apply(roots);
+                Set<String> there = presentAmong.apply(roots.keySet());
                 slow = nanoTime.getAsLong() - start > SLOW_WALK.toNanos();
                 int added = 0;
-                for (String url : roots) {
-                    if (!there.contains(url)) {
-                        api.siteMap().add(entry.apply(url));
+                for (Map.Entry<String, String> root : roots.entrySet()) {
+                    if (!there.contains(root.getKey())) {
+                        api.siteMap().add(marked(entry.apply(root.getKey()), root.getValue()));
                         added++;
                     }
                 }
@@ -201,6 +222,15 @@ public final class BurpSiteMap {
                 return null;
             }
         }
+    }
+
+    /** A checked host with High or Medium risk carries the Proxy note and colour; every other host goes in plain. */
+    private HttpRequestResponse marked(HttpRequestResponse item, String host) {
+        Optional<HostResult> row = rows.apply(host);
+        if (row.isEmpty() || (row.get().risk() != Risk.HIGH && row.get().risk() != Risk.MEDIUM)) {
+            return item;
+        }
+        return marker.mark(item, ProxyHighlight.note(row.get()), ProxyHighlight.color(row.get().risk()));
     }
 
     /** Which of the roots have items. The filter only takes notes and returns false, so Burp builds no result list. */

@@ -97,6 +97,11 @@ All notable changes to this project are documented here. The format follows
   (within about 30 seconds, in one pass over the history for all hosts checked
   meanwhile). A colour you set yourself stays and the note is added once, after
   your own notes. Hosts checked while the setting is off are not marked.
+- Subdomains the plugin adds to Target > Site map now carry a note and a colour
+  when they are already checked with High (red) or Medium (orange) risk: the
+  same note as in Proxy history, for example "Hirdman Radar: High risk, 12
+  infostealer records". Hosts not checked yet go in as before, and items that
+  are already in the site map are never changed.
 
 ### Changed
 

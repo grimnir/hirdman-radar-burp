@@ -118,7 +118,7 @@ public final class HirdmanRadar implements BurpExtension {
                 Sleeper.real(), () -> JobRunner.RunOptions.of(settings.snapshot()), events, log::logToError);
         // Issues and site map calls go to their own thread: job polling must never wait on Burp.
         BurpThread burpThread = new BurpThread(log::logToError);
-        BurpSiteMap siteMap = new BurpSiteMap(api, burpThread, timer);
+        BurpSiteMap siteMap = new BurpSiteMap(api, store, burpThread, timer);
         // The queue starts working before the tab exists, so its changes reach the tab through this reference.
         AtomicReference<RadarTab> tabRef = new AtomicReference<>();
         JobQueue queue = new JobQueue(runner, job -> {

@@ -16,7 +16,11 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.time.Instant;
 import org.junit.jupiter.api.Test;
+import pro.hirdman.radar.api.ServerEvent.Check;
+import pro.hirdman.radar.api.ServerEvent.Finding;
+import pro.hirdman.radar.model.ResultStore;
 
 class BurpSiteMapTest {
 
@@ -80,6 +84,9 @@ class BurpSiteMapTest {
     static final String OFF = "Hirdman Radar: Burp's site map did not take a host, so found hosts stay in the plugin tab only";
 
     final List<String> urls = new ArrayList<>();
+    final ResultStore store = new ResultStore();
+    /** The note and colour of each entry that was marked. */
+    final List<String> marks = new ArrayList<>();
     final List<String> lookups = new ArrayList<>();
     final Set<String> present = new HashSet<>();
     final List<Object> added = new ArrayList<>();
@@ -108,6 +115,9 @@ class BurpSiteMapTest {
         return new BurpSiteMap(api, url -> inScope.test(url), url -> {
             urls.add(url);
             return fake(HttpRequestResponse.class, Map.of());
+        }, store::peek, (entry, note, color) -> {
+            marks.add(note + " / " + color);
+            return entry;
         }, wanted -> {
             duringWalk.run();
             lookups.add(new java.util.TreeSet<>(wanted).toString());
@@ -161,7 +171,7 @@ class BurpSiteMapTest {
         List<Runnable> tasks = new java.util.concurrent.CopyOnWriteArrayList<>();
         java.util.concurrent.ScheduledThreadPoolExecutor timer = new java.util.concurrent.ScheduledThreadPoolExecutor(1);
         try {
-            BurpSiteMap map = new BurpSiteMap(fake(MontoyaApi.class, Map.of()), tasks::add, timer);
+            BurpSiteMap map = new BurpSiteMap(fake(MontoyaApi.class, Map.of()), new ResultStore(), tasks::add, timer);
             map.addFound(List.of("a.example.com"));
             assertEquals(List.of(), tasks);
             assertEquals(1, timer.getQueue().size(), "the batch waits on the shared timer, not on a thread of its own");
@@ -195,7 +205,7 @@ class BurpSiteMapTest {
                 url -> true, url -> {
                     urls.add(url);
                     return fake(HttpRequestResponse.class, Map.of());
-                }, wanted -> {
+                }, store::peek, (entry, note, color) -> entry, wanted -> {
                     lookups.add(new java.util.TreeSet<>(wanted).toString());
                     return Set.of();
                 }, burp::add, (task, delay) -> gathered.add(task), nanos::get);
@@ -357,5 +367,45 @@ class BurpSiteMapTest {
         assertEquals(2, errors.size());
         reject = false;
         assertEquals("Hirdman Radar: added 1 host to the site map", s.addSelected(List.of("c.example.com")));
+    }
+
+    void checked(String host, String severity, int stealer) {
+        store.apply("example.com", new Check(false, host, 0, 0, 0, 0, stealer, true,
+                severity == null ? List.of() : List.of(new Finding("k", severity, "tentative", "n", "d", "b", "r"))), Instant.EPOCH);
+    }
+
+    @Test
+    void checkedHighAndMediumHostsGoInWithTheProxyNoteAndAColour() {
+        checked("vpn.example.com", "high", 12);
+        checked("mail.example.com", "medium", 0);
+        siteMap().addFound(List.of("vpn.example.com", "mail.example.com"));
+        assertEquals(List.of("Hirdman Radar: High risk, 12 infostealer records / RED", "Hirdman Radar: Medium risk / ORANGE"), marks);
+        assertEquals(2, added.size());
+    }
+
+    @Test
+    void otherHostsGoInPlain() {
+        checked("low.example.com", "low", 0);
+        checked("clean.example.com", null, 0);
+        store.found("example.com", List.of("found.example.com"));
+        siteMap().addFound(List.of("low.example.com", "clean.example.com", "found.example.com", "unknown.example.org"));
+        assertEquals(List.of(), marks);
+        assertEquals(4, added.size());
+    }
+
+    @Test
+    void theRowMenuMarksToo() {
+        checked("vpn.example.com", "high", 1);
+        siteMap().addSelected(List.of("vpn.example.com"));
+        assertEquals(List.of("Hirdman Radar: High risk, 1 infostealer record / RED"), marks);
+    }
+
+    @Test
+    void anItemAlreadyInTheSiteMapIsNeverMarked() {
+        checked("vpn.example.com", "high", 1);
+        present.add("https://vpn.example.com/");
+        siteMap().addFound(List.of("vpn.example.com"));
+        assertEquals(List.of(), marks);
+        assertEquals(List.of(), added);
     }
 }
