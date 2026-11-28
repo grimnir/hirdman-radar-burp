@@ -9,6 +9,7 @@ import burp.api.montoya.http.HttpService;
 import burp.api.montoya.http.handler.HttpResponseReceived;
 import burp.api.montoya.http.message.MimeType;
 import burp.api.montoya.http.message.requests.HttpRequest;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -29,6 +30,11 @@ class LoginWatchTest {
     final AtomicInteger mimeReads = new AtomicInteger();
     /** The message length Burp reports, when the test needs it larger than the text. */
     Integer length;
+    /** What the headers state; unrecognized unless a test says. */
+    MimeType stated = MimeType.UNRECOGNIZED;
+    /** The Content-Encoding header Burp reports, and the raw body bytes when the test sends a compressed one. */
+    String encoding;
+    byte[] rawBody;
 
     HttpResponseReceived response(String host, String path, int status, String auth, MimeType mime, String body) {
         return response(host, path, status, auth, mime, "HTTP/1.1 " + status + " X\r\n\r\n", body, null);
@@ -53,16 +59,23 @@ class LoginWatchTest {
                 int at = message.substring(from, to).toLowerCase(Locale.ROOT).indexOf(((String) a[0]).toLowerCase(Locale.ROOT));
                 yield at < 0 ? -1 : from + at;
             }
+            case "subArray" -> {
+                int to = Math.min((Integer) a[1], rawBody.length);
+                byte[] part = Arrays.copyOfRange(rawBody, (Integer) a[0], to);
+                yield fake(ByteArray.class, Map.of("getBytes", part, "length", part.length));
+            }
             default -> Fakes.DEFAULT;
         });
         Map<String, Object> answers = new HashMap<>(Map.of("initiatingRequest", request, "statusCode", (short) status,
                 "bodyOffset", head.length()));
         return fake(HttpResponseReceived.class, (m, a) -> switch (m) {
+            case "statedMimeType" -> stated;
             case "mimeType" -> {
                 mimeReads.incrementAndGet();
                 yield mime;
             }
             case "headerValue" -> "WWW-Authenticate".equalsIgnoreCase((String) a[0]) ? auth
+                    : "Content-Encoding".equalsIgnoreCase((String) a[0]) ? encoding
                     : "Content-Length".equalsIgnoreCase((String) a[0]) ? contentLength : null;
             case "toByteArray" -> {
                 bodyReads.incrementAndGet();
@@ -197,5 +210,78 @@ class LoginWatchTest {
         } finally {
             other.shutdownNow();
         }
+    }
+
+    @Test
+    void theStatedTypeDecidesFirstAndTheGuessIsAskedOnlyWhenItSaysNothing() {
+        store.found("example.com", List.of("a.example.com"));
+        for (MimeType t : List.of(MimeType.JSON, MimeType.SCRIPT, MimeType.CSS, MimeType.IMAGE_PNG, MimeType.IMAGE_SVG_XML,
+                MimeType.PLAIN_TEXT, MimeType.XML)) {
+            stated = t;
+            watch.accept(response("a.example.com", "/x", 200, null, MimeType.HTML, "<input type=password>"));
+        }
+        assertEquals(0, mimeReads.get(), "an explicit type other than HTML never asks mimeType()");
+        assertEquals(0, bodyReads.get());
+        stated = MimeType.HTML;
+        watch.accept(response("a.example.com", "/login", 200, null, MimeType.JSON, "<input type=password>"));
+        assertEquals(0, mimeReads.get(), "stated HTML is enough");
+        assertEquals("Password form", login("a.example.com").label());
+    }
+
+    @Test
+    void aPageWithoutAStatedTypeIsStillAskedForItsMimeType() {
+        store.found("example.com", List.of("a.example.com", "b.example.com", "c.example.com"));
+        stated = MimeType.NONE;
+        watch.accept(response("a.example.com", "/login", 200, null, MimeType.HTML, "<input type=password>"));
+        assertEquals("Password form", login("a.example.com").label());
+        stated = MimeType.UNRECOGNIZED;
+        watch.accept(response("b.example.com", "/login", 200, null, MimeType.HTML, "<input type=password>"));
+        stated = MimeType.AMBIGUOUS;
+        watch.accept(response("c.example.com", "/login", 200, null, MimeType.HTML, "<input type=password>"));
+        assertEquals(3, mimeReads.get());
+        assertEquals("Password form", login("c.example.com").label());
+    }
+
+    HttpResponseReceived compressed(String host, String encodingHeader, byte[] body) {
+        String head = "HTTP/1.1 200 OK\r\n\r\n";
+        encoding = encodingHeader;
+        // The message is the head plus the raw bytes; subArray serves them.
+        rawBody = new byte[head.length() + body.length];
+        System.arraycopy(head.getBytes(java.nio.charset.StandardCharsets.ISO_8859_1), 0, rawBody, 0, head.length());
+        System.arraycopy(body, 0, rawBody, head.length(), body.length);
+        stated = MimeType.HTML;
+        length = rawBody.length;
+        return response(host, "/login", 200, null, MimeType.HTML, head, "", null);
+    }
+
+    @Test
+    void aGzipOrDeflatePageIsInflatedToFindThePasswordField() throws Exception {
+        store.found("example.com", List.of("a.example.com", "b.example.com"));
+        byte[] page = ("<html>" + "x".repeat(2000) + "<input type=password>").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        watch.accept(compressed("a.example.com", "gzip", pro.hirdman.radar.api.BodyReaderTest.gzip(page)));
+        assertEquals("Password form", login("a.example.com").label());
+        watch.accept(compressed("b.example.com", "Deflate", pro.hirdman.radar.api.BodyReaderTest.deflate(page)));
+        assertEquals("Password form", login("b.example.com").label());
+    }
+
+    @Test
+    void anInflatedPageIsReadOnlyToTheLimit() throws Exception {
+        store.found("example.com", List.of("a.example.com"));
+        byte[] page = ("x".repeat(LoginWatch.BODY_LIMIT) + "<input type=password>").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        watch.accept(compressed("a.example.com", "gzip", pro.hirdman.radar.api.BodyReaderTest.gzip(page)));
+        assertNull(login("a.example.com"));
+    }
+
+    @Test
+    void aBrotliPageIsSkippedWithoutUsingTheBudget() {
+        store.found("example.com", List.of("a.example.com"));
+        for (int i = 0; i < LoginWatch.SCANS_PER_HOST + 5; i++) {
+            watch.accept(compressed("a.example.com", "br", new byte[] {1, 2, 3}));
+        }
+        assertEquals(0, bodyReads.get());
+        encoding = null;
+        length = null;
+        watch.accept(response("a.example.com", "/login", 200, null, MimeType.HTML, "<input type=password>"));
+        assertEquals("Password form", login("a.example.com").label());
     }
 }

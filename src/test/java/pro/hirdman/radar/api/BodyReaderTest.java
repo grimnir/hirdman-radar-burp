@@ -101,4 +101,46 @@ public class BodyReaderTest {
         BodyReader.read(bytes, null);
         assertArrayEquals(copy, bytes);
     }
+
+    public static byte[] deflate(byte[] plain) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (OutputStream z = new java.util.zip.DeflaterOutputStream(out)) {
+            z.write(plain);
+        }
+        return out.toByteArray();
+    }
+
+    @Test
+    void aPrefixOfAGzipOrDeflateBodyIsInflatedUpToTheLimit() throws IOException {
+        byte[] plain = "<input type=password>".repeat(100).getBytes(StandardCharsets.UTF_8);
+        assertArrayEquals(plain, BodyReader.inflatePrefix(gzip(plain), "gzip", 1 << 20).orElseThrow());
+        assertArrayEquals(plain, BodyReader.inflatePrefix(deflate(plain), " Deflate ", 1 << 20).orElseThrow());
+        assertArrayEquals(Arrays.copyOf(plain, 50), BodyReader.inflatePrefix(gzip(plain), "gzip", 50).orElseThrow());
+    }
+
+    @Test
+    void aBombIsCutAtTheLimitWithoutAnError() throws IOException {
+        byte[] bomb = gzip(new byte[Transport.MAX_BODY]);
+        assertEquals(1000, BodyReader.inflatePrefix(bomb, "gzip", 1000).orElseThrow().length);
+    }
+
+    @Test
+    void aCutOffStreamKeepsWhatItGaveAndOtherEncodingsAreNotRead() throws IOException {
+        byte[] plain = new byte[100_000];
+        new java.util.Random(1).nextBytes(plain);
+        byte[] zipped = gzip(plain);
+        byte[] cut = Arrays.copyOf(zipped, zipped.length / 2);
+        byte[] got = BodyReader.inflatePrefix(cut, "gzip", 1 << 20).orElseThrow();
+        assertEquals(true, got.length > 0 && got.length < plain.length);
+        assertArrayEquals(Arrays.copyOf(plain, got.length), got);
+        assertEquals(java.util.Optional.empty(), BodyReader.inflatePrefix(zipped, "br", 100));
+        assertEquals(java.util.Optional.empty(), BodyReader.inflatePrefix(zipped, null, 100));
+    }
+
+    @Test
+    void aBodyBurpAlreadyInflatedIsReturnedAsItIs() {
+        byte[] plain = "<html>".getBytes(StandardCharsets.UTF_8);
+        assertArrayEquals(plain, BodyReader.inflatePrefix(plain, "gzip", 100).orElseThrow());
+        assertArrayEquals(plain, BodyReader.inflatePrefix(plain, "deflate", 100).orElseThrow());
+    }
 }

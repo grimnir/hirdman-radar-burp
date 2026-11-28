@@ -6,7 +6,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.zip.GZIPInputStream;
+import java.util.zip.InflaterInputStream;
 import org.jspecify.annotations.Nullable;
 
 /** Turns the body bytes of an answer into text: UTF-8, inflated first when the server compressed it. */
@@ -38,17 +40,43 @@ public final class BodyReader {
         return new String(inflate(body), StandardCharsets.UTF_8);
     }
 
+    /**
+     * The first {@code limit} bytes of a gzip or deflate body inflated, for a reader that wants only the start of a page.
+     * Never throws for size or damage: a cut-off or broken stream gives what it had produced. A body that does not look
+     * compressed (Burp may have inflated it and kept the header) comes back as it is. Empty for any other encoding.
+     */
+    public static Optional<byte[]> inflatePrefix(byte[] body, @Nullable String contentEncoding, int limit) {
+        String encoding = contentEncoding == null ? "" : contentEncoding.strip().toLowerCase(Locale.ROOT);
+        boolean gzip = encoding.equals("gzip") || encoding.equals("x-gzip");
+        if (!gzip && !encoding.equals("deflate")) {
+            return Optional.empty();
+        }
+        if (gzip ? !isGzip(body) : !isZlib(body)) {
+            return Optional.of(body);
+        }
+        ByteArrayOutputStream out = new ByteArrayOutputStream(Math.min(limit, Math.max(16, body.length * 4)));
+        try (InputStream in = gzip ? new GZIPInputStream(new ByteArrayInputStream(body))
+                : new InflaterInputStream(new ByteArrayInputStream(body))) {
+            drain(in, out, limit, false);
+        } catch (IOException e) {
+            // A cut-off or damaged stream: what came out so far is kept.
+        }
+        return Optional.of(out.toByteArray());
+    }
+
+    private static boolean isGzip(byte[] b) {
+        return b.length >= 2 && b[0] == 0x1f && b[1] == (byte) 0x8b;
+    }
+
+    /** The two-byte zlib header: deflate method, and a check value that makes it divisible by 31. */
+    private static boolean isZlib(byte[] b) {
+        return b.length >= 2 && (b[0] & 0x0f) == 8 && (((b[0] & 0xff) << 8) | (b[1] & 0xff)) % 31 == 0;
+    }
+
     private static byte[] inflate(byte[] gzip) throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream(Math.min(gzip.length * 4, 1 << 20));
-        byte[] buffer = new byte[16 * 1024];
         try (InputStream in = new GZIPInputStream(new ByteArrayInputStream(gzip))) {
-            int n;
-            while ((n = in.read(buffer)) > 0) {
-                if (out.size() + n > Transport.MAX_BODY) {
-                    throw new Transport.TooLarge();
-                }
-                out.write(buffer, 0, n);
-            }
+            drain(in, out, Transport.MAX_BODY, true);
         } catch (Transport.TooLarge e) {
             throw e;
         } catch (IOException e) {
@@ -56,5 +84,21 @@ public final class BodyReader {
             throw new Transport.Unreadable("answer is not readable gzip: " + e.getMessage());
         }
         return out.toByteArray();
+    }
+
+    /** Copies at most {@code limit} bytes; past it, {@code strict} throws TooLarge and otherwise the copy just stops. */
+    private static void drain(InputStream in, ByteArrayOutputStream out, int limit, boolean strict) throws IOException {
+        byte[] buffer = new byte[16 * 1024];
+        int n;
+        while ((n = in.read(buffer)) > 0) {
+            if (out.size() + n > limit) {
+                if (strict) {
+                    throw new Transport.TooLarge();
+                }
+                out.write(buffer, 0, limit - out.size());
+                return;
+            }
+            out.write(buffer, 0, n);
+        }
     }
 }

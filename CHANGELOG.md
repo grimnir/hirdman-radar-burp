@@ -181,6 +181,12 @@ All notable changes to this project are documented here. The format follows
 - While Burp's task execution is paused (Dashboard), automatic checks of hosts
   seen in traffic wait and the Hirdman Radar tab says so. The hosts are sent
   after the resume. Checks you start yourself are not affected.
+- The login page check asks for the type in the headers first and skips
+  JSON, scripts, images and other explicit non-HTML responses without a guess
+  by Burp, which saves work on Burp's threads for API hosts. A page with no
+  clear type is still checked. A gzip or deflate page is inflated, at most
+  512 KB, to look for a password field; brotli pages are skipped and use none
+  of the host's page reads.
 
 ### Fixed
 
