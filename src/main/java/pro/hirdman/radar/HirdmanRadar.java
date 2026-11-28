@@ -115,7 +115,8 @@ public final class HirdmanRadar implements BurpExtension {
         project.throttleWhile(queue::busy);
 
         // Community Edition has no issues, so the tab offers no issue action.
-        BurpIssues issues = pro ? issues(api, settings, store, burpThread, timer) : null;
+        BurpIssues issues = pro ? new BurpIssues(api, () -> settings.snapshot().issueOptions(), burpThread, timer) : null;
+        ScopeIssues scopeIssues = issues == null ? null : autoIssues(api, settings, store, issues, burpThread, timer);
         ToIntFunction<List<HostResult>> createIssues = issues == null ? null : issues::reportAgain;
         store.addCheckListener(row -> {
             if (settings.snapshot().addToSiteMap()) {
@@ -165,6 +166,10 @@ public final class HirdmanRadar implements BurpExtension {
         project.loadInBackground(store, () -> {
             queue.resume();
             traffic.start();
+            // On the Burp thread: one scope question per checked row, and only when a scope pass can follow.
+            if (scopeIssues != null) {
+                scopeIssues.seed();
+            }
         });
 
         api.extension().registerUnloadingHandler(() -> {
@@ -187,20 +192,20 @@ public final class HirdmanRadar implements BurpExtension {
 
     /**
      * Professional: automatic issues on checks, login pages and scope changes, and the passive scan check; all of them
-     * dedupe through the one {@link BurpIssues} returned. Checked rows and login notes go in batches; the settings are read
-     * once per batch.
+     * dedupe through {@code issues}. Checked rows and login notes go in batches; the settings are read once per batch.
+     * Returns the scope pass, to seed once the saved results are in.
      */
-    private static BurpIssues issues(MontoyaApi api, RadarSettings settings, ResultStore store, BurpThread burpThread,
-            ScheduledExecutorService timer) {
+    private static ScopeIssues autoIssues(MontoyaApi api, RadarSettings settings, ResultStore store, BurpIssues issues,
+            BurpThread burpThread, ScheduledExecutorService timer) {
         Logging log = api.logging();
-        BurpIssues issues = new BurpIssues(api, () -> settings.snapshot().issueOptions(), burpThread, timer);
         store.addCheckListener(issues::offer);
         store.addLoginListener(issues::offerLogin);
-        api.scope().registerScopeChangeHandler(new ScopeIssues(store::all, () -> settings.snapshot().autoIssues(),
-                issues::reportAll, burpThread, log::logToError, (task, delay) -> SharedTimer.later(timer, task, delay)));
+        ScopeIssues scopeIssues = new ScopeIssues(store::all, () -> settings.snapshot().issueOptions(), api.scope()::isInScope,
+                issues::reportAll, burpThread, log::logToError, (task, delay) -> SharedTimer.later(timer, task, delay));
+        api.scope().registerScopeChangeHandler(scopeIssues);
         api.scanner().registerPassiveScanCheck(new RadarScanCheck(store::host, issues::forScan, log::logToError),
                 ScanCheckType.PER_HOST);
-        return issues;
+        return scopeIssues;
     }
 
     /** The last unload step: the shared timer, once nothing else can queue on it, gets up to {@code wait} to end. */

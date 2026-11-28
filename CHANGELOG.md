@@ -160,6 +160,15 @@ All notable changes to this project are documented here. The format follows
   host, and Burp's scanner no longer waits for that look. Replaying a scan of
   hundreds of hosts costs Burp a fraction of the work. Issue names, texts and
   the rule of one issue per name and host are unchanged.
+- A change of Burp's scope creates issues only for checked hosts that came
+  into scope, and only when *Include out-of-scope hosts* is off. With it on
+  (the default) every issue was created at the check, so a scope change costs
+  nothing. A login page seen in traffic adds only the login page issue. Issues
+  you deleted in Burp as false ones no longer come back after *Add to scope*
+  or in a new session; *Create issues for selected hosts* still creates them
+  again on purpose. Rows checked while *Create issues automatically* was off
+  no longer get issues from a later scope change, only from a check or that
+  menu item.
 
 ### Fixed
 
