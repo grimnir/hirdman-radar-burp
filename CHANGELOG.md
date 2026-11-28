@@ -86,6 +86,12 @@ All notable changes to this project are documented here. The format follows
   When Burp has none, Repeater gets a new GET request for the host and the
   login path. Nothing is sent until you click Send in Repeater, and it also
   works in a Private project.
+- In Burp Professional, the "Login page on a host with leaked records" issue
+  now shows the request and response Burp already stored for that login page,
+  so it can be sent to Repeater straight from the issue. Hosts without a stored
+  page get the issue as before, and issues created earlier are not changed
+  (delete them and use *Create issues for selected hosts* to get the evidence).
+  Nothing is sent to the host.
 
 ### Changed
 

@@ -1,6 +1,7 @@
 package pro.hirdman.radar.burp;
 
 import burp.api.montoya.MontoyaApi;
+import burp.api.montoya.http.message.HttpRequestResponse;
 import burp.api.montoya.scanner.audit.issues.AuditIssue;
 import burp.api.montoya.scanner.audit.issues.AuditIssueConfidence;
 import burp.api.montoya.scanner.audit.issues.AuditIssueSeverity;
@@ -20,6 +21,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.function.BiConsumer;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import pro.hirdman.radar.issues.IssueOptions;
@@ -50,7 +52,10 @@ public final class BurpIssues {
     private final Supplier<IssueOptions> options;
     /** Burp's issues under any of the given site map roots, in one walk. */
     private final Function<Set<String>, List<AuditIssue>> existing;
-    private final Function<IssueSpec, AuditIssue> toIssue;
+    /** The stored request and response of each login page, by {@link LoginLookup#key}, for the login hosts of a batch. */
+    private final Function<List<HostResult>, Map<String, HttpRequestResponse>> evidence;
+    /** The issue for a spec, with the requests and responses it shows. */
+    private final BiFunction<IssueSpec, List<HttpRequestResponse>, AuditIssue> toIssue;
     private final BiConsumer<Runnable, Duration> later;
     /** Issue keys this session created or found in Burp; a key is claimed before its issue is added. */
     private final Set<String> reported = ConcurrentHashMap.newKeySet();
@@ -70,7 +75,7 @@ public final class BurpIssues {
 
     /** Gathered rows wait on the shared {@code timer}, which hands each batch to {@code burpThread}. */
     public BurpIssues(MontoyaApi api, Supplier<IssueOptions> options, Executor burpThread, ScheduledExecutorService timer) {
-        this(api, options, roots -> existing(api, roots), BurpIssues::toIssue,
+        this(api, options, roots -> existing(api, roots), new LoginLookup(api)::find, BurpIssues::toIssue,
                 (task, delay) -> SharedTimer.later(timer, () -> burpThread.execute(task), delay));
     }
 
@@ -79,10 +84,12 @@ public final class BurpIssues {
      * delay.
      */
     BurpIssues(MontoyaApi api, Supplier<IssueOptions> options, Function<Set<String>, List<AuditIssue>> existing,
-            Function<IssueSpec, AuditIssue> toIssue, BiConsumer<Runnable, Duration> later) {
+            Function<List<HostResult>, Map<String, HttpRequestResponse>> evidence,
+            BiFunction<IssueSpec, List<HttpRequestResponse>, AuditIssue> toIssue, BiConsumer<Runnable, Duration> later) {
         this.api = api;
         this.options = options;
         this.existing = existing;
+        this.evidence = evidence;
         this.toIssue = toIssue;
         this.later = later;
     }
@@ -177,14 +184,16 @@ public final class BurpIssues {
 
     private int createNow(List<Ask> asks, IssueOptions o) {
         int added = 0;
-        for (Missing m : missing(asks, o)) {
+        List<Missing> missing = missing(asks, o);
+        Map<String, HttpRequestResponse> pages = loginPages(missing);
+        for (Missing m : missing) {
             for (IssueSpec s : m.specs()) {
                 // Claimed first: a batch running at the same time skips it.
                 if (!reported.add(s.key())) {
                     continue;
                 }
                 try {
-                    api.siteMap().add(toIssue.apply(s));
+                    api.siteMap().add(toIssue.apply(s, shown(s, m.row(), pages)));
                     added++;
                 } catch (RuntimeException e) {
                     // Tried again next time.
@@ -195,6 +204,31 @@ public final class BurpIssues {
             }
         }
         return added;
+    }
+
+    /**
+     * The stored login pages of every host in the batch whose login issue is about to be created: one lookup for all of
+     * them, never one per host. A failed lookup is logged and the issues are created without the page.
+     */
+    private Map<String, HttpRequestResponse> loginPages(List<Missing> missing) {
+        List<HostResult> hosts = missing.stream().filter(m -> m.specs().stream().anyMatch(IssuePlanner::isLogin))
+                .map(Missing::row).toList();
+        if (hosts.isEmpty()) {
+            return Map.of();
+        }
+        try {
+            return evidence.apply(hosts);
+        } catch (RuntimeException e) {
+            api.logging().logToError("Hirdman Radar: the login pages of " + hosts(hosts.size(), hosts.get(0).host())
+                    + " could not be read from Burp, so the issues have no request and response", e);
+            return Map.of();
+        }
+    }
+
+    /** The request and response a spec shows: the stored login page, for the login issue only. */
+    private static List<HttpRequestResponse> shown(IssueSpec s, HostResult row, Map<String, HttpRequestResponse> pages) {
+        HttpRequestResponse page = IssuePlanner.isLogin(s) ? pages.get(LoginLookup.key(row)) : null;
+        return page == null ? List.of() : List.of(page);
     }
 
     /**
@@ -210,7 +244,7 @@ public final class BurpIssues {
         List<IssueSpec> specs = missing.get(0).specs();
         List<AuditIssue> issues;
         try {
-            issues = specs.stream().map(toIssue).toList();
+            issues = specs.stream().map(spec -> toIssue.apply(spec, List.<HttpRequestResponse>of())).toList();
         } catch (RuntimeException e) {
             api.logging().logToError("Hirdman Radar: issues for " + r.host() + " could not be created", e);
             return List.of();
@@ -280,7 +314,11 @@ public final class BurpIssues {
     }
 
     private static String hosts(Collection<Missing> rows) {
-        return rows.size() == 1 ? rows.iterator().next().row().host() : rows.size() + " hosts";
+        return hosts(rows.size(), rows.iterator().next().row().host());
+    }
+
+    private static String hosts(int count, String first) {
+        return count == 1 ? first : count + " hosts";
     }
 
     /** The key of an issue already in Burp, by name and host; an address without a host gives none. */
@@ -294,10 +332,10 @@ public final class BurpIssues {
     }
 
     // The server's remediation is generic advice, so it goes under Burp's "Issue remediation", not the per-host field.
-    private static AuditIssue toIssue(IssueSpec s) {
+    private static AuditIssue toIssue(IssueSpec s, List<HttpRequestResponse> shown) {
         AuditIssueSeverity severity = severity(s);
         return AuditIssue.auditIssue(s.name(), s.detail(), null, s.baseUrl(), severity, confidence(s), s.background(),
-                s.remediation(), severity, List.of());
+                s.remediation(), severity, shown);
     }
 
     static AuditIssueSeverity severity(IssueSpec s) {

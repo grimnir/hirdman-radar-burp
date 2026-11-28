@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static pro.hirdman.radar.burp.Fakes.fake;
 
 import burp.api.montoya.MontoyaApi;
+import burp.api.montoya.http.message.HttpRequestResponse;
 import burp.api.montoya.logging.Logging;
 import burp.api.montoya.scanner.audit.issues.AuditIssue;
 import burp.api.montoya.scanner.audit.issues.AuditIssueConfidence;
@@ -84,10 +85,32 @@ class BurpIssuesTest {
             existing.forEach(n -> all.add(issue(n, "https://vpn.example.com/")));
             duringWalk.run();
             return all;
-        }, spec -> issue(spec.name()), (task, delay) -> {
+        }, rows -> {
+            evidenceAsked.add(rows.stream().map(HostResult::host).toList());
+            if (evidenceFails) {
+                throw new IllegalStateException("walk failed");
+            }
+            Map<String, HttpRequestResponse> out = new java.util.HashMap<>();
+            rows.stream().filter(r -> evidenceFor.contains(r.host())).forEach(r -> out.put(r.host(), page(r.host())));
+            return out;
+        }, (spec, evidence) -> {
+            evidenceGiven.put(spec.name() + "|" + spec.baseUrl(), evidence);
+            return issue(spec.name(), spec.baseUrl());
+        }, (task, delay) -> {
             delays.add(delay);
             gathered.add(() -> burpThread.execute(task));
         });
+    }
+
+    /** The login host lists the evidence lookup was asked for, and what each created issue was given. */
+    final List<List<String>> evidenceAsked = new ArrayList<>();
+    final Map<String, List<HttpRequestResponse>> evidenceGiven = new java.util.LinkedHashMap<>();
+    final Set<String> evidenceFor = new java.util.HashSet<>();
+    boolean evidenceFails;
+
+    static HttpRequestResponse page(String host) {
+        return fake(HttpRequestResponse.class, Map.of("request", fake(burp.api.montoya.http.message.requests.HttpRequest.class,
+                Map.of("url", "https://" + host + "/login"))));
     }
 
     final java.util.concurrent.atomic.AtomicInteger optionReads = new java.util.concurrent.atomic.AtomicInteger();
@@ -263,6 +286,58 @@ class BurpIssuesTest {
         b.offer(row("mail.example.com", HostStatus.CHECKED, STEALER).withLogin(LOGIN_PAGE));
         gathered.remove(0).run();
         assertEquals(List.of(P + LOGIN, P + STEALER, P + LOGIN), added);
+    }
+
+    @Test
+    void theLoginIssueCarriesThePageBurpStoredFoundInOnePassForTheBatch() {
+        evidenceFor.addAll(List.of("vpn.example.com", "web.example.com"));
+        BurpIssues b = issues();
+        b.offerLogin(row("vpn.example.com", HostStatus.CHECKED, STEALER).withLogin(LOGIN_PAGE));
+        b.offerLogin(row("mail.example.com", HostStatus.CHECKED, STEALER).withLogin(LOGIN_PAGE));
+        b.offer(row("web.example.com", HostStatus.CHECKED, STEALER).withLogin(LOGIN_PAGE));
+        b.offer(row("plain.example.com", HostStatus.CHECKED, STEALER));
+        gathered.remove(0).run();
+        assertEquals(List.of(List.of("vpn.example.com", "mail.example.com", "web.example.com")), evidenceAsked,
+                "one lookup for every login host of the batch, none for a host without a login page");
+        assertEquals(List.of(page("vpn.example.com").request().url()),
+                evidenceGiven.get(P + LOGIN + "|https://vpn.example.com/").stream().map(i -> i.request().url()).toList());
+        assertEquals(List.of(), evidenceGiven.get(P + LOGIN + "|https://mail.example.com/"), "nothing stored: as before");
+        assertEquals(1, evidenceGiven.get(P + LOGIN + "|https://web.example.com/").size());
+        assertEquals(List.of(), evidenceGiven.get(P + STEALER + "|https://web.example.com/"));
+        assertEquals(List.of(), evidenceGiven.get(P + STEALER + "|https://plain.example.com/"));
+        assertEquals(List.of(P + LOGIN, P + LOGIN, P + STEALER, P + LOGIN, P + STEALER), added.stream().toList().subList(0, 5));
+    }
+
+    @Test
+    void noLookupWhenNoLoginIssueIsToBeCreated() {
+        BurpIssues b = issues();
+        b.reportAll(List.of(row(HostStatus.CHECKED, STEALER)));
+        assertEquals(List.of(), evidenceAsked);
+        // Already known to this session or Burp: nothing to create, nothing to look up.
+        b.offerLogin(row(HostStatus.CHECKED, STEALER).withLogin(LOGIN_PAGE));
+        gathered.remove(0).run();
+        assertEquals(1, evidenceAsked.size());
+        b.offerLogin(row(HostStatus.CHECKED, STEALER).withLogin(LOGIN_PAGE));
+        gathered.remove(0).run();
+        assertEquals(1, evidenceAsked.size(), "the issue exists already");
+    }
+
+    @Test
+    void aFailedLookupStillCreatesTheIssueAndLogsIt() {
+        evidenceFails = true;
+        BurpIssues b = issues();
+        b.offerLogin(row(HostStatus.CHECKED, STEALER).withLogin(LOGIN_PAGE));
+        gathered.remove(0).run();
+        assertEquals(List.of(P + LOGIN), added);
+        assertEquals(List.of(), evidenceGiven.get(P + LOGIN + "|https://vpn.example.com/"));
+        assertEquals(1, errors.size(), errors.toString());
+    }
+
+    @Test
+    void theScanCheckAndNonLoginIssuesGetNoLookup() {
+        BurpIssues b = issues();
+        b.forScan(row(HostStatus.CHECKED, STEALER).withLogin(LOGIN_PAGE));
+        assertEquals(List.of(), evidenceAsked, "the passive scan check never walks Burp's stores");
     }
 
     @Test
