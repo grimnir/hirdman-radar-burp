@@ -150,6 +150,11 @@ All notable changes to this project are documented here. The format follows
 - The plugin runs its timers (saving, the check of new hosts seen in traffic,
   re-checks, site map batches) on one thread instead of three, and nothing of
   it is left behind after the extension is unloaded.
+- In a large project, found hosts go into Target > Site map less often: when
+  one look through the site map takes Burp more than 300 ms, the plugin
+  gathers found hosts for 5 minutes instead of 30 seconds, and adds all of
+  them when the job ends. Target no longer stalls every 30 seconds during a
+  long scan. Hosts appear in the site map later, but they are the same hosts.
 
 ### Fixed
 

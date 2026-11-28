@@ -90,6 +90,9 @@ public final class HirdmanRadar implements BurpExtension {
         // A job's client is made for the server of the settings snapshot the job runs with.
         JobRunner runner = new JobRunner(server -> new RadarClient(new ConnectionSettings(server), transport), store, gate,
                 Sleeper.real(), () -> JobRunner.RunOptions.of(settings.snapshot()), events, log::logToError);
+        // Issues and site map calls go to their own thread: job polling must never wait on Burp.
+        BurpThread burpThread = new BurpThread(log::logToError);
+        BurpSiteMap siteMap = new BurpSiteMap(api, burpThread, timer);
         // The queue starts working before the tab exists, so its changes reach the tab through this reference.
         AtomicReference<RadarTab> tabRef = new AtomicReference<>();
         JobQueue queue = new JobQueue(runner, job -> {
@@ -100,6 +103,8 @@ public final class HirdmanRadar implements BurpExtension {
             // Results cost the hourly limit: a finished job is saved at once, not on the next 30 s tick; the line's limits follow.
             if (job.state().finished()) {
                 project.saveNow();
+                // On a large site map found hosts gather for minutes: the job's end puts them in now.
+                siteMap.flush();
                 if (t != null) {
                     t.jobFinished();
                 }
@@ -109,9 +114,6 @@ public final class HirdmanRadar implements BurpExtension {
         queue.pause();
         project.throttleWhile(queue::busy);
 
-        // Issues and site map calls go to their own thread: job polling must never wait on Burp.
-        BurpThread burpThread = new BurpThread(log::logToError);
-        BurpSiteMap siteMap = new BurpSiteMap(api, burpThread, timer);
         // Community Edition has no issues, so the tab offers no issue action.
         ToIntFunction<List<HostResult>> createIssues = pro ? issues(api, settings, store, burpThread, timer) : null;
         store.addCheckListener(row -> {
@@ -167,7 +169,7 @@ public final class HirdmanRadar implements BurpExtension {
         api.extension().registerUnloadingHandler(() -> {
             long end = System.nanoTime() + UNLOAD_BUDGET.toNanos();
             // First: a load ending during unload must not start a job or the traffic check.
-            runAll(log::logToError, project::unloading, traffic::close, tab::close, queue::shutdown,
+            runAll(log::logToError, project::unloading, traffic::close, tab::close, siteMap::close, queue::shutdown,
                     () -> burpThread.close(left(end, BURP_THREAD_WAIT)), () -> project.close(left(end, LOAD_WAIT)),
                     () -> stop(timer, left(end, TIMER_WAIT)));
         });

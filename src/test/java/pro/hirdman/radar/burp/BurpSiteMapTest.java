@@ -114,12 +114,20 @@ class BurpSiteMapTest {
             Set<String> hit = new HashSet<>(wanted);
             hit.retainAll(present);
             return hit;
-        }, executor);
+        }, r -> executor.execute(r), (task, delay) -> {
+            delays.add(delay);
+            executor.execute(task);
+        }, nanos::get);
     }
 
+    /** What each batch waited for on the shared timer. */
+    final List<java.time.Duration> delays = new ArrayList<>();
+    /** The site map's clock, in nanoseconds; a walk advances it by {@link #walkMillis}. */
+    final java.util.concurrent.atomic.AtomicLong nanos = new java.util.concurrent.atomic.AtomicLong(1_000);
+    long walkMillis;
     java.util.concurrent.Executor executor = Runnable::run;
     java.util.function.Predicate<String> inScope = url -> true;
-    Runnable duringWalk = () -> { };
+    Runnable duringWalk = () -> nanos.addAndGet(java.time.Duration.ofMillis(walkMillis).toNanos());
 
     @Test
     void aWalkInProgressDoesNotHoldUpNewHosts() throws Exception {
@@ -162,6 +170,65 @@ class BurpSiteMapTest {
         } finally {
             timer.shutdownNow();
         }
+    }
+
+    @Test
+    void aSlowWalkMakesFoundHostsGatherFiveMinutes() {
+        // A large project: Burp's site map lock is held for the whole walk, so walk it far less often.
+        walkMillis = 301;
+        BurpSiteMap s = siteMap();
+        s.addFound(List.of("a.example.com"));
+        s.addFound(List.of("b.example.com"));
+        walkMillis = 300;
+        s.addFound(List.of("c.example.com"));
+        s.addFound(List.of("d.example.com"));
+        assertEquals(List.of(BurpSiteMap.GATHER, BurpSiteMap.SLOW_GATHER, BurpSiteMap.SLOW_GATHER, BurpSiteMap.GATHER), delays);
+        assertEquals(java.time.Duration.ofMinutes(5), BurpSiteMap.SLOW_GATHER);
+        assertEquals(java.time.Duration.ofMillis(300), BurpSiteMap.SLOW_WALK);
+    }
+
+    @Test
+    void aFinishedJobWalksOnceForEverythingGathered() {
+        List<Runnable> gathered = new ArrayList<>();
+        List<Runnable> burp = new ArrayList<>();
+        BurpSiteMap s = new BurpSiteMap(fake(MontoyaApi.class, Map.of("siteMap", fake(SiteMap.class, (m, a) -> null))),
+                url -> true, url -> {
+                    urls.add(url);
+                    return fake(HttpRequestResponse.class, Map.of());
+                }, wanted -> {
+                    lookups.add(new java.util.TreeSet<>(wanted).toString());
+                    return Set.of();
+                }, burp::add, (task, delay) -> gathered.add(task), nanos::get);
+        s.flush();
+        assertEquals(List.of(), burp, "nothing gathered, nothing to walk");
+        s.addFound(List.of("a.example.com"));
+        s.addFound(List.of("b.example.com"));
+        s.flush();
+        assertEquals(1, burp.size());
+        burp.remove(0).run();
+        assertEquals(List.of("[https://a.example.com/, https://b.example.com/]"), lookups);
+        // The gathering that was waiting finds nothing left, and a new host starts a gathering of its own.
+        s.addFound(List.of("c.example.com"));
+        assertEquals(2, gathered.size());
+        gathered.remove(0).run();
+        assertEquals(1, lookups.size());
+        // The timer hands a gathering to the Burp thread itself.
+        gathered.remove(0).run();
+        assertEquals(List.of("[https://a.example.com/, https://b.example.com/]", "[https://c.example.com/]"), lookups);
+    }
+
+    @Test
+    void afterUnloadNothingIsWalked() {
+        // Unload cancels the jobs, and a cancelled job ends like any other: its end must not start a walk.
+        List<Runnable> queued = new ArrayList<>();
+        executor = queued::add;
+        BurpSiteMap s = siteMap();
+        s.addFound(List.of("a.example.com"));
+        s.close();
+        s.flush();
+        s.addFound(List.of("b.example.com"));
+        queued.forEach(Runnable::run);
+        assertEquals(List.of(), lookups);
     }
 
     @Test

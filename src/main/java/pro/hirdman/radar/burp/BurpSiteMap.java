@@ -16,7 +16,9 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.function.BiConsumer;
 import java.util.function.Function;
+import java.util.function.LongSupplier;
 import java.util.function.Predicate;
 import org.jspecify.annotations.Nullable;
 import pro.hirdman.radar.issues.IssuePlanner;
@@ -33,6 +35,9 @@ public final class BurpSiteMap {
     static final int SAMPLES = 32;
     /** Found hosts wait this long for more: Burp locks its site map for a whole walk, so a scan walks it a few times only. */
     static final Duration GATHER = Duration.ofSeconds(30);
+    /** A walk longer than {@link #SLOW_WALK} means a large site map: found hosts then wait this long, and a job's end. */
+    static final Duration SLOW_GATHER = Duration.ofMinutes(5);
+    static final Duration SLOW_WALK = Duration.ofMillis(300);
 
     private record Put(int added, int there) {
     }
@@ -41,32 +46,49 @@ public final class BurpSiteMap {
     private final Predicate<String> inScope;
     private final Function<String, HttpRequestResponse> entry;
     private final Function<Set<String>, Set<String>> presentAmong;
-    private final Executor executor;
+    private final Executor burpThread;
+    private final BiConsumer<Runnable, Duration> later;
+    private final LongSupplier nanoTime;
     private final Set<String> seen = new HashSet<>();
     private final Set<String> pending = new LinkedHashSet<>();
     /** Walks and adds take this lock, not {@code this}: hosts handed in meanwhile only wait for the set updates. */
     private final Object walkLock = new Object();
     private boolean drainQueued;
+    /** Counts flushes: a gathering that was waiting when the job's end walked its hosts finds it changed and does nothing. */
+    private long round;
+    /** The last walk took longer than {@link #SLOW_WALK}. */
+    private volatile boolean slow;
     private volatile boolean off;
 
-    /** Batches of found hosts wait {@link #GATHER} on the shared {@code timer}, which hands them to {@code burpThread}. */
+    /** Batches of found hosts wait on the shared {@code timer}, which hands them to {@code burpThread}. */
     public BurpSiteMap(MontoyaApi api, Executor burpThread, ScheduledExecutorService timer) {
         this(api, url -> api.scope().isInScope(url), url -> HttpRequestResponse.httpRequestResponse(HttpRequest.httpRequestFromUrl(url), null),
-                roots -> walk(api, roots), task -> SharedTimer.later(timer, () -> burpThread.execute(task), GATHER));
+                roots -> walk(api, roots), burpThread,
+                (task, delay) -> SharedTimer.later(timer, () -> burpThread.execute(task), delay), System::nanoTime);
     }
 
-    /** Burp's factories work only inside Burp, so tests pass their own. */
+    /**
+     * Burp's factories work only inside Burp, so tests pass their own. {@code later} runs a task on {@code burpThread}
+     * after a delay; {@code nanoTime} times the walks.
+     */
     BurpSiteMap(MontoyaApi api, Predicate<String> inScope, Function<String, HttpRequestResponse> entry,
-            Function<Set<String>, Set<String>> presentAmong, Executor executor) {
+            Function<Set<String>, Set<String>> presentAmong, Executor burpThread, BiConsumer<Runnable, Duration> later,
+            LongSupplier nanoTime) {
         this.api = api;
         this.inScope = inScope;
         this.entry = entry;
         this.presentAmong = presentAmong;
-        this.executor = executor;
+        this.burpThread = burpThread;
+        this.later = later;
+        this.nanoTime = nanoTime;
     }
 
-    /** Hosts the plugin learned about, in batches on the executor; each in-scope host is looked at once per session. */
+    /**
+     * Hosts the plugin learned about, in batches on the Burp thread after {@link #GATHER}, or {@link #SLOW_GATHER} on a
+     * large site map; each in-scope host is looked at once per session.
+     */
     public void addFound(Collection<String> hosts) {
+        long r;
         synchronized (this) {
             if (off) {
                 return;
@@ -80,17 +102,44 @@ public final class BurpSiteMap {
                 return;
             }
             drainQueued = true;
+            r = round;
         }
-        executor.execute(this::drain);
+        later.accept(() -> gathered(r), slow ? SLOW_GATHER : GATHER);
+    }
+
+    /** A job has ended: one walk now for every host gathered so far, instead of waiting out the gathering. */
+    public void flush() {
+        synchronized (this) {
+            if (off || pending.isEmpty()) {
+                return;
+            }
+            round++;
+            drainQueued = false;
+        }
+        burpThread.execute(this::drain);
+    }
+
+    /** Extension unload: no automatic add walks the site map from here on; the row menu still can. */
+    public void close() {
+        off = true;
+    }
+
+    private void gathered(long r) {
+        synchronized (this) {
+            if (r != round) {
+                return;
+            }
+            drainQueued = false;
+        }
+        drain();
     }
 
     private void drain() {
         List<String> batch;
         synchronized (this) {
-            drainQueued = false;
             batch = new ArrayList<>(pending);
             pending.clear();
-            if (off) {
+            if (off || batch.isEmpty()) {
                 return;
             }
         }
@@ -135,7 +184,9 @@ public final class BurpSiteMap {
         hosts.forEach(h -> roots.add(IssuePlanner.baseUrl(h)));
         synchronized (walkLock) {
             try {
+                long start = nanoTime.getAsLong();
                 Set<String> there = presentAmong.apply(roots);
+                slow = nanoTime.getAsLong() - start > SLOW_WALK.toNanos();
                 int added = 0;
                 for (String url : roots) {
                     if (!there.contains(url)) {
