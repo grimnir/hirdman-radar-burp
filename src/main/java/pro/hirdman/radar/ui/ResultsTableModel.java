@@ -41,7 +41,7 @@ public final class ResultsTableModel extends AbstractTableModel {
     private static final Comparator<Row> ORDER = Comparator.comparing((Row r) -> r.result().risk()).reversed()
             .thenComparing(r -> r.result().host());
 
-    private record Row(HostResult result, boolean inScope) {
+    private record Row(HostResult result, boolean inScope, boolean seen) {
     }
 
     private final ResultStore store;
@@ -83,7 +83,7 @@ public final class ResultsTableModel extends AbstractTableModel {
 
     public void refresh() {
         List<HostResult> all = domain == null ? List.of() : store.domain(domain);
-        List<Row> scoped = all.stream().map(r -> new Row(r, inScope(r.host()))).toList();
+        List<Row> scoped = all.stream().map(r -> new Row(r, inScope(r.host()), store.seenInResponses(r.host()))).toList();
         List<Row> next = scoped.stream().filter(r -> filter.keeps(r.result(), r.inScope())).sorted(ORDER).toList();
         leaksOutOfScope = scoped.stream().filter(r -> !r.inScope() && r.result().hasLeaks()).count();
         summary = summary(all);
@@ -184,7 +184,7 @@ public final class ResultsTableModel extends AbstractTableModel {
             case CHANGE -> h.changeText();
             case LATEST -> Objects.toString(h.latestBreach(), "");
             case LOGIN -> h.login() == null ? "" : h.login().label();
-            case STATUS -> h.status().label();
+            case STATUS -> r.seen() ? h.status().label() + " (seen in responses)" : h.status().label();
             default -> throw new IndexOutOfBoundsException(column);
         };
     }

@@ -50,6 +50,17 @@ class ResultsTableModelTest {
     }
 
     @Test
+    void aRowSeenInResponsesSaysSoInItsStatusUntilItIsChecked() {
+        store.foundSeen(D, List.of("sso.example.com"));
+        ResultsTableModel m = model(h -> true);
+        int row = hosts(m).indexOf("sso.example.com");
+        assertEquals("Not checked yet (seen in responses)", m.getValueAt(row, ResultsTableModel.STATUS));
+        checked("sso.example.com", 1, 0, 0, 0, 0);
+        m.refresh();
+        assertEquals("Checked (nothing found)", m.getValueAt(hosts(m).indexOf("sso.example.com"), ResultsTableModel.STATUS));
+    }
+
+    @Test
     void columnsAreTheSpecOnes() {
         ResultsTableModel m = model(h -> true);
         List<String> names = new ArrayList<>();

@@ -355,4 +355,44 @@ class ResultStoreTest {
         s.restore(List.of());
         assertEquals(0, changes.get());
     }
+
+    @Test
+    void domainsAreFoundWithoutTheLockAndRowsSeenInResponsesAreMarked() {
+        ResultStore s = new ResultStore();
+        assertFalse(s.hasDomain("example.com"));
+        s.found("example.com", List.of("a.example.com"));
+        assertTrue(s.hasDomain("example.com"));
+        assertFalse(s.seenInResponses("a.example.com"));
+        List<String> added = s.foundSeen("example.com", List.of("A.example.com", "sso.example.com", "SSO.example.com"));
+        assertEquals(List.of("sso.example.com"), added, "an existing row is left alone and unmarked");
+        assertTrue(s.seenInResponses("sso.example.com"));
+        assertFalse(s.seenInResponses("a.example.com"));
+        assertEquals(HostStatus.FOUND, s.host("sso.example.com").orElseThrow().status());
+        s.remove(List.of("sso.example.com"));
+        assertFalse(s.seenInResponses("sso.example.com"));
+        s.remove(List.of("a.example.com"));
+        assertFalse(s.hasDomain("example.com"), "a domain without rows is gone");
+    }
+
+    @Test
+    void aMarkedRowTellsTheFoundListenersLikeAnyOther() {
+        ResultStore s = new ResultStore();
+        List<List<String>> heard = new java.util.ArrayList<>();
+        AtomicInteger changes = new AtomicInteger();
+        s.addFoundListener(heard::add);
+        s.addListener(changes::incrementAndGet);
+        s.foundSeen("example.com", List.of("sso.example.com", "not a host"));
+        assertEquals(List.of(List.of("sso.example.com")), heard);
+        assertEquals(1, changes.get());
+        assertEquals(List.of(), s.foundSeen("example.com", List.of("sso.example.com")));
+        assertEquals(1, changes.get());
+    }
+
+    @Test
+    void aCheckedRowKeepsNoMarkAndAMarkedRowThatIsCheckedLosesIt() {
+        ResultStore s = new ResultStore();
+        s.foundSeen("example.com", List.of("sso.example.com"));
+        s.apply("example.com", check("sso.example.com", true, 0), T1);
+        assertFalse(s.seenInResponses("sso.example.com"), "the mark is for rows not checked yet");
+    }
 }

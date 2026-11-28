@@ -26,6 +26,10 @@ public final class ResultStore {
     private final Map<String, HostResult> index = new ConcurrentHashMap<>();
     /** Hosts of each domain in store order, so a domain's rows are found without walking all of them. */
     private final Map<String, Set<String>> byDomain = new HashMap<>();
+    /** Domains that have rows, for lookups on Burp's threads without the lock. */
+    private final Set<String> domainIndex = ConcurrentHashMap.newKeySet();
+    /** Hosts added from responses Burp saw; in memory only, and only meaningful while the row is Found. */
+    private final Set<String> seen = ConcurrentHashMap.newKeySet();
     /** What the last domain scan said about each domain as a whole. */
     private final Map<String, DomainCard> cards = new HashMap<>();
     private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
@@ -147,6 +151,50 @@ public final class ResultStore {
             List<String> found = List.copyOf(added);
             foundListeners.forEach(l -> l.accept(found));
         }
+    }
+
+    /**
+     * Adds hosts seen in Burp's responses as Found rows of {@code domain}, marked "seen in responses"; a host that already
+     * has a row is left alone. Returns the hosts added, normalized. Nothing is sent anywhere.
+     */
+    public List<String> foundSeen(String domain, Collection<String> hosts) {
+        Optional<String> d = HostNames.normalize(domain);
+        if (d.isEmpty()) {
+            return List.of();
+        }
+        List<String> added = new ArrayList<>();
+        synchronized (this) {
+            for (String raw : hosts) {
+                Optional<String> h = HostNames.normalize(raw);
+                if (h.isPresent() && !rows.containsKey(h.get())) {
+                    store(HostResult.withoutCounts(h.get(), d.get(), HostStatus.FOUND, null));
+                    seen.add(h.get());
+                    added.add(h.get());
+                }
+            }
+        }
+        if (!added.isEmpty()) {
+            fire(Set.of(d.get()));
+            List<String> found = List.copyOf(added);
+            foundListeners.forEach(l -> l.accept(found));
+        }
+        return added;
+    }
+
+    /** Whether the domain has any row; no lock, for Burp's threads. The name must be normalized. */
+    public boolean hasDomain(String domain) {
+        return domainIndex.contains(domain);
+    }
+
+    /** Whether the table has any domain at all; no lock. */
+    public boolean hasDomains() {
+        return !domainIndex.isEmpty();
+    }
+
+    /** Whether the row was added from responses and is still not checked. */
+    public boolean seenInResponses(String host) {
+        HostResult r = seen.contains(host) ? index.get(host) : null;
+        return r != null && r.status() == HostStatus.FOUND;
     }
 
     /** A host the server skipped at the hourly limit: a new one is added as Found, an existing row is left as it is. */
@@ -392,6 +440,7 @@ public final class ResultStore {
         rows.put(row.host(), row);
         index.put(row.host(), row);
         byDomain.computeIfAbsent(row.domain(), d -> new LinkedHashSet<>()).add(row.host());
+        domainIndex.add(row.domain());
     }
 
     /** Takes a host out of both maps under the lock; returns its row, or null when it was not there. */
@@ -401,9 +450,11 @@ public final class ResultStore {
             return null;
         }
         index.remove(host);
+        seen.remove(host);
         Set<String> hosts = byDomain.get(gone.domain());
         if (hosts != null && hosts.remove(host) && hosts.isEmpty()) {
             byDomain.remove(gone.domain());
+            domainIndex.remove(gone.domain());
             cards.remove(gone.domain());
         }
         return gone;
