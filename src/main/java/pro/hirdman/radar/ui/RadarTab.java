@@ -128,6 +128,8 @@ public final class RadarTab extends JPanel {
     private final Registration scopeWatch;
     final Timer timer;
 
+    /** Another copy of the plugin is loaded in this project; set once, at load. */
+    final WrapText otherCopy = new WrapText("");
     final JPanel noticePanel = new JPanel(new BorderLayout(12, 0));
     final List<WrapText> noticeLines = NOTICE.stream().map(WrapText::new).toList();
     final JButton gotItButton = new JButton("Got it");
@@ -366,8 +368,12 @@ public final class RadarTab extends JPanel {
         form.add(row, BorderLayout.CENTER);
         form.add(hint, BorderLayout.SOUTH);
         jobsScroll.setBorder(BorderFactory.createTitledBorder("Jobs"));
+        otherCopy.setVisible(false);
+        JPanel notes = new JPanel(new BorderLayout(0, 6));
+        notes.add(otherCopy, BorderLayout.NORTH);
+        notes.add(notice(), BorderLayout.SOUTH);
         JPanel top = new JPanel(new BorderLayout(0, 6));
-        top.add(notice(), BorderLayout.NORTH);
+        top.add(notes, BorderLayout.NORTH);
         top.add(form, BorderLayout.SOUTH);
         JPanel north = new JPanel(new BorderLayout(0, 6));
         north.add(top, BorderLayout.NORTH);
@@ -932,6 +938,12 @@ public final class RadarTab extends JPanel {
         loadNote.setVisible(loading || failed);
         // The loaded rows may not have reached the table yet.
         flush();
+    }
+
+    /** Names the other copy of the plugin loaded in this project; on the EDT. */
+    public void showOtherCopy(String text) {
+        otherCopy.setText(text);
+        otherCopy.setVisible(true);
     }
 
     /** Whether saving results to the project fails; on the EDT. */

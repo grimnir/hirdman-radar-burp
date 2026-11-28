@@ -98,6 +98,9 @@ class HirdmanRadarWiringTest {
             if (call.equals("Logging.logToError")) {
                 errors.add(String.valueOf(args[0]));
             }
+            if (call.equals("Logging.raiseErrorEvent")) {
+                errorEvents.add(String.valueOf(args[0]));
+            }
             return answer(m);
         });
     }
@@ -355,6 +358,65 @@ class HirdmanRadarWiringTest {
         answers.put("HttpService.host", a -> host);
         answers.put("ContextMenuEvent.selectedRequestResponses", a -> List.of(burp(HttpRequestResponse.class)));
         return burp(ContextMenuEvent.class);
+    }
+
+    static final String CLAIM = "pro.hirdman.radar.project-1";
+
+    void inProject(String file) {
+        answers.put("Project.id", a -> "project-1");
+        answers.put("Extension.filename", a -> file);
+    }
+
+    final List<String> errorEvents = new CopyOnWriteArrayList<>();
+
+    @Test
+    void theFirstCopyClaimsTheProjectUntilUnload() {
+        System.clearProperty(CLAIM);
+        inProject("/opt/burp/second.jar");
+        start(BurpSuiteEdition.PROFESSIONAL);
+        assertTrue(System.getProperty(CLAIM, "").endsWith(" /opt/burp/second.jar"));
+        assertEquals(1, count("Scanner.registerPassiveScanCheck"));
+        assertEquals(List.of(), errorEvents);
+        unload.extensionUnloaded();
+        unload = null;
+        assertEquals(null, System.getProperty(CLAIM));
+    }
+
+    @Test
+    void aSecondCopyWarnsAndLeavesTrafficChecksAndAutomaticIssuesToTheFirst() {
+        System.setProperty(CLAIM, "other-token /opt/burp/first.jar");
+        try {
+            inProject("/opt/burp/second.jar");
+            start(BurpSuiteEdition.PROFESSIONAL);
+            String warning = "Another copy of Hirdman Radar is loaded (/opt/burp/first.jar). Unload one in Extensions > Installed.";
+            assertEquals(List.of(warning), errorEvents);
+            assertEquals(0, count("Scanner.registerPassiveScanCheck"));
+            assertEquals(1, count("Scope.registerScopeChangeHandler"), "only the tab's");
+            // Everything else works: the tab, the menus, the editor tab and the handlers.
+            assertTrue(registered().containsAll(EVERY_EDITION), registered().toString());
+            Component tab = (Component) ((Object[]) registrations.stream()
+                    .filter(r -> r[0].equals("UserInterface.registerSuiteTab")).findFirst().orElseThrow()[1])[1];
+            assertTrue(findText(tab, warning), "the tab names the other copy");
+            unload.extensionUnloaded();
+            unload = null;
+            assertEquals("other-token /opt/burp/first.jar", System.getProperty(CLAIM), "the first copy keeps its claim");
+        } finally {
+            System.clearProperty(CLAIM);
+        }
+    }
+
+    static boolean findText(Component root, String text) {
+        if (root instanceof javax.swing.text.JTextComponent t && t.isVisible() && text.equals(t.getText())) {
+            return true;
+        }
+        if (root instanceof Container c) {
+            for (Component child : c.getComponents()) {
+                if (findText(child, text)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     @Test

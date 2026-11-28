@@ -254,6 +254,15 @@ class RadarTabTest {
     }
 
     @Test
+    void aSecondCopyIsNamedAtTheTopOfTheTab() {
+        assertFalse(tab().otherCopy.isVisible());
+        String text = "Another copy of Hirdman Radar is loaded (first.jar). Unload one in Extensions > Installed.";
+        tab().showOtherCopy(text);
+        assertTrue(tab().otherCopy.isVisible());
+        assertEquals(text, tab().otherCopy.getText());
+    }
+
+    @Test
     void dialogsOpenOverBurpsMainWindow() {
         assertSame(suiteFrame, tab().dialogParent.get());
     }

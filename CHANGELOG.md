@@ -38,6 +38,14 @@ All notable changes to this project are documented here. The format follows
   one, the on/off state of the settings, and the numbers of rows and jobs. It
   holds no domains, hosts, Server URL, file paths, user names or keys, and
   nothing is sent.
+- When a second copy of Hirdman Radar is loaded in the same project, for
+  example a jar from GitHub next to the BApp Store version, the copy loaded
+  second says so at the top of its tab and in the event log: "Another copy of
+  Hirdman Radar is loaded (hirdman-radar-0.3.0.jar). Unload one in
+  Extensions > Installed." The file is named when the other copy is 0.3 or
+  later. That copy runs no traffic checks and creates no automatic issues, so
+  the hourly limit is not spent twice; everything else works, and nothing is
+  unloaded for you.
 
 ### Changed
 

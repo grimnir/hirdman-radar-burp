@@ -12,6 +12,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.function.ToIntFunction;
@@ -37,6 +38,7 @@ import pro.hirdman.radar.burp.RadarScanCheck;
 import pro.hirdman.radar.burp.RadarSettings;
 import pro.hirdman.radar.burp.ScopeIssues;
 import pro.hirdman.radar.burp.SharedTimer;
+import pro.hirdman.radar.burp.SingleCopy;
 import pro.hirdman.radar.burp.TaskPause;
 import pro.hirdman.radar.burp.TrafficWatcher;
 import pro.hirdman.radar.config.ProjectSwitch;
@@ -122,9 +124,19 @@ public final class HirdmanRadar implements BurpExtension {
         queue.pause();
         project.throttleWhile(queue::busy);
 
+        // Dialogs open over Burp's main window (BApp Store rule), wherever the user is.
+        Supplier<Component> suiteFrame = () -> api.userInterface().swingUtils().suiteFrame();
+        // A second copy in the project leaves traffic checks and automatic issues to the first: both would spend the limit.
+        SingleCopy copy = SingleCopy.of(api);
+        String otherCopy = copy.check(suiteFrame);
+        if (otherCopy != null) {
+            log.raiseErrorEvent(otherCopy);
+        }
+
         // Community Edition has no issues, so the tab offers no issue action.
         BurpIssues issues = pro ? new BurpIssues(api, () -> settings.snapshot().issueOptions(), burpThread, timer) : null;
-        ScopeIssues scopeIssues = issues == null ? null : autoIssues(api, settings, store, issues, burpThread, timer);
+        ScopeIssues scopeIssues = issues == null || otherCopy != null ? null
+                : autoIssues(api, settings, store, issues, burpThread, timer);
         ToIntFunction<List<HostResult>> createIssues = issues == null ? null : issues::reportAgain;
         store.addCheckListener(row -> {
             if (settings.snapshot().addToSiteMap()) {
@@ -139,8 +151,6 @@ public final class HirdmanRadar implements BurpExtension {
 
         Diagnostics.Burp burpFacts = Diagnostics.burp(api);
 
-        // Dialogs open over Burp's main window (BApp Store rule), wherever the user is.
-        Supplier<Component> suiteFrame = () -> api.userInterface().swingUtils().suiteFrame();
         RadarTab tab = Edt.call(() -> {
             RadarTab t = new RadarTab(api, store, queue, gate, settings::snapshot, projectSwitch, radar, createIssues,
                     siteMap::addSelected, new BurpOrganizer(api)::send,
@@ -148,6 +158,9 @@ public final class HirdmanRadar implements BurpExtension {
                     new Shortcuts(api.extension().isBapp(), api.userInterface()::openSettingsWindow,
                             (o, tls, rows, jobs) -> Diagnostics.text(burpFacts, Version.current(), o, tls, rows, jobs)));
             t.showLoad(true, false);
+            if (otherCopy != null) {
+                t.showOtherCopy(otherCopy);
+            }
             return t;
         });
         tabRef.set(tab);
@@ -167,7 +180,8 @@ public final class HirdmanRadar implements BurpExtension {
         // Both only read responses Burp already has; one failing must not stop the other.
         LoginWatch loginWatch = new LoginWatch(store);
         HostHarvest harvest = new HostHarvest(store, settings::harvestResponses);
-        TrafficWatcher traffic = new TrafficWatcher(batcher, settings::watchTraffic, queue, log::logToError, log::logToError,
+        BooleanSupplier watchTraffic = () -> otherCopy == null && settings.watchTraffic();
+        TrafficWatcher traffic = new TrafficWatcher(batcher, watchTraffic, queue, log::logToError, log::logToError,
                 r -> {
                     try {
                         loginWatch.accept(r);
@@ -183,7 +197,9 @@ public final class HirdmanRadar implements BurpExtension {
         // Until the saved results are in, nothing is saved and no job or traffic check runs; a check asked for waits.
         project.loadInBackground(store, () -> {
             queue.resume();
-            traffic.start();
+            if (otherCopy == null) {
+                traffic.start();
+            }
             // On the Burp thread: one scope question per checked row, so a later scope pass knows what came in.
             if (scopeIssues != null) {
                 scopeIssues.seed();
@@ -200,7 +216,7 @@ public final class HirdmanRadar implements BurpExtension {
                         }
                     }, queue::shutdown,
                     () -> burpThread.close(left(end, BURP_THREAD_WAIT)), () -> queue.awaitStopped(left(end, JOBS_WAIT)),
-                    () -> project.close(left(end, LOAD_WAIT)), () -> stop(timer, left(end, TIMER_WAIT)));
+                    () -> project.close(left(end, LOAD_WAIT)), copy::release, () -> stop(timer, left(end, TIMER_WAIT)));
         });
     }
 
