@@ -438,6 +438,8 @@ public final class ProjectStore {
                     throw new IllegalStateException("the saved results of " + domain + " could not be loaded, so they are not "
                             + "overwritten");
                 }
+                // On the shared timer: this may wait on the ResultStore lock during a big import merge, which delays the other
+                // timers but is not I/O.
                 List<HostResult> rows = store.domain(domain);
                 if (rows.isEmpty()) {
                     data.deleteString(key);

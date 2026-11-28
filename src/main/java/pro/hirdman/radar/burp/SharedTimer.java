@@ -33,17 +33,17 @@ public final class SharedTimer extends ScheduledThreadPoolExecutor {
     // execute and submit go through schedule, so every task is guarded once.
     @Override
     public ScheduledFuture<?> schedule(Runnable command, long delay, TimeUnit unit) {
-        return super.schedule(guard(command), delay, unit);
+        return super.schedule(guard(command, false), delay, unit);
     }
 
     @Override
     public ScheduledFuture<?> scheduleAtFixedRate(Runnable command, long initialDelay, long period, TimeUnit unit) {
-        return super.scheduleAtFixedRate(guard(command), initialDelay, period, unit);
+        return super.scheduleAtFixedRate(guard(command, true), initialDelay, period, unit);
     }
 
     @Override
     public ScheduledFuture<?> scheduleWithFixedDelay(Runnable command, long initialDelay, long delay, TimeUnit unit) {
-        return super.scheduleWithFixedDelay(guard(command), initialDelay, delay, unit);
+        return super.scheduleWithFixedDelay(guard(command, true), initialDelay, delay, unit);
     }
 
     /** Runs {@code task} once after {@code delay} on {@code timer}; after unload it is dropped. */
@@ -57,13 +57,21 @@ public final class SharedTimer extends ScheduledThreadPoolExecutor {
         }
     }
 
-    private Runnable guard(Runnable task) {
+    /**
+     * Logs whatever a task throws. A periodic task then keeps its schedule; a one-shot task's Error still reaches its future
+     * (the future holds it and the thread goes on).
+     */
+    // Any Throwable on purpose: an Error in a periodic task would otherwise cancel it for good, silently.
+    private Runnable guard(Runnable task, boolean periodic) {
         Objects.requireNonNull(task);
         return () -> {
             try {
                 task.run();
-            } catch (RuntimeException e) {
+            } catch (Throwable e) {
                 error.accept(FAILED, e);
+                if (!periodic && e instanceof Error err) {
+                    throw err;
+                }
             }
         };
     }

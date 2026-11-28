@@ -48,6 +48,39 @@ class SharedTimerTest {
     }
 
     @Test
+    void aPeriodicTaskThatThrowsAnErrorKeepsRunning() throws Exception {
+        AtomicInteger runs = new AtomicInteger();
+        CountDownLatch third = new CountDownLatch(3);
+        StackOverflowError deep = new StackOverflowError("deep");
+        timer.scheduleAtFixedRate(() -> {
+            runs.incrementAndGet();
+            third.countDown();
+            if (runs.get() == 1) {
+                throw deep;
+            }
+        }, 1, 1, TimeUnit.MILLISECONDS);
+        assertTrue(third.await(5, TimeUnit.SECONDS));
+        assertEquals(List.of(SharedTimer.FAILED), errors);
+        assertSame(deep, causes.get(0));
+    }
+
+    @Test
+    void aOneShotTaskThatThrowsAnErrorIsLoggedAndKeepsItsFuture() throws Exception {
+        AssertionError broken = new AssertionError("broken");
+        Runnable task = () -> {
+            throw broken;
+        };
+        java.util.concurrent.ScheduledFuture<?> f = timer.schedule(task, 1, TimeUnit.MILLISECONDS);
+        java.util.concurrent.ExecutionException e = org.junit.jupiter.api.Assertions.assertThrows(
+                java.util.concurrent.ExecutionException.class, () -> f.get(5, TimeUnit.SECONDS));
+        assertSame(broken, e.getCause());
+        assertEquals(List.of(SharedTimer.FAILED), errors);
+        CountDownLatch ran = new CountDownLatch(1);
+        timer.execute(ran::countDown);
+        assertTrue(ran.await(5, TimeUnit.SECONDS), "the thread goes on");
+    }
+
+    @Test
     void aFailingTaskDoesNotStopTheNextOne() throws Exception {
         CountDownLatch ran = new CountDownLatch(1);
         timer.execute(() -> {
