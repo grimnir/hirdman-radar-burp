@@ -515,6 +515,35 @@ class JobQueueTest {
         assertEquals(before, changes.get());
     }
 
+    /** Threads of the queue and its runner started since {@code before} and still alive. */
+    static List<String> queueThreads(java.util.Set<Thread> before) {
+        return Thread.getAllStackTraces().keySet().stream().filter(t -> !before.contains(t) && t.isAlive())
+                .map(Thread::getName).filter(n -> n.startsWith("hirdman-radar-") || n.equals("test-http")).toList();
+    }
+
+    @Test
+    void awaitStoppedWaitsForTheWorkersTheRequestsAndACancelsDelete() throws Exception {
+        java.util.Set<Thread> before = java.util.Set.copyOf(Thread.getAllStackTraces().keySet());
+        // One job hangs in its poll on a request thread; a cancelled one hangs in the delete of its server job.
+        radar.polls.add(new FakeRadar.Hang(new CountDownLatch(1), page(2, true, done(0, 0))));
+        radar.polls.add(new FakeRadar.Hang(new CountDownLatch(1), page(2, true, done(0, 0))));
+        JobQueue q = fakeTimeQueue();
+        Job cancelled = q.submit(JobKind.CHECK_HOSTS, null, List.of("x.a.com"), false);
+        waitUntil(() -> radar.calls.contains("poll j1 0"));
+        radar.deleteHang = new CountDownLatch(1);
+        waitUntil(() -> cancelled.token().serverJob() != null);
+        q.cancel(cancelled);
+        waitUntil(() -> radar.calls.contains("delete j1"));
+        Job hanging = q.submit(JobKind.FIND_AND_CHECK, "b.com", List.of(), false);
+        waitUntil(() -> radar.calls.stream().anyMatch(c -> c.startsWith("poll j2")));
+        assertTrue(queueThreads(before).contains("hirdman-radar-cancel"), queueThreads(before).toString());
+        q.shutdown();
+        assertTrue(q.awaitStopped(Duration.ofSeconds(4)));
+        assertEquals(List.of(), queueThreads(before));
+        assertEquals(JobState.CANCELLED, hanging.state());
+        assertTrue(radar.calls.contains("delete interrupted"), radar.calls.toString());
+    }
+
     @Test
     void nothingIsReportedAfterShutdown() throws Exception {
         radar.starts.add(http(401, "{\"error\":\"unauthorized\"}"));

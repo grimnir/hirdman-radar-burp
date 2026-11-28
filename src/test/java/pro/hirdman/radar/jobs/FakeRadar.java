@@ -46,6 +46,8 @@ final class FakeRadar implements Radar {
     final List<JobRequest> started = new CopyOnWriteArrayList<>();
     final List<Integer> pollAfters = new CopyOnWriteArrayList<>();
     final List<String> deleted = new CopyOnWriteArrayList<>();
+    /** While set, a delete blocks until it opens or the thread is interrupted. */
+    volatile CountDownLatch deleteHang;
     private int jobIds;
 
     // Answer helpers.
@@ -172,6 +174,15 @@ final class FakeRadar implements Radar {
     public void deleteJob(String jobId, Duration timeout) {
         calls.add("delete " + jobId);
         deleted.add(jobId);
+        CountDownLatch hang = deleteHang;
+        if (hang != null) {
+            try {
+                hang.await(10, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                calls.add("delete interrupted");
+                Thread.currentThread().interrupt();
+            }
+        }
     }
 
     private synchronized Object answer(Deque<Object> q, Object fallback) throws ApiException {

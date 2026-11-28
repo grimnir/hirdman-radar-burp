@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -62,6 +63,8 @@ public final class JobQueue {
     private boolean paused;
     /** Guarded by this: the job each worker runs now. */
     private final Map<Lane, Job> current = new EnumMap<>(Lane.class);
+    /** The threads that delete server jobs of a cancel or of the unload; unload interrupts and waits for them. */
+    private final Set<Thread> deletes = ConcurrentHashMap.newKeySet();
 
     /**
      * Re-checks wait on {@code timer}, the plugin's shared one: the queue never shuts it down, and a release due after
@@ -140,8 +143,8 @@ public final class JobQueue {
         // Read after markCancelled: a runner that sets the job later sees the cancel and deletes it itself.
         CancelToken.ServerJob serverJob = job.token().serverJob();
         if (serverJob != null) {
-            Threads.daemon("hirdman-radar-cancel").newThread(
-                    () -> JobRunner.deleteQuietly(serverJob.radar(), serverJob.id(), CANCEL_DELETE_TIMEOUT)).start();
+            startDelete("hirdman-radar-cancel",
+                    () -> JobRunner.deleteQuietly(serverJob.radar(), serverJob.id(), CANCEL_DELETE_TIMEOUT));
         }
     }
 
@@ -203,27 +206,66 @@ public final class JobQueue {
         // Only jobs with hosts make server jobs, and one runs at a time; a subdomain search has none.
         List<CancelToken.ServerJob> serverJobs = running.stream().map(j -> j.token().serverJob())
                 .filter(Objects::nonNull).toList();
-        // The workers are not waited for: a hanging request may ignore the interrupt, and its run is cancelled anyway.
+        // Not waited for here but in awaitStopped: a hanging request may ignore the interrupt, and its run is cancelled anyway.
         worker.interrupt();
         subdomainWorker.interrupt();
+        // The delete of a cancelled job is dropped: the server cancels a job nobody polls within a minute.
+        deletes.forEach(Thread::interrupt);
         runner.close();
         if (!serverJobs.isEmpty()) {
-            Thread delete = Threads.daemon("hirdman-radar-unload").newThread(() -> serverJobs.forEach(
+            Thread delete = startDelete("hirdman-radar-unload", () -> serverJobs.forEach(
                     s -> JobRunner.deleteQuietly(s.radar(), s.id(), SHUTDOWN_BUDGET)));
-            delete.start();
             try {
                 delete.join(SHUTDOWN_BUDGET.toMillis());
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
+            delete.interrupt();
         }
+    }
+
+    private Thread startDelete(String name, Runnable delete) {
+        Thread t = Threads.daemon(name).newThread(() -> {
+            try {
+                delete.run();
+            } finally {
+                deletes.remove(Thread.currentThread());
+            }
+        });
+        deletes.add(t);
+        t.start();
+        return t;
+    }
+
+    /**
+     * Unload, after {@link #shutdown}: waits up to {@code wait} for the workers, the request threads and the deletes to
+     * end; true when they all did. Only a request that ignores the interrupt can outlast it.
+     */
+    public boolean awaitStopped(Duration wait) {
+        long end = System.nanoTime() + wait.toNanos();
+        try {
+            for (Thread t : List.of(worker, subdomainWorker)) {
+                t.join(millisLeft(end));
+            }
+            for (Thread t : List.copyOf(deletes)) {
+                t.join(millisLeft(end));
+            }
+            runner.awaitClosed(Duration.ofNanos(Math.max(0, end - System.nanoTime())));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        return !worker.isAlive() && !subdomainWorker.isAlive() && deletes.isEmpty() && runner.closed();
+    }
+
+    private static long millisLeft(long end) {
+        return Math.max(1, TimeUnit.NANOSECONDS.toMillis(end - System.nanoTime()));
     }
 
     /** Waits for both workers to end after {@link #shutdown}; for tests. */
     boolean awaitWorker(Duration d) throws InterruptedException {
         long end = System.nanoTime() + d.toNanos();
         worker.join(Math.max(1, d.toMillis()));
-        subdomainWorker.join(Math.max(1, TimeUnit.NANOSECONDS.toMillis(end - System.nanoTime())));
+        subdomainWorker.join(millisLeft(end));
         return !worker.isAlive() && !subdomainWorker.isAlive();
     }
 

@@ -160,6 +160,18 @@ public final class JobRunner {
         }
     }
 
+    /** After {@link #close}: waits up to {@code wait} for the request threads to end. */
+    void awaitClosed(Duration wait) throws InterruptedException {
+        if (calls instanceof ExecutorService service) {
+            service.awaitTermination(wait.toNanos(), TimeUnit.NANOSECONDS);
+        }
+    }
+
+    /** Whether no request thread is left; an executor that owns no threads has none. */
+    boolean closed() {
+        return !(calls instanceof ExecutorService service) || service.isTerminated();
+    }
+
     /** Event log line for a job just put in the queue. */
     void queued(Job job) {
         events.accept("Hirdman Radar: queued " + what(job));

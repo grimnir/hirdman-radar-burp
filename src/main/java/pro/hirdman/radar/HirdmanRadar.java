@@ -64,6 +64,9 @@ public final class HirdmanRadar implements BurpExtension {
     static final Duration LOAD_WAIT = Duration.ofSeconds(2);
     /** The shared timer runs short tasks only, so its end is not waited for long. */
     static final Duration TIMER_WAIT = Duration.ofMillis(500);
+    /** The tab's background tasks and the job threads, once interrupted, end at once unless a Burp call ignores it. */
+    static final Duration TAB_WAIT = Duration.ofSeconds(1);
+    static final Duration JOBS_WAIT = Duration.ofSeconds(1);
 
     @Override
     public void initialize(MontoyaApi api) {
@@ -190,13 +193,14 @@ public final class HirdmanRadar implements BurpExtension {
         api.extension().registerUnloadingHandler(() -> {
             long end = System.nanoTime() + UNLOAD_BUDGET.toNanos();
             // First: a load ending during unload must not start a job or the traffic check.
-            runAll(log::logToError, project::unloading, traffic::close, tab::close, siteMap::close, () -> {
-                if (issues != null) {
-                    issues.close();
-                }
-            }, queue::shutdown,
-                    () -> burpThread.close(left(end, BURP_THREAD_WAIT)), () -> project.close(left(end, LOAD_WAIT)),
-                    () -> stop(timer, left(end, TIMER_WAIT)));
+            runAll(log::logToError, project::unloading, traffic::close, () -> tab.close(left(end, TAB_WAIT)), siteMap::close,
+                    () -> {
+                        if (issues != null) {
+                            issues.close();
+                        }
+                    }, queue::shutdown,
+                    () -> burpThread.close(left(end, BURP_THREAD_WAIT)), () -> queue.awaitStopped(left(end, JOBS_WAIT)),
+                    () -> project.close(left(end, LOAD_WAIT)), () -> stop(timer, left(end, TIMER_WAIT)));
         });
     }
 

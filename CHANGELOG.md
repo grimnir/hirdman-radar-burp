@@ -203,6 +203,13 @@ All notable changes to this project are documented here. The format follows
   that server job running: the plugin waits for its id in the background and
   deletes it, so it does not keep checking hosts of the hourly limit or hold
   one of the two job slots of your address for up to a minute.
+- Unloading the extension now stops the tab's background work too: a server
+  check, a site map walk for *Check in-scope hosts*, *Add selected to scope*,
+  Organizer, issues and file export or import. Work still queued is dropped,
+  running work is interrupted, and work that cannot stop at once no longer
+  calls Burp or the server. Unload waits a moment for the job and request
+  threads and the deletes of cancelled server jobs, so no Hirdman Radar
+  thread is left behind.
 
 ### Upgrading
 

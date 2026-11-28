@@ -218,6 +218,42 @@ class RadarTabTest {
     }
 
     @Test
+    void closeStopsTheBackgroundThreadsAndAWalkCutShortAsksNothing() throws Exception {
+        Set<Thread> before = Set.copyOf(Thread.getAllStackTraces().keySet());
+        java.util.concurrent.CountDownLatch walking = new java.util.concurrent.CountDownLatch(1);
+        tab = new RadarTab(api, store, queue, gate, this::currentOptions, projectSwitch, () -> radar, List::size, hosts -> {
+            siteMapped.add(hosts);
+            return "site map";
+        }, rows -> "", () -> {
+            walking.countDown();
+            // A site map walk that ends on the interrupt with what it has.
+            try {
+                new java.util.concurrent.CountDownLatch(1).await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return List.of("a.example.com");
+        }, () -> true, () -> suiteFrame, Shortcuts.NONE);
+        tab.confirm = q -> false;
+        tab.message = m -> { };
+        int metaCalls = radar.metaCalls.get();
+        tab.scopeCheck.button.doClick(0);
+        assertTrue(walking.await(5, java.util.concurrent.TimeUnit.SECONDS));
+        assertTrue(Thread.getAllStackTraces().keySet().stream().anyMatch(t -> !before.contains(t)
+                && t.getName().equals("hirdman-radar-ui")));
+        assertTrue(tab.close(java.time.Duration.ofSeconds(2)), "the walk ended within the wait");
+        assertEquals(metaCalls, radar.metaCalls.get(), "the walk cut short does not ask the server for its limits");
+        assertFalse(Thread.getAllStackTraces().keySet().stream().anyMatch(t -> !before.contains(t) && t.isAlive()
+                && t.getName().equals("hirdman-radar-ui")));
+        // A task asked for after close does not start.
+        checked("a.example.com", null);
+        selectAll();
+        menuItem("Add selected to site map").doClick(0);
+        assertEquals(List.of(), siteMapped);
+        assertEquals(List.of(), infos);
+    }
+
+    @Test
     void dialogsOpenOverBurpsMainWindow() {
         assertSame(suiteFrame, tab().dialogParent.get());
     }

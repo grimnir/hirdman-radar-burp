@@ -13,13 +13,28 @@ import burp.api.montoya.scanner.scancheck.ScanCheckType;
 import burp.api.montoya.ui.settings.SettingsPanelBuilder;
 import burp.api.montoya.ui.settings.SettingsPanelSetting;
 import burp.api.montoya.ui.settings.SettingsPanelWithData;
+import burp.api.montoya.http.message.HttpRequestResponse;
+import burp.api.montoya.ui.contextmenu.ContextMenuEvent;
+import burp.api.montoya.ui.contextmenu.ContextMenuItemsProvider;
+import java.awt.Component;
+import java.awt.Container;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
+import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
+import javax.swing.AbstractButton;
+import javax.swing.JCheckBox;
+import javax.swing.JMenu;
+import javax.swing.JMenuItem;
+import javax.swing.SwingUtilities;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import pro.hirdman.radar.burp.Fakes;
@@ -37,6 +52,8 @@ class HirdmanRadarWiringTest {
     volatile String keysThread;
     BurpSuiteEdition edition;
     MontoyaObjectFactory burpFactory = ObjectFactoryLocator.FACTORY;
+    /** Answers for single calls, by "Interface.method"; the rest get the empty defaults. */
+    final Map<String, Function<Object[], Object>> answers = new ConcurrentHashMap<>();
 
     @AfterEach
     void unloadAndRestore() {
@@ -65,6 +82,10 @@ class HirdmanRadarWiringTest {
             }
             String call = type.getSimpleName() + "." + m.getName();
             calls.add(call);
+            Function<Object[], Object> given = answers.get(call);
+            if (given != null) {
+                return given.apply(args);
+            }
             if (call.equals("PersistedObject.stringKeys")) {
                 keysThread = Thread.currentThread().getName();
             }
@@ -123,15 +144,37 @@ class HirdmanRadarWiringTest {
         });
         AtomicReference<SettingsPanelBuilder> builder = new AtomicReference<>();
         builder.set(Fakes.fake(SettingsPanelBuilder.class, (m, a) -> m.equals("build") ? panel : builder.get()));
-        ObjectFactoryLocator.FACTORY = Fakes.fake(MontoyaObjectFactory.class, (m, a) -> {
-            if (m.equals("settingsPanel")) {
-                return builder.get();
+        ObjectFactoryLocator.FACTORY = (MontoyaObjectFactory) Proxy.newProxyInstance(MontoyaObjectFactory.class.getClassLoader(),
+                new Class<?>[] {MontoyaObjectFactory.class}, (p, m, a) -> {
+                    if (m.getName().equals("settingsPanel")) {
+                        return builder.get();
+                    }
+                    if (m.getReturnType() == SettingsPanelSetting.class) {
+                        // A description comes first: (description, name, default).
+                        settings.add((String) a[a.length == (m.getName().equals("listSetting") ? 4 : 3) ? 1 : 0]);
+                        return Fakes.fake(SettingsPanelSetting.class, Map.of());
+                    }
+                    // Requests, request options, hotkeys: plain fakes.
+                    return burp(m.getReturnType());
+                });
+    }
+
+    /** Every request to the server waits until its thread is interrupted, as an interruptible transport would. */
+    void requestsHangUntilInterrupted() {
+        answers.put("Http.sendRequest", a -> {
+            requests.add(Thread.currentThread().getName());
+            try {
+                Thread.sleep(Duration.ofMinutes(1));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("interrupted");
             }
-            // A description comes first: (description, name, default).
-            settings.add((String) a[a.length == (m.equals("listSetting") ? 4 : 3) ? 1 : 0]);
-            return Fakes.fake(SettingsPanelSetting.class, java.util.Map.of());
+            return null;
         });
     }
+
+    /** The threads asking the server, by name. */
+    final List<String> requests = new CopyOnWriteArrayList<>();
 
     void start(BurpSuiteEdition e) {
         edition = e;
@@ -228,6 +271,90 @@ class HirdmanRadarWiringTest {
         }
         assertFalse(startedSince(before).contains("hirdman-radar-scheduler"), "unload stops the scheduler");
         assertEquals(List.of(), errors);
+    }
+
+    /** Live threads of the plugin started since {@code before}. */
+    static List<Thread> pluginThreads(Set<Thread> before) {
+        return Thread.getAllStackTraces().keySet().stream().filter(t -> !before.contains(t) && t.isAlive()
+                && t.getName().startsWith("hirdman-radar-")).toList();
+    }
+
+    static <T extends Component> T find(Component root, Class<T> type, String text) {
+        if (type.isInstance(root) && root instanceof AbstractButton b && b.getText().equals(text)) {
+            return type.cast(root);
+        }
+        if (root instanceof JMenu menu) {
+            for (Component c : menu.getMenuComponents()) {
+                T found = findOrNull(c, type, text);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        if (root instanceof Container c) {
+            for (Component child : c.getComponents()) {
+                T found = findOrNull(child, type, text);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        throw new AssertionError("no " + type.getSimpleName() + " " + text);
+    }
+
+    static <T extends Component> T findOrNull(Component root, Class<T> type, String text) {
+        try {
+            return find(root, type, text);
+        } catch (AssertionError e) {
+            return null;
+        }
+    }
+
+    Object registered(String call) {
+        return registrations.stream().filter(r -> r[0].equals(call)).map(r -> ((Object[]) r[1])).findFirst().orElseThrow()[0];
+    }
+
+    @Test
+    void afterUnloadNoThreadOfThePluginIsLeft() throws Exception {
+        Set<Thread> before = Set.copyOf(Thread.getAllStackTraces().keySet());
+        requestsHangUntilInterrupted();
+        start(BurpSuiteEdition.PROFESSIONAL);
+        for (int i = 0; i < 500 && (keysThread == null
+                || pluginThreads(before).stream().anyMatch(t -> t.getName().equals("hirdman-radar-load"))); i++) {
+            Thread.sleep(10);
+        }
+        // Work on every lane: a host check and a subdomain search from the context menu, a server check from the tab.
+        ContextMenuItemsProvider menu = (ContextMenuItemsProvider) registered("UserInterface.registerContextMenuItemsProvider");
+        JMenu items = (JMenu) menu.provideMenuItems(menuEvent("a.example.com")).get(0);
+        find(items, JMenuItem.class, "Check a.example.com for leaks").doClick(0);
+        JMenu domains = find(items, JMenu.class, "Find subdomains of");
+        find(domains, JMenuItem.class, "example.com").doClick(0);
+        Component tab = (Component) ((Object[]) registrations.stream()
+                .filter(r -> r[0].equals("UserInterface.registerSuiteTab")).findFirst().orElseThrow()[1])[1];
+        JCheckBox privateBox = find(tab, JCheckBox.class, "Private project: send nothing to the radar server");
+        SwingUtilities.invokeAndWait(() -> {
+            privateBox.doClick(0);
+            privateBox.doClick(0);
+        });
+        for (int i = 0; i < 500 && requests.size() < 3; i++) {
+            Thread.sleep(10);
+        }
+        assertTrue(requests.containsAll(List.of("hirdman-radar-http", "hirdman-radar-ui")), requests.toString());
+        assertEquals(3, requests.size(), requests.toString());
+
+        long end = System.nanoTime() + HirdmanRadar.UNLOAD_BUDGET.toNanos();
+        unload.extensionUnloaded();
+        unload = null;
+        for (Thread t : pluginThreads(before)) {
+            t.join(Math.max(1, TimeUnit.NANOSECONDS.toMillis(end - System.nanoTime())));
+        }
+        assertEquals(List.of(), pluginThreads(before).stream().map(Thread::getName).toList());
+    }
+
+    ContextMenuEvent menuEvent(String host) {
+        answers.put("HttpService.host", a -> host);
+        answers.put("ContextMenuEvent.selectedRequestResponses", a -> List.of(burp(HttpRequestResponse.class)));
+        return burp(ContextMenuEvent.class);
     }
 
     @Test

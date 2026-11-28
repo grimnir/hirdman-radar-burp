@@ -57,7 +57,6 @@ import javax.swing.Timer;
 import javax.swing.event.PopupMenuEvent;
 import javax.swing.event.PopupMenuListener;
 import org.jspecify.annotations.Nullable;
-import pro.hirdman.radar.Threads;
 import pro.hirdman.radar.Version;
 import pro.hirdman.radar.api.Meta;
 import pro.hirdman.radar.api.Radar;
@@ -120,7 +119,8 @@ public final class RadarTab extends JPanel {
     private final @Nullable ToIntFunction<List<HostResult>> report;
     private final Function<List<String>, String> addToSiteMap;
     private final Function<List<HostResult>, String> toOrganizer;
-    private final Executor background;
+    /** Every background task of the tab; unload stops them. */
+    private final TabTasks background;
     private final TabLog log;
     /** Rows and jobs change apart: a job's progress alone does not refresh the table. */
     private final UpdateCoalescer rowUpdates = new UpdateCoalescer(PERIOD, this::flushRows);
@@ -228,7 +228,7 @@ public final class RadarTab extends JPanel {
             Function<List<String>, String> addToSiteMap, Function<List<HostResult>, String> toOrganizer,
             Supplier<List<String>> scopeHosts, BooleanSupplier verifyTls, Supplier<Component> dialogParent, Shortcuts shortcuts) {
         this(api, store, queue, gate, options, projectSwitch, radar, report, addToSiteMap, toOrganizer, scopeHosts, verifyTls,
-                dialogParent, shortcuts, RadarTab::inBackground);
+                dialogParent, shortcuts, TabTasks.threads());
     }
 
     RadarTab(MontoyaApi api, ResultStore store, JobQueue queue, MetaGate gate, Supplier<Options> options,
@@ -236,7 +236,7 @@ public final class RadarTab extends JPanel {
             Function<List<String>, String> addToSiteMap, Function<List<HostResult>, String> toOrganizer,
             Supplier<List<String>> scopeHosts, BooleanSupplier verifyTls, Supplier<Component> dialogParent, Executor background) {
         this(api, store, queue, gate, options, projectSwitch, radar, report, addToSiteMap, toOrganizer, scopeHosts, verifyTls,
-                dialogParent, Shortcuts.NONE, background);
+                dialogParent, Shortcuts.NONE, TabTasks.on(background));
     }
 
     RadarTab(MontoyaApi api, ResultStore store, JobQueue queue, MetaGate gate, Supplier<Options> options,
@@ -244,6 +244,15 @@ public final class RadarTab extends JPanel {
             Function<List<String>, String> addToSiteMap, Function<List<HostResult>, String> toOrganizer,
             Supplier<List<String>> scopeHosts, BooleanSupplier verifyTls, Supplier<Component> dialogParent, Shortcuts shortcuts,
             Executor background) {
+        this(api, store, queue, gate, options, projectSwitch, radar, report, addToSiteMap, toOrganizer, scopeHosts, verifyTls,
+                dialogParent, shortcuts, TabTasks.on(background));
+    }
+
+    private RadarTab(MontoyaApi api, ResultStore store, JobQueue queue, MetaGate gate, Supplier<Options> options,
+            ProjectSwitch projectSwitch, Supplier<Radar> radar, @Nullable ToIntFunction<List<HostResult>> report,
+            Function<List<String>, String> addToSiteMap, Function<List<HostResult>, String> toOrganizer,
+            Supplier<List<String>> scopeHosts, BooleanSupplier verifyTls, Supplier<Component> dialogParent, Shortcuts shortcuts,
+            TabTasks background) {
         super(new BorderLayout(0, 6));
         this.api = api;
         this.dialogParent = dialogParent;
@@ -256,12 +265,23 @@ public final class RadarTab extends JPanel {
         this.options = options;
         this.gate = gate;
         this.projectSwitch = projectSwitch;
-        this.report = report;
-        this.addToSiteMap = addToSiteMap;
-        this.toOrganizer = toOrganizer;
         this.background = background;
-        this.log = TabLog.of(m -> api.logging().raiseInfoEvent(m), m -> api.logging().logToError(m),
-                (m, e) -> api.logging().logToError(m, e));
+        // After unload a task still running reaches neither Burp nor the server.
+        ToIntFunction<List<HostResult>> issues = report;
+        this.report = issues == null ? null : rows -> background.closed() ? 0 : issues.applyAsInt(rows);
+        this.addToSiteMap = background.guard(addToSiteMap, "");
+        this.toOrganizer = background.guard(toOrganizer, "");
+        scopeHosts = background.guard(scopeHosts, List.of());
+        Supplier<Radar> client = radar;
+        radar = () -> {
+            if (background.closed()) {
+                throw new IllegalStateException("Hirdman Radar is unloaded");
+            }
+            return client.get();
+        };
+        this.log = TabLog.of(m -> background.ifOpen(() -> api.logging().raiseInfoEvent(m)),
+                m -> background.ifOpen(() -> api.logging().logToError(m)),
+                (m, e) -> background.ifOpen(() -> api.logging().logToError(m, e)));
         Predicate<String> inScope = h -> api.scope().isInScope(IssuePlanner.baseUrl(h));
         this.model = new ResultsTableModel(store, inScope);
         this.table = new ResultsTable(model);
@@ -866,7 +886,7 @@ public final class RadarTab extends JPanel {
     private void addToScope() {
         List<String> hosts = table.selectedHosts();
         background.execute(() -> {
-            hosts.forEach(h -> api.scope().includeInScope(IssuePlanner.baseUrl(h)));
+            hosts.forEach(h -> background.ifOpen(() -> api.scope().includeInScope(IssuePlanner.baseUrl(h))));
             scopeChanged.set(true);
             rowUpdates.mark();
         });
@@ -934,10 +954,19 @@ public final class RadarTab extends JPanel {
         server.jobFinished();
     }
 
-    /** Extension unload: stops the timer and the scope watch. */
+    /** Extension unload, see {@link #close(Duration)}; tests wait up to a second. */
     public void close() {
+        close(Duration.ofSeconds(1));
+    }
+
+    /**
+     * Extension unload: stops the timer and the scope watch, drops the background tasks still queued and interrupts the
+     * running ones; true when they ended within {@code wait}. Those that go on call neither Burp nor the server.
+     */
+    public boolean close(Duration wait) {
         timer.stop();
         scopeWatch.deregister();
+        return background.close(wait);
     }
 
     @Override
@@ -1062,10 +1091,6 @@ public final class RadarTab extends JPanel {
         } finally {
             updatingDomains = false;
         }
-    }
-
-    private static void inBackground(Runnable r) {
-        Threads.daemon("hirdman-radar-ui").newThread(r).start();
     }
 
     /** The Jobs strip grows with its rows up to about four of them, then scrolls. */
