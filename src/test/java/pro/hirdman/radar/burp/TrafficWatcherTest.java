@@ -496,4 +496,33 @@ class TrafficWatcherTest {
         assertSame(dropped, watcher().handleHttpRequestToBeSent(to(ToolType.EXTENSIONS, "::1", 8080, false, "/api/v1/meta", "Cookie")));
         assertSame(dropped, watcher().handleHttpRequestToBeSent(to(ToolType.EXTENSIONS, "[::1]", 8080, false, "/api/v1/meta", "Cookie")));
     }
+
+    @Test
+    void everyHostBurpSendsToIsReportedExceptTheExtensions() {
+        List<String> hosts = new java.util.ArrayList<>();
+        watcher().onHost(hosts::add);
+        enabled.set(false);
+        watcher().handleHttpRequestToBeSent(request("a.example.com", false, ToolType.PROXY));
+        watcher().handleHttpRequestToBeSent(request("b.example.com", false, ToolType.REPEATER));
+        watcher().handleHttpRequestToBeSent(request("c.example.com", false, ToolType.SCANNER));
+        watcher().handleHttpRequestToBeSent(request("d.example.com", false, ToolType.EXTENSIONS));
+        assertEquals(List.of("a.example.com", "b.example.com", "c.example.com"), hosts);
+    }
+
+    @Test
+    void theOwnRequestsThatAreDroppedAreNotReported() {
+        List<String> hosts = new java.util.ArrayList<>();
+        watcher().onHost(hosts::add);
+        assertSame(dropped, watcher().handleHttpRequestToBeSent(radarCall("X-API-Key")));
+        assertEquals(List.of(), hosts);
+    }
+
+    @Test
+    void aFailingListenerNeverStopsARequest() {
+        watcher().onHost(h -> {
+            throw new IllegalStateException("broken");
+        });
+        assertSame(sent, watcher().handleHttpRequestToBeSent(request("a.example.com", false, ToolType.PROXY)));
+        assertEquals(List.of("Hirdman Radar: traffic check skipped a request"), errors);
+    }
 }

@@ -62,6 +62,8 @@ public final class TrafficWatcher implements HttpHandler {
     /** Guarded by this: after unload the watcher never starts, though the saved results finish loading later. */
     private boolean closed;
     private volatile @Nullable Job last;
+    /** Hears the host of every request Burp sends except the extensions' own; set once before the first request. */
+    private volatile Consumer<String> hostSeen = h -> { };
 
     /**
      * {@code enabled} is read at most once a second on the request path and at every drain. {@code notes} takes log lines
@@ -111,6 +113,9 @@ public final class TrafficWatcher implements HttpHandler {
             if (own.shouldDrop(request)) {
                 return dropRequest.get();
             }
+            if (!request.toolSource().isFromTool(ToolType.EXTENSIONS)) {
+                hostSeen.accept(request.httpService().host());
+            }
             if (watching.get() && !request.toolSource().isFromTool(ToolType.EXTENSIONS, ToolType.INTRUDER, ToolType.SCANNER,
                     ToolType.SEQUENCER)) {
                 note(request);
@@ -122,6 +127,11 @@ public final class TrafficWatcher implements HttpHandler {
             }
         }
         return passRequest.apply(request);
+    }
+
+    /** Reads only the host name of each request, whatever the traffic setting says; nothing is sent. */
+    public void onHost(Consumer<String> listener) {
+        hostSeen = listener;
     }
 
     /** Scope can depend on the path, so only an in-scope answer is remembered. */
