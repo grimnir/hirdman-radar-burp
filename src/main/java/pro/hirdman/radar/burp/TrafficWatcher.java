@@ -11,8 +11,9 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
@@ -21,7 +22,6 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
 import org.jspecify.annotations.Nullable;
-import pro.hirdman.radar.Threads;
 import pro.hirdman.radar.jobs.Job;
 import pro.hirdman.radar.jobs.JobQueue;
 import pro.hirdman.radar.jobs.JobState;
@@ -49,7 +49,9 @@ public final class TrafficWatcher implements HttpHandler {
     private final Function<HttpRequestToBeSent, RequestToBeSentAction> passRequest;
     private final Function<HttpResponseReceived, ResponseReceivedAction> passResponse;
     private final RepeatedFailure drainFailure;
-    private @Nullable ScheduledExecutorService timer;
+    private final ScheduledExecutorService timer;
+    /** Guarded by this: the periodic drain on the shared timer, null until started. */
+    private @Nullable ScheduledFuture<?> drains;
     /** Guarded by this: after unload the watcher never starts, though the saved results finish loading later. */
     private boolean closed;
     private volatile @Nullable Job last;
@@ -57,20 +59,23 @@ public final class TrafficWatcher implements HttpHandler {
     /**
      * {@code enabled} is read at most once a second on the request path and at every drain. {@code notes} takes log lines
      * without a stack, {@code error} failures with theirs. {@code responses} gets every response except the plugin's own, on
-     * Burp's threads, whatever {@code enabled} says: it only looks and sends nothing.
+     * Burp's threads, whatever {@code enabled} says: it only looks and sends nothing. The drain runs on {@code timer}, the
+     * plugin's shared one, which this watcher never shuts down.
      */
     public TrafficWatcher(NewHostBatcher batcher, BooleanSupplier enabled, JobQueue queue, Consumer<String> notes,
-            BiConsumer<String, Throwable> error, Consumer<HttpResponseReceived> responses) {
+            BiConsumer<String, Throwable> error, Consumer<HttpResponseReceived> responses, ScheduledExecutorService timer) {
         this(batcher, enabled, queue, notes, error, responses, RequestToBeSentAction::continueWith,
-                ResponseReceivedAction::continueWith, System::nanoTime);
+                ResponseReceivedAction::continueWith, System::nanoTime, timer);
     }
 
     /** The pass-through factories work only inside Burp, so tests hand in their own, and a clock. */
     TrafficWatcher(NewHostBatcher batcher, BooleanSupplier enabled, JobQueue queue, Consumer<String> notes,
             BiConsumer<String, Throwable> error, Consumer<HttpResponseReceived> responses,
             Function<HttpRequestToBeSent, RequestToBeSentAction> passRequest,
-            Function<HttpResponseReceived, ResponseReceivedAction> passResponse, LongSupplier nanoTime) {
+            Function<HttpResponseReceived, ResponseReceivedAction> passResponse, LongSupplier nanoTime,
+            ScheduledExecutorService timer) {
         this.batcher = batcher;
+        this.timer = timer;
         this.enabled = enabled;
         this.watching = new CachedFlag(enabled, SETTING_CACHE);
         this.queue = queue;
@@ -128,26 +133,28 @@ public final class TrafficWatcher implements HttpHandler {
         return passResponse.apply(response);
     }
 
-    // drainSafely logs its own failures; the future is never read.
-    @SuppressWarnings("FutureReturnValueIgnored")
+    /** Starts the drain every {@link #PERIOD_SECONDS} on the shared timer; the drain only queues a job, it never waits. */
     public synchronized void start() {
-        if (timer == null && !closed) {
-            ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor(Threads.daemon("hirdman-radar-traffic"));
-            this.timer = timer;
-            timer.scheduleAtFixedRate(() -> drainSafely(Instant.now()), PERIOD_SECONDS, PERIOD_SECONDS, TimeUnit.SECONDS);
+        if (drains == null && !closed) {
+            try {
+                drains = timer.scheduleAtFixedRate(() -> drainSafely(Instant.now()), PERIOD_SECONDS, PERIOD_SECONDS,
+                        TimeUnit.SECONDS);
+            } catch (RejectedExecutionException e) {
+                // Unloading: the shared timer is shut down.
+            }
         }
     }
 
-    /** Extension unload. */
+    /** Extension unload: stops the drain; the shared timer goes on for the others until it is shut down last. */
     public synchronized void close() {
         closed = true;
-        if (timer != null) {
-            timer.shutdownNow();
+        if (drains != null) {
+            drains.cancel(false);
         }
     }
 
     synchronized boolean running() {
-        return timer != null && !timer.isShutdown();
+        return drains != null && !drains.isDone();
     }
 
     /** One timer tick; an exception here would stop the timer for good, so it is logged instead, quietly when it repeats. */

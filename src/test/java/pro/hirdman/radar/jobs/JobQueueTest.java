@@ -119,7 +119,7 @@ class JobQueueTest {
         // The traffic watcher queues a job a minute; a list that only grows slowed the Jobs strip over a long session.
         JobRunner failing = new JobRunner(() -> null, store, new MetaGate(), (d, j) -> { },
                 () -> new JobRunner.RunOptions(null, "test", false, 5, true), e -> { }, e -> { });
-        queue = new JobQueue(failing, () -> null, j -> { });
+        queue = new JobQueue(failing, j -> { }, TestJobs.timer());
         List<Job> all = new java.util.ArrayList<>();
         for (int i = 0; i < JobQueue.KEEP_FINISHED + 5; i++) {
             all.add(queue.submit(JobKind.CHECK_HOSTS, null, List.of("h" + i + ".example.com"), false));
@@ -442,7 +442,7 @@ class JobQueueTest {
         CountDownLatch release = new CountDownLatch(1);
         radar.polls.add(new FakeRadar.Hang(release, page(1, false, check("x.a.com", true))));
         queue = new JobQueue(new JobRunner(server -> current.get(), store, new MetaGate(), (d, j) -> { }, () -> options,
-                events::add, e -> { }), j -> { });
+                events::add, e -> { }), j -> { }, TestJobs.timer());
         Job first = queue.submit(JobKind.FIND_AND_CHECK, "a.com", List.of(), false);
         waitUntil(() -> radar.calls.contains("poll j1 0"));
         // The Server URL changes while the job runs.
@@ -679,7 +679,7 @@ class JobQueueTest {
             }
             return radar;
         }, store, new MetaGate(), (d, j) -> { }, () -> options, events::add, errors::add);
-        queue = new JobQueue(runner, j -> { });
+        queue = new JobQueue(runner, j -> { }, TestJobs.timer());
         radar.polls.add(page(1, true, rootCheck("b.com"), done(0, 0)));
         Job first = queue.submit(JobKind.FIND_AND_CHECK, "a.com", List.of(), false);
         Job second = queue.submit(JobKind.FIND_AND_CHECK, "b.com", List.of(), false);

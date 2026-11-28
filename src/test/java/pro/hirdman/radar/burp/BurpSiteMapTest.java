@@ -151,10 +151,17 @@ class BurpSiteMapTest {
     void foundHostsGatherBeforeAWalk() {
         // During a scan a check arrives every second or so: one walk per few seconds, not one per host.
         List<Runnable> tasks = new java.util.concurrent.CopyOnWriteArrayList<>();
-        BurpSiteMap map = new BurpSiteMap(fake(MontoyaApi.class, Map.of()), tasks::add);
-        map.addFound(List.of("a.example.com"));
-        assertEquals(List.of(), tasks);
-        assertEquals(java.time.Duration.ofSeconds(30), BurpSiteMap.GATHER);
+        java.util.concurrent.ScheduledThreadPoolExecutor timer = new java.util.concurrent.ScheduledThreadPoolExecutor(1);
+        try {
+            BurpSiteMap map = new BurpSiteMap(fake(MontoyaApi.class, Map.of()), tasks::add, timer);
+            map.addFound(List.of("a.example.com"));
+            assertEquals(List.of(), tasks);
+            assertEquals(1, timer.getQueue().size(), "the batch waits on the shared timer, not on a thread of its own");
+            long delay = ((java.util.concurrent.Delayed) timer.getQueue().peek()).getDelay(java.util.concurrent.TimeUnit.SECONDS);
+            assertTrue(delay > 25 && delay <= 30, String.valueOf(delay));
+        } finally {
+            timer.shutdownNow();
+        }
     }
 
     @Test

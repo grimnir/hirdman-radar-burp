@@ -7,9 +7,9 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
@@ -82,17 +82,28 @@ public final class ProjectStore {
      * for the key of 0.1.
      */
     private final Map<String, String> moved = new ConcurrentHashMap<>();
-    private @Nullable ScheduledExecutorService timer;
+    /** The plugin's shared timer; this store never shuts it down. */
+    private final ScheduledExecutorService timer;
+    /** Guarded by this: the periodic save, null until {@link #start}. */
+    private @Nullable ScheduledFuture<?> ticks;
+    /** Guarded by this: unload has stopped the timer and saves the rest itself. */
+    private boolean stopped;
     private final RepeatedFailure saveFailure;
     private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
 
-    /** {@code errors} takes notes about saved data, {@code failures} unexpected exceptions with their stack. */
-    public ProjectStore(PersistedObject data, Consumer<String> errors, BiConsumer<String, Throwable> failures) {
-        this(data, errors, failures, System::nanoTime);
+    /**
+     * {@code errors} takes notes about saved data, {@code failures} unexpected exceptions with their stack. Saves run on
+     * {@code timer}, the plugin's shared one.
+     */
+    public ProjectStore(PersistedObject data, Consumer<String> errors, BiConsumer<String, Throwable> failures,
+            ScheduledExecutorService timer) {
+        this(data, errors, failures, System::nanoTime, timer);
     }
 
-    ProjectStore(PersistedObject data, Consumer<String> errors, BiConsumer<String, Throwable> failures, LongSupplier nanoTime) {
+    ProjectStore(PersistedObject data, Consumer<String> errors, BiConsumer<String, Throwable> failures, LongSupplier nanoTime,
+            ScheduledExecutorService timer) {
         this.data = data;
+        this.timer = timer;
         this.errors = errors;
         this.failures = failures;
         this.nanoTime = nanoTime;
@@ -317,28 +328,33 @@ public final class ProjectStore {
         return true;
     }
 
-    // tick logs a failed save itself; the future is never read.
-    @SuppressWarnings("FutureReturnValueIgnored")
+    /** Saves every {@link #EVERY} on the shared timer; a tick logs a failed save itself. */
     public synchronized void start() {
-        if (timer == null) {
-            ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor(Threads.daemon("hirdman-radar-save"));
-            this.timer = timer;
-            timer.scheduleWithFixedDelay(this::tick, EVERY.toMillis(), EVERY.toMillis(), TimeUnit.MILLISECONDS);
+        if (ticks == null && !stopped) {
+            try {
+                ticks = timer.scheduleWithFixedDelay(this::tick, EVERY.toMillis(), EVERY.toMillis(), TimeUnit.MILLISECONDS);
+            } catch (RejectedExecutionException e) {
+                // Unloading: the shared timer is shut down.
+            }
         }
     }
 
     synchronized boolean running() {
-        return timer != null && !timer.isShutdown();
+        return ticks != null && !ticks.isDone();
     }
 
     /** Saves what changed without waiting for the timer, as when a job finishes; on the timer's thread once it runs. */
     public void saveNow() {
         synchronized (this) {
-            if (timer != null) {
+            if (stopped) {
+                // Unload saves what is left itself.
+                return;
+            }
+            if (ticks != null) {
                 try {
                     timer.execute(this::saveAll);
                 } catch (RejectedExecutionException e) {
-                    // Closed: unload has saved already.
+                    // Unloading: the shared timer is shut down, and unload saves.
                 }
                 return;
             }
@@ -369,8 +385,9 @@ public final class ProjectStore {
         unloading();
         Thread t;
         synchronized (this) {
-            if (timer != null) {
-                timer.shutdownNow();
+            stopped = true;
+            if (ticks != null) {
+                ticks.cancel(false);
             }
             t = loader;
         }

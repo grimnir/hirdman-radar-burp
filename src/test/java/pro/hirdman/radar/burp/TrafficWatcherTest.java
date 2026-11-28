@@ -28,6 +28,7 @@ import pro.hirdman.radar.jobs.JobQueue;
 import pro.hirdman.radar.jobs.JobRunner;
 import pro.hirdman.radar.jobs.MetaGate;
 import pro.hirdman.radar.jobs.Sleeper;
+import pro.hirdman.radar.jobs.TestJobs;
 import pro.hirdman.radar.model.ResultStore;
 import pro.hirdman.radar.traffic.NewHostBatcher;
 
@@ -52,7 +53,7 @@ class TrafficWatcherTest {
         }
         return new JobRunner.RunOptions(null, "test", false, 5, true);
     }
-    final JobQueue queue = new JobQueue(runner, () -> null, j -> { });
+    final JobQueue queue = new JobQueue(runner, j -> { }, TestJobs.timer());
     final AtomicBoolean enabled = new AtomicBoolean(true);
     final List<String> errors = new CopyOnWriteArrayList<>();
 
@@ -82,7 +83,7 @@ class TrafficWatcherTest {
             }, r -> {
                 passed.add(r);
                 return received;
-            }, nanos::get);
+            }, nanos::get, TestJobs.timer());
         }
         return watcher;
     }
@@ -261,6 +262,7 @@ class TrafficWatcherTest {
         assertTrue(watcher().running());
         watcher().close();
         assertTrue(!watcher().running());
+        assertTrue(!TestJobs.timer().isShutdown(), "the timer is shared: unload shuts it down last");
     }
 
     @Test

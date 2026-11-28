@@ -14,9 +14,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import org.jspecify.annotations.Nullable;
@@ -50,11 +49,10 @@ public final class BurpSiteMap {
     private boolean drainQueued;
     private volatile boolean off;
 
-    /** Batches of found hosts go to {@code burpThread} after {@link #GATHER}. */
-    public BurpSiteMap(MontoyaApi api, Executor burpThread) {
+    /** Batches of found hosts wait {@link #GATHER} on the shared {@code timer}, which hands them to {@code burpThread}. */
+    public BurpSiteMap(MontoyaApi api, Executor burpThread, ScheduledExecutorService timer) {
         this(api, url -> api.scope().isInScope(url), url -> HttpRequestResponse.httpRequestResponse(HttpRequest.httpRequestFromUrl(url), null),
-                roots -> walk(api, roots),
-                CompletableFuture.delayedExecutor(GATHER.toMillis(), TimeUnit.MILLISECONDS, burpThread));
+                roots -> walk(api, roots), task -> SharedTimer.later(timer, () -> burpThread.execute(task), GATHER));
     }
 
     /** Burp's factories work only inside Burp, so tests pass their own. */

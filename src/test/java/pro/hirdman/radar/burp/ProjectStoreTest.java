@@ -22,6 +22,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import pro.hirdman.radar.api.ServerEvent.Check;
+import pro.hirdman.radar.jobs.TestJobs;
 import pro.hirdman.radar.model.ResultStore;
 import pro.hirdman.radar.model.ResultsJson;
 
@@ -108,7 +109,7 @@ class ProjectStoreTest {
     });
     /** The store's clock, in nanoseconds. */
     final AtomicLong nanos = new AtomicLong(1_000);
-    final ProjectStore project = new ProjectStore(data, errors::add, this::error, nanos::get);
+    final ProjectStore project = new ProjectStore(data, errors::add, this::error, nanos::get, TestJobs.timer());
 
     void minutes(long m) {
         nanos.addAndGet(java.time.Duration.ofMinutes(m).toNanos());
@@ -155,7 +156,7 @@ class ProjectStoreTest {
         s.card("example.com", card);
         project.tick();
         assertTrue(strings.get(EXAMPLE).contains("\"card\":{\"emails\":120"), strings.get(EXAMPLE));
-        ProjectStore again = new ProjectStore(data, errors::add, this::error);
+        ProjectStore again = new ProjectStore(data, errors::add, this::error, TestJobs.timer());
         ResultStore loaded = again.load();
         assertEquals(card, loaded.card("example.com").orElseThrow());
         assertEquals(List.of(), errors);
@@ -178,7 +179,7 @@ class ProjectStoreTest {
         assertEquals(Set.of("-" + OLD_EXAMPLE, "-" + OLD_OTHER), Set.copyOf(written.subList(2, 4)));
 
         written.clear();
-        ProjectStore again = new ProjectStore(data, errors::add, this::error);
+        ProjectStore again = new ProjectStore(data, errors::add, this::error, TestJobs.timer());
         assertEquals(Set.copyOf(before.all()), Set.copyOf(again.load().all()));
         assertEquals(List.of(), written);
         again.close();
@@ -218,7 +219,7 @@ class ProjectStoreTest {
         project.tick();
         assertTrue(strings.containsKey(OLD_OTHER));
 
-        ProjectStore reopened = new ProjectStore(data, errors::add, this::error);
+        ProjectStore reopened = new ProjectStore(data, errors::add, this::error, TestJobs.timer());
         assertEquals(s.host("a.example.com"), reopened.load().host("a.example.com"));
         reopened.close();
     }
@@ -436,6 +437,7 @@ class ProjectStoreTest {
         check(s, "example.com", "a.example.com");
         project.close();
         assertFalse(project.running());
+        assertFalse(TestJobs.timer().isShutdown(), "the timer is shared: unload shuts it down last");
         assertEquals(1, written.size());
         project.close();
         project.saveNow();

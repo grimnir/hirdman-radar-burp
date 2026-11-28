@@ -2,11 +2,21 @@ package pro.hirdman.radar.jobs;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import pro.hirdman.radar.Threads;
 
 /** Jobs in a given state for UI tests, outside any queue. */
 public final class TestJobs {
 
+    /** The plugin's shared timer stands in one daemon thread for all tests; no test shuts it down. */
+    private static final ScheduledExecutorService TIMER = Executors.newSingleThreadScheduledExecutor(Threads.daemon("test-timer"));
+
     private TestJobs() {
+    }
+
+    public static ScheduledExecutorService timer() {
+        return TIMER;
     }
 
     public static Job job(JobKind kind, String domain, List<String> hosts, JobState state, String status) {

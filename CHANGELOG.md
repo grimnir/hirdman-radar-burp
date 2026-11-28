@@ -147,6 +147,9 @@ All notable changes to this project are documented here. The format follows
   Radar editor tab is answered without waiting for them. Host names are
   checked without regular expressions, so a project with many results opens
   a little faster.
+- The plugin runs its timers (saving, the check of new hosts seen in traffic,
+  re-checks, site map batches) on one thread instead of three, and nothing of
+  it is left behind after the extension is unloaded.
 
 ### Fixed
 

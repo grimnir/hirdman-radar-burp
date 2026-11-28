@@ -202,6 +202,34 @@ class HirdmanRadarWiringTest {
         assertEquals(List.of(), errors);
     }
 
+    /** Live threads started since {@code before}, by name. */
+    static List<String> startedSince(Set<Thread> before) {
+        return Thread.getAllStackTraces().keySet().stream().filter(t -> !before.contains(t) && t.isAlive())
+                .map(Thread::getName).toList();
+    }
+
+    @Test
+    void oneSchedulerThreadServesEveryTimerAndEndsWithUnload() throws Exception {
+        Set<Thread> before = Set.copyOf(Thread.getAllStackTraces().keySet());
+        start(BurpSuiteEdition.PROFESSIONAL);
+        // The traffic check starts once the saved results are in.
+        for (int i = 0; i < 500 && (keysThread == null || startedSince(before).contains("hirdman-radar-load")); i++) {
+            Thread.sleep(10);
+        }
+        List<String> started = startedSince(before);
+        assertTrue(started.contains("hirdman-radar-scheduler"), started.toString());
+        for (String gone : List.of("hirdman-radar-traffic", "hirdman-radar-save", "hirdman-radar-timer")) {
+            assertFalse(started.contains(gone), started.toString());
+        }
+        unload.extensionUnloaded();
+        unload = null;
+        for (int i = 0; i < 200 && startedSince(before).contains("hirdman-radar-scheduler"); i++) {
+            Thread.sleep(10);
+        }
+        assertFalse(startedSince(before).contains("hirdman-radar-scheduler"), "unload stops the scheduler");
+        assertEquals(List.of(), errors);
+    }
+
     @Test
     void onlyProfessionalHasTheScanner() {
         assertTrue(HirdmanRadar.hasScanner(BurpSuiteEdition.PROFESSIONAL));

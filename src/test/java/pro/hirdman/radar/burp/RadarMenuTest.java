@@ -32,6 +32,7 @@ import pro.hirdman.radar.jobs.JobQueue;
 import pro.hirdman.radar.jobs.JobRunner;
 import pro.hirdman.radar.jobs.MetaGate;
 import pro.hirdman.radar.jobs.Sleeper;
+import pro.hirdman.radar.jobs.TestJobs;
 import pro.hirdman.radar.model.ResultStore;
 import pro.hirdman.radar.ui.SendConfirm;
 
@@ -41,7 +42,7 @@ class RadarMenuTest {
     final ResultStore store = new ResultStore();
     final JobRunner runner = new JobRunner(() -> null, store, new MetaGate(), Sleeper.real(),
             () -> new JobRunner.RunOptions(null, "test", false, 5, true), e -> { }, e -> { });
-    final JobQueue queue = new JobQueue(runner, () -> null, j -> { });
+    final JobQueue queue = new JobQueue(runner, j -> { }, TestJobs.timer());
     final JPanel tab = new JPanel();
     final List<String> asked = new ArrayList<>();
     boolean agree;

@@ -21,6 +21,7 @@ import pro.hirdman.radar.jobs.JobQueue;
 import pro.hirdman.radar.jobs.JobRunner;
 import pro.hirdman.radar.jobs.MetaGate;
 import pro.hirdman.radar.jobs.Sleeper;
+import pro.hirdman.radar.jobs.TestJobs;
 import pro.hirdman.radar.model.ResultStore;
 import pro.hirdman.radar.model.Risk;
 
@@ -30,7 +31,7 @@ class ScopeCheckButtonTest {
     // An invalid server makes every queued job fail at once, so nothing reaches the network.
     final JobRunner runner = new JobRunner(() -> null, store, new MetaGate(), Sleeper.real(),
             () -> new JobRunner.RunOptions(null, "test", false, 5, true), e -> { }, e -> { });
-    final JobQueue queue = new JobQueue(runner, () -> null, j -> { });
+    final JobQueue queue = new JobQueue(runner, j -> { }, TestJobs.timer());
     final AtomicReference<Options> options = new AtomicReference<>(Options.defaults());
     final List<String> scopeHosts = new ArrayList<>();
     final AtomicInteger walks = new AtomicInteger();

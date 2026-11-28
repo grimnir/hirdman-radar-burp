@@ -12,16 +12,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
-import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 import pro.hirdman.radar.Threads;
-import pro.hirdman.radar.api.Radar;
 
 /**
  * Plugin job queue on background threads, never on the Swing thread. Jobs with hosts run one at a time, so at most one
@@ -66,20 +63,14 @@ public final class JobQueue {
     /** Guarded by this: the job each worker runs now. */
     private final Map<Lane, Job> current = new EnumMap<>(Lane.class);
 
-    public JobQueue(JobRunner runner, Consumer<Job> onChange) {
-        this(runner, onChange, Executors.newSingleThreadScheduledExecutor(Threads.daemon("hirdman-radar-timer")));
-    }
-
-    /** Kept for existing callers: a delete now goes to the server the job was created on, so {@code radar} is unused. */
-    public JobQueue(JobRunner runner, Supplier<Radar> radar, Consumer<Job> onChange) {
-        this(runner, onChange);
-    }
-
+    /**
+     * Re-checks wait on {@code timer}, the plugin's shared one: the queue never shuts it down, and a release due after
+     * {@link #shutdown} does nothing.
+     */
     // A delayed release cannot fail; the future is never read.
     @SuppressWarnings("FutureReturnValueIgnored")
-    private JobQueue(JobRunner runner, Consumer<Job> onChange, ScheduledExecutorService timer) {
-        this(runner, onChange, (task, delay) -> timer.schedule(task, delay.toNanos(), TimeUnit.NANOSECONDS),
-                timer::shutdownNow);
+    public JobQueue(JobRunner runner, Consumer<Job> onChange, ScheduledExecutorService timer) {
+        this(runner, onChange, (task, delay) -> timer.schedule(task, delay.toNanos(), TimeUnit.NANOSECONDS), () -> { });
     }
 
     JobQueue(JobRunner runner, Consumer<Job> onChange, Timer timer, Runnable closeTimer) {

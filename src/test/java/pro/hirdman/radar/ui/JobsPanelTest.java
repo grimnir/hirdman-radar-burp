@@ -30,7 +30,7 @@ class JobsPanelTest {
     // An invalid server makes every queued job fail at once, so nothing reaches the network.
     final JobRunner runner = new JobRunner(() -> null, new ResultStore(), new MetaGate(), Sleeper.real(),
             () -> new JobRunner.RunOptions(null, "test", false, 5, true), e -> { }, e -> { });
-    final JobQueue queue = new JobQueue(runner, () -> null, j -> { });
+    final JobQueue queue = new JobQueue(runner, j -> { }, TestJobs.timer());
     final List<String> settings = new ArrayList<>();
     final JobsPanel panel = new JobsPanel(queue, () -> settings.add("open"));
 

@@ -8,13 +8,14 @@ import burp.api.montoya.scanner.scancheck.ScanCheckType;
 import java.awt.Component;
 import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.function.ToIntFunction;
 import javax.swing.SwingUtilities;
-import javax.swing.Timer;
 import pro.hirdman.radar.api.ConnectionSettings;
 import pro.hirdman.radar.api.Radar;
 import pro.hirdman.radar.api.RadarClient;
@@ -33,6 +34,7 @@ import pro.hirdman.radar.burp.RadarPayloads;
 import pro.hirdman.radar.burp.RadarScanCheck;
 import pro.hirdman.radar.burp.RadarSettings;
 import pro.hirdman.radar.burp.ScopeIssues;
+import pro.hirdman.radar.burp.SharedTimer;
 import pro.hirdman.radar.burp.TrafficWatcher;
 import pro.hirdman.radar.config.ProjectSwitch;
 import pro.hirdman.radar.jobs.JobQueue;
@@ -57,6 +59,8 @@ public final class HirdmanRadar implements BurpExtension {
     static final Duration BURP_THREAD_WAIT = Duration.ofSeconds(2);
     /** Unload during the load of saved results waits this long for it, then saves nothing. */
     static final Duration LOAD_WAIT = Duration.ofSeconds(2);
+    /** The shared timer runs short tasks only, so its end is not waited for long. */
+    static final Duration TIMER_WAIT = Duration.ofMillis(500);
 
     @Override
     public void initialize(MontoyaApi api) {
@@ -65,9 +69,11 @@ public final class HirdmanRadar implements BurpExtension {
         // Community Edition has no scanner and no issues: everything else works the same.
         boolean pro = hasScanner(api.burpSuite().version().edition());
 
+        // The one timer thread of the plugin: saves, the traffic check, re-checks and batch gathering. Shut down last.
+        SharedTimer timer = new SharedTimer(log::logToError);
         ProjectSwitch projectSwitch = new ProjectSwitch(api.persistence().extensionData());
         RadarSettings settings = new RadarSettings(api, projectSwitch::off, pro);
-        ProjectStore project = new ProjectStore(api.persistence().extensionData(), log::logToError, log::logToError);
+        ProjectStore project = new ProjectStore(api.persistence().extensionData(), log::logToError, log::logToError, timer);
         // Starts empty: the saved results load in the background once everything is built, see the end.
         ResultStore store = new ResultStore();
 
@@ -98,16 +104,16 @@ public final class HirdmanRadar implements BurpExtension {
                     t.jobFinished();
                 }
             }
-        });
+        }, timer);
         // Jobs wait until the saved results are in: a job's rows saved before would lose the saved rows of their domain.
         queue.pause();
         project.throttleWhile(queue::busy);
 
         // Issues and site map calls go to their own thread: job polling must never wait on Burp.
         BurpThread burpThread = new BurpThread(log::logToError);
-        BurpSiteMap siteMap = new BurpSiteMap(api, burpThread);
+        BurpSiteMap siteMap = new BurpSiteMap(api, burpThread, timer);
         // Community Edition has no issues, so the tab offers no issue action.
-        ToIntFunction<List<HostResult>> createIssues = pro ? issues(api, settings, store, burpThread) : null;
+        ToIntFunction<List<HostResult>> createIssues = pro ? issues(api, settings, store, burpThread, timer) : null;
         store.addCheckListener(row -> {
             if (settings.snapshot().addToSiteMap()) {
                 siteMap.addFound(List.of(row.host()));
@@ -147,7 +153,7 @@ public final class HirdmanRadar implements BurpExtension {
         NewHostBatcher batcher = new NewHostBatcher(Duration.ofSeconds(60), Duration.ofHours(24),
                 store::lastChecked, () -> settings.snapshot().serverHost());
         TrafficWatcher traffic = new TrafficWatcher(batcher, settings::watchTraffic, queue, log::logToError, log::logToError,
-                new LoginWatch(store));
+                new LoginWatch(store), timer);
         api.http().registerHttpHandler(traffic);
         api.proxy().registerResponseHandler(new ProxyHighlight(store, settings::highlightProxy, log::logToError));
         RadarPayloads.all(store::all, api.scope()::isInScope).forEach(api.intruder()::registerPayloadGeneratorProvider);
@@ -162,7 +168,8 @@ public final class HirdmanRadar implements BurpExtension {
             long end = System.nanoTime() + UNLOAD_BUDGET.toNanos();
             // First: a load ending during unload must not start a job or the traffic check.
             runAll(log::logToError, project::unloading, traffic::close, tab::close, queue::shutdown,
-                    () -> burpThread.close(left(end, BURP_THREAD_WAIT)), () -> project.close(left(end, LOAD_WAIT)));
+                    () -> burpThread.close(left(end, BURP_THREAD_WAIT)), () -> project.close(left(end, LOAD_WAIT)),
+                    () -> stop(timer, left(end, TIMER_WAIT)));
         });
     }
 
@@ -176,7 +183,7 @@ public final class HirdmanRadar implements BurpExtension {
      * dedupe through one {@link BurpIssues}. Returns the row menu's action.
      */
     private static ToIntFunction<List<HostResult>> issues(MontoyaApi api, RadarSettings settings, ResultStore store,
-            BurpThread burpThread) {
+            BurpThread burpThread, ScheduledExecutorService timer) {
         Logging log = api.logging();
         BurpIssues issues = new BurpIssues(api, () -> settings.snapshot().issueOptions());
         Consumer<HostResult> auto = row -> {
@@ -187,17 +194,20 @@ public final class HirdmanRadar implements BurpExtension {
         store.addCheckListener(auto);
         store.addLoginListener(auto);
         api.scope().registerScopeChangeHandler(new ScopeIssues(store::all, () -> settings.snapshot().autoIssues(),
-                issues::reportAll, burpThread, log::logToError, HirdmanRadar::later));
+                issues::reportAll, burpThread, log::logToError, (task, delay) -> SharedTimer.later(timer, task, delay)));
         api.scanner().registerPassiveScanCheck(new RadarScanCheck(store::host, issues::forScan, log::logToError),
                 ScanCheckType.PER_HOST);
         return issues::reportAgain;
     }
 
-    /** Runs {@code task} once after {@code delay} on a Swing timer, which needs no thread of its own. */
-    static void later(Runnable task, Duration delay) {
-        Timer t = new Timer((int) delay.toMillis(), e -> task.run());
-        t.setRepeats(false);
-        t.start();
+    /** The last unload step: the shared timer, once nothing else can queue on it, gets up to {@code wait} to end. */
+    static void stop(ScheduledExecutorService timer, Duration wait) {
+        timer.shutdownNow();
+        try {
+            timer.awaitTermination(wait.toNanos(), TimeUnit.NANOSECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     /** What is left of the unload budget ending at {@code end}, at most {@code max}. */

@@ -42,6 +42,7 @@ import pro.hirdman.radar.jobs.JobQueue;
 import pro.hirdman.radar.jobs.JobRunner;
 import pro.hirdman.radar.jobs.MetaGate;
 import pro.hirdman.radar.jobs.Sleeper;
+import pro.hirdman.radar.jobs.TestJobs;
 import pro.hirdman.radar.model.HostResult;
 import pro.hirdman.radar.model.LoginPage;
 import pro.hirdman.radar.model.ResultStore;
@@ -71,7 +72,7 @@ class RadarTabTest {
         }
         return new JobRunner.RunOptions(null, "test", false, 5, true);
     }
-    final JobQueue queue = new JobQueue(runner, () -> null, j -> { });
+    final JobQueue queue = new JobQueue(runner, j -> { }, TestJobs.timer());
 
     final Set<String> scope = new HashSet<>();
     final List<String> included = new CopyOnWriteArrayList<>();

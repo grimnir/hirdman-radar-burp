@@ -72,7 +72,7 @@ class FormatGoldenTest {
         });
         strings.put("hirdman.radar.domain.example.com", old);
         List<String> errors = new ArrayList<>();
-        ProjectStore project = new ProjectStore(data, errors::add, (m, e) -> errors.add(m));
+        ProjectStore project = new ProjectStore(data, errors::add, (m, e) -> errors.add(m), pro.hirdman.radar.jobs.TestJobs.timer());
         ResultStore store = project.load();
         assertEquals(List.of(), errors);
         assertEquals(sorted(FormatSample.rowsOf02()), sorted(store.all()));
