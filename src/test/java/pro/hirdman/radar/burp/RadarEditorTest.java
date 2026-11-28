@@ -67,6 +67,34 @@ class RadarEditorTest {
     }
 
     @Test
+    void theTabCheckDoesNotWaitForTheStoreLock() throws Exception {
+        // Burp asks on the EDT for every message shown, while an import may hold the store for seconds.
+        check("vpn.example.com", "high");
+        java.util.concurrent.CountDownLatch held = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        Thread holder = new Thread(() -> {
+            synchronized (store) {
+                held.countDown();
+                try {
+                    release.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        });
+        holder.start();
+        try {
+            assertTrue(held.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            java.util.concurrent.CompletableFuture<Boolean> asked =
+                    java.util.concurrent.CompletableFuture.supplyAsync(() -> editor.isEnabledFor(rr("VPN.example.com.")));
+            assertTrue(asked.get(2, java.util.concurrent.TimeUnit.SECONDS));
+        } finally {
+            release.countDown();
+            holder.join();
+        }
+    }
+
+    @Test
     void readOnlyViewOfTheRow() {
         check("vpn.example.com", "high");
         HttpRequestResponse rr = rr("vpn.example.com");

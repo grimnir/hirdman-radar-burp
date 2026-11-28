@@ -142,6 +142,11 @@ All notable changes to this project are documented here. The format follows
   hosts as too large, the plugin asks for the limits again and sends the rest
   in smaller batches, once per check, instead of failing every check until
   Burp restarts.
+- Paging through Proxy history no longer waits while an import or a large
+  check updates the results: Burp's question whether to show the Hirdman
+  Radar editor tab is answered without waiting for them. Host names are
+  checked without regular expressions, so a project with many results opens
+  a little faster.
 
 ### Fixed
 

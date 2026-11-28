@@ -109,9 +109,10 @@ public final class RadarEditor implements ExtensionProvidedHttpRequestEditor {
         theme.accept(panel);
     }
 
+    /** Burp asks on the EDT for every message shown, so no lock and no name parsing: an odd name simply finds no row. */
     @Override
     public boolean isEnabledFor(HttpRequestResponse rr) {
-        return hostOf(rr).flatMap(store::host).isPresent();
+        return rawHost(rr).flatMap(store::peek).isPresent();
     }
 
     @Override
@@ -170,7 +171,8 @@ public final class RadarEditor implements ExtensionProvidedHttpRequestEditor {
     }
 
     private Optional<HostResult> row() {
-        return host == null ? Optional.empty() : store.host(host);
+        // The host is normalized already, so the lock-free lookup finds the same row.
+        return store.peek(host);
     }
 
     List<String> lineTexts() {
@@ -202,11 +204,15 @@ public final class RadarEditor implements ExtensionProvidedHttpRequestEditor {
         return false;
     }
 
-    /** Burp may hand in messages without a request or service; those get no tab. */
     private static Optional<String> hostOf(@Nullable HttpRequestResponse rr) {
+        return rawHost(rr).flatMap(HostNames::normalize);
+    }
+
+    /** Burp may hand in messages without a request or service; those get no tab. */
+    private static Optional<String> rawHost(@Nullable HttpRequestResponse rr) {
         if (rr == null || rr.request() == null || rr.request().httpService() == null) {
             return Optional.empty();
         }
-        return HostNames.normalize(rr.request().httpService().host());
+        return Optional.ofNullable(rr.request().httpService().host());
     }
 }

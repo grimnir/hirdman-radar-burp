@@ -35,6 +35,24 @@ class HostNamesTest {
     }
 
     @Test
+    void labelEdgesFollowTheServerRules() {
+        String label63 = "a".repeat(62) + "b";
+        assertEquals(Optional.of(label63 + ".com"), HostNames.normalize(label63 + ".com"));
+        assertEquals(Optional.of("a.b"), HostNames.normalize("a.b"));
+        assertEquals(Optional.of("a.1-2"), HostNames.normalize("a.1-2"), "a last label with a hyphen is not an IP");
+        assertEquals(Optional.of("1.2a"), HostNames.normalize("1.2a"));
+        assertEquals(Optional.of("a--b.example.com"), HostNames.normalize("a--b.example.com"));
+        assertEquals(Optional.of("x.example.com"), HostNames.normalize("\tX.EXAMPLE.COM\n"));
+        // Locale.ROOT lower-cases the Kelvin sign to an ASCII k.
+        assertEquals(Optional.of("k.example.com"), HostNames.normalize("K.example.com"));
+        for (String bad : new String[] {"a".repeat(64) + ".com", ".", "..", "a.", "a..", "a.com..", "1.2", "a.123",
+                "a.-", "-.com", "a.b-", " a.com", "a.com ", "a\u0000.com", "a_b.com", "a.b.c/", "İ.com",
+                "a.é"}) {
+            assertTrue(HostNames.normalize(bad).isEmpty(), bad);
+        }
+    }
+
+    @Test
     void internalZonesAndIpsAreNotPublic() {
         for (String internal : new String[] {"srv01.corp.local", "jira.internal", "nas.home.arpa", "x.lan", "app.corp",
                 "router.home", "db.localhost", "a.test", "b.invalid", "c.example", "hidden.onion", "wiki.intranet",

@@ -11,7 +11,6 @@ import org.jspecify.annotations.Nullable;
 public final class HostNames {
 
     private static final Pattern SCHEME = Pattern.compile("^[a-z][a-z0-9+.-]*://", Pattern.CASE_INSENSITIVE);
-    private static final Pattern LABEL = Pattern.compile("[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?");
     /** Zones that never resolve on the internet; arpa covers home.arpa and reverse lookups. */
     private static final Set<String> INTERNAL_ZONES = Set.of("local", "localdomain", "internal", "intranet", "lan", "corp",
             "home", "arpa", "localhost", "test", "invalid", "example", "onion");
@@ -61,19 +60,37 @@ public final class HostNames {
         if (h.isEmpty() || h.length() > 253) {
             return Optional.empty();
         }
-        String[] labels = h.split("\\.", -1);
-        if (labels.length < 2) {
-            return Optional.empty();
-        }
-        for (String label : labels) {
-            if (!LABEL.matcher(label).matches()) {
-                return Optional.empty();
+        return isName(h) ? Optional.of(h) : Optional.empty();
+    }
+
+    /**
+     * Two or more labels of 1 to 63 of a-z, 0-9 and inner hyphens, and a last label that is not all digits (that would be
+     * an IPv4 address). A loop instead of a regex: this runs for every row of a project load and every host from traffic.
+     */
+    private static boolean isName(String h) {
+        int labels = 0;
+        int start = 0;
+        boolean digitsOnly = true;
+        for (int i = 0; i <= h.length(); i++) {
+            if (i == h.length() || h.charAt(i) == '.') {
+                int length = i - start;
+                if (length < 1 || length > 63 || h.charAt(start) == '-' || h.charAt(i - 1) == '-') {
+                    return false;
+                }
+                labels++;
+                if (i < h.length()) {
+                    start = i + 1;
+                    digitsOnly = true;
+                }
+                continue;
+            }
+            char c = h.charAt(i);
+            if ((c >= 'a' && c <= 'z') || c == '-') {
+                digitsOnly = false;
+            } else if (c < '0' || c > '9') {
+                return false;
             }
         }
-        // A numeric last label means an IPv4 address, not a name.
-        if (labels[labels.length - 1].chars().allMatch(Character::isDigit)) {
-            return Optional.empty();
-        }
-        return Optional.of(h);
+        return labels >= 2 && !digitsOnly;
     }
 }
