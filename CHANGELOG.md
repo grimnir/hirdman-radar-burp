@@ -92,6 +92,11 @@ All notable changes to this project are documented here. The format follows
   page get the issue as before, and issues created earlier are not changed
   (delete them and use *Create issues for selected hosts* to get the evidence).
   Nothing is sent to the host.
+- With *Highlight hosts with leaks in Proxy history* on, items a host already
+  had in Proxy history when it was checked now get the same colour and note
+  (within about 30 seconds, in one pass over the history for all hosts checked
+  meanwhile). A colour you set yourself stays and the note is added once, after
+  your own notes. Hosts checked while the setting is off are not marked.
 
 ### Changed
 

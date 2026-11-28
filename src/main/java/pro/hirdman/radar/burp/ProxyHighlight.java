@@ -17,6 +17,7 @@ import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
+import org.jspecify.annotations.Nullable;
 import pro.hirdman.radar.model.HostResult;
 import pro.hirdman.radar.model.ResultStore;
 import pro.hirdman.radar.model.Risk;
@@ -72,18 +73,45 @@ public final class ProxyHighlight implements ProxyResponseHandler {
         return toBeSent.apply(response);
     }
 
-    private static Annotations annotate(Annotations a, Optional<HostResult> row) {
+    /** What a host's row adds to an item's annotations; {@code color} is null where the user's own colour stays. */
+    record Mark(String notes, @Nullable HighlightColor color) {
+    }
+
+    /** The annotations the row asks for, or null when the item needs nothing: low risk, unknown host, note already there. */
+    static @Nullable Mark mark(Annotations a, Optional<HostResult> row) {
         Risk risk = row.map(HostResult::risk).orElse(Risk.NONE);
         if (risk != Risk.HIGH && risk != Risk.MEDIUM) {
-            return a;
+            return null;
         }
         String notes = a.notes();
         if (notes != null && notes.contains(NOTE)) {
-            return a;
+            return null;
         }
         String note = note(row.get());
-        Annotations out = a.withNotes(notes == null || notes.isBlank() ? note : notes + "; " + note);
-        return a.hasHighlightColor() ? out : out.withHighlightColor(risk == Risk.HIGH ? HighlightColor.RED : HighlightColor.ORANGE);
+        return new Mark(notes == null || notes.isBlank() ? note : notes + "; " + note,
+                a.hasHighlightColor() ? null : color(risk));
+    }
+
+    /** Red for High, orange for Medium. */
+    static HighlightColor color(Risk risk) {
+        return risk == Risk.HIGH ? HighlightColor.RED : HighlightColor.ORANGE;
+    }
+
+    private static Annotations annotate(Annotations a, Optional<HostResult> row) {
+        Mark mark = mark(a, row);
+        if (mark == null) {
+            return a;
+        }
+        Annotations out = a.withNotes(mark.notes());
+        return mark.color() == null ? out : out.withHighlightColor(mark.color());
+    }
+
+    /** Changes the item's own annotations in place, as Burp's history gives them. */
+    static void apply(Annotations a, Mark mark) {
+        a.setNotes(mark.notes());
+        if (mark.color() != null) {
+            a.setHighlightColor(mark.color());
+        }
     }
 
     /** "Hirdman Radar: High risk, 12 infostealer records, 3 work email records": counts that are zero are left out. */

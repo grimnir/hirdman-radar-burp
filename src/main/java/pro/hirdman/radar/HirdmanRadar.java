@@ -28,6 +28,7 @@ import pro.hirdman.radar.burp.BurpSiteMap;
 import pro.hirdman.radar.burp.BurpThread;
 import pro.hirdman.radar.burp.BurpTransport;
 import pro.hirdman.radar.burp.Diagnostics;
+import pro.hirdman.radar.burp.HistoryMarks;
 import pro.hirdman.radar.burp.HostHarvest;
 import pro.hirdman.radar.burp.LoginWatch;
 import pro.hirdman.radar.burp.OwnRequests;
@@ -217,6 +218,12 @@ public final class HirdmanRadar implements BurpExtension {
                 waiting -> SwingUtilities.invokeLater(() -> tab.showAutoWait(waiting)));
         api.http().registerHttpHandler(traffic);
         api.proxy().registerResponseHandler(new ProxyHighlight(store, settings::highlightProxy, log::logToError));
+        // Items logged before a host was checked get their mark in one history walk per 30 s; a backed-off copy leaves them.
+        HistoryMarks historyMarks = new HistoryMarks(api, store, settings::highlightProxy, burpThread, timer, log::logToError);
+        if (otherCopy == null) {
+            store.addCheckListener(historyMarks::offer);
+            historyMarks.start();
+        }
         RadarPayloads.all(store::all, api.scope()::isInScope).forEach(api.intruder()::registerPayloadGeneratorProvider);
         project.start();
         // Until the saved results are in, nothing is saved and no job or traffic check runs; a check asked for waits.
@@ -235,7 +242,7 @@ public final class HirdmanRadar implements BurpExtension {
             long end = System.nanoTime() + UNLOAD_BUDGET.toNanos();
             // First: a load ending during unload must not start a job or the traffic check.
             runAll(log::logToError, project::unloading, menuBar::deregister, () -> hotKeys.forEach(Registration::deregister),
-                    traffic::close, () -> tab.close(left(end, TAB_WAIT)), siteMap::close,
+                    traffic::close, historyMarks::close, () -> tab.close(left(end, TAB_WAIT)), siteMap::close,
                     () -> {
                         if (issues != null) {
                             issues.close();
