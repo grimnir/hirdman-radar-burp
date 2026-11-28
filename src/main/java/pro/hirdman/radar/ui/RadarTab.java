@@ -119,6 +119,7 @@ public final class RadarTab extends JPanel {
     private final @Nullable ToIntFunction<List<HostResult>> report;
     private final Function<List<String>, String> addToSiteMap;
     private final Function<List<HostResult>, String> toOrganizer;
+    private final Function<List<HostResult>, String> toRepeater;
     /** Every background task of the tab; unload stops them. */
     private final TabTasks background;
     private final TabLog log;
@@ -203,6 +204,7 @@ public final class RadarTab extends JPanel {
     private final JMenuItem scopeItem = new JMenuItem("Add selected to scope");
     private final JMenuItem siteMapItem = new JMenuItem("Add selected to site map");
     private final JMenuItem organizerItem = new JMenuItem("Send login page to Organizer");
+    private final JMenuItem repeaterItem = new JMenuItem("Send login page to Repeater");
     private final JMenuItem issuesItem = new JMenuItem("Create issues for selected hosts");
     private final JMenuItem copyHostsItem = new JMenuItem("Copy hosts");
     private final JMenuItem copyCsvItem = new JMenuItem("Copy as CSV");
@@ -223,39 +225,44 @@ public final class RadarTab extends JPanel {
     /**
      * {@code report} turns the selected rows into Burp issues and returns how many it created, null where Burp has no
      * issues (Community Edition); {@code toOrganizer} copies the login pages of the rows from Burp's stores to Organizer and
-     * returns the event log line; {@code scopeHosts} lists the hosts of the site map that the given scope test passes. Both
+     * returns the event log line, and {@code toRepeater} opens them in Repeater tabs; {@code scopeHosts} lists the hosts of the
+     * site map that the given scope test passes. All
      * run in the background.
      */
     public RadarTab(MontoyaApi api, ResultStore store, JobQueue queue, MetaGate gate, Supplier<Options> options,
             ProjectSwitch projectSwitch, Supplier<Radar> radar, @Nullable ToIntFunction<List<HostResult>> report,
             Function<List<String>, String> addToSiteMap, Function<List<HostResult>, String> toOrganizer,
+            Function<List<HostResult>, String> toRepeater,
             Function<Predicate<String>, List<String>> scopeHosts, BooleanSupplier verifyTls, Supplier<Component> dialogParent,
             Shortcuts shortcuts) {
-        this(api, store, queue, gate, options, projectSwitch, radar, report, addToSiteMap, toOrganizer, scopeHosts, verifyTls,
+        this(api, store, queue, gate, options, projectSwitch, radar, report, addToSiteMap, toOrganizer, toRepeater, scopeHosts, verifyTls,
                 dialogParent, shortcuts, TabTasks.threads());
     }
 
     RadarTab(MontoyaApi api, ResultStore store, JobQueue queue, MetaGate gate, Supplier<Options> options,
             ProjectSwitch projectSwitch, Supplier<Radar> radar, @Nullable ToIntFunction<List<HostResult>> report,
             Function<List<String>, String> addToSiteMap, Function<List<HostResult>, String> toOrganizer,
+            Function<List<HostResult>, String> toRepeater,
             Function<Predicate<String>, List<String>> scopeHosts, BooleanSupplier verifyTls, Supplier<Component> dialogParent,
             Executor background) {
-        this(api, store, queue, gate, options, projectSwitch, radar, report, addToSiteMap, toOrganizer, scopeHosts, verifyTls,
+        this(api, store, queue, gate, options, projectSwitch, radar, report, addToSiteMap, toOrganizer, toRepeater, scopeHosts, verifyTls,
                 dialogParent, Shortcuts.NONE, TabTasks.on(background));
     }
 
     RadarTab(MontoyaApi api, ResultStore store, JobQueue queue, MetaGate gate, Supplier<Options> options,
             ProjectSwitch projectSwitch, Supplier<Radar> radar, @Nullable ToIntFunction<List<HostResult>> report,
             Function<List<String>, String> addToSiteMap, Function<List<HostResult>, String> toOrganizer,
+            Function<List<HostResult>, String> toRepeater,
             Function<Predicate<String>, List<String>> scopeHosts, BooleanSupplier verifyTls, Supplier<Component> dialogParent,
             Shortcuts shortcuts, Executor background) {
-        this(api, store, queue, gate, options, projectSwitch, radar, report, addToSiteMap, toOrganizer, scopeHosts, verifyTls,
+        this(api, store, queue, gate, options, projectSwitch, radar, report, addToSiteMap, toOrganizer, toRepeater, scopeHosts, verifyTls,
                 dialogParent, shortcuts, TabTasks.on(background));
     }
 
     private RadarTab(MontoyaApi api, ResultStore store, JobQueue queue, MetaGate gate, Supplier<Options> options,
             ProjectSwitch projectSwitch, Supplier<Radar> radar, @Nullable ToIntFunction<List<HostResult>> report,
             Function<List<String>, String> addToSiteMap, Function<List<HostResult>, String> toOrganizer,
+            Function<List<HostResult>, String> toRepeater,
             Function<Predicate<String>, List<String>> scopeHosts, BooleanSupplier verifyTls, Supplier<Component> dialogParent,
             Shortcuts shortcuts, TabTasks background) {
         super(new BorderLayout(0, 6));
@@ -276,6 +283,7 @@ public final class RadarTab extends JPanel {
         this.report = issues == null ? null : rows -> background.closed() ? 0 : issues.applyAsInt(rows);
         this.addToSiteMap = background.guard(addToSiteMap, "");
         this.toOrganizer = background.guard(toOrganizer, "");
+        this.toRepeater = background.guard(toRepeater, "");
         // The walk asks Burp's scope about each origin once it is done; after unload it asks no more.
         Predicate<String> askScope = url -> !background.closed() && api.scope().isInScope(url);
         Supplier<List<String>> walk = background.guard(() -> scopeHosts.apply(askScope), List.of());
@@ -659,6 +667,8 @@ public final class RadarTab extends JPanel {
         scopeItem.addActionListener(e -> addToScope());
         siteMapItem.addActionListener(e -> addSelectedToSiteMap(table.selectedHosts()));
         organizerItem.addActionListener(e -> sendToOrganizer(table.selected()));
+        repeaterItem.addActionListener(e -> sendToRepeater(table.selected()));
+        repeaterItem.setToolTipText("Nothing is sent until you click Send in Repeater");
         issuesItem.addActionListener(e -> createIssues(table.selected()));
         KeyStroke copyKey = KeyStroke.getKeyStroke(KeyEvent.VK_C, shortcutMask());
         KeyStroke deleteKey = KeyStroke.getKeyStroke(KeyEvent.VK_DELETE, 0);
@@ -678,6 +688,7 @@ public final class RadarTab extends JPanel {
         rowMenu.add(scopeItem);
         rowMenu.add(siteMapItem);
         rowMenu.add(organizerItem);
+        rowMenu.add(repeaterItem);
         if (report != null) {
             rowMenu.add(issuesItem);
         }
@@ -721,7 +732,9 @@ public final class RadarTab extends JPanel {
         }
         recheckItem.setEnabled(!model.failed().isEmpty());
         prepareImportantItem();
-        organizerItem.setEnabled(table.selected().stream().anyMatch(r -> r.login() != null));
+        boolean anyLogin = table.selected().stream().anyMatch(r -> r.login() != null);
+        organizerItem.setEnabled(anyLogin);
+        repeaterItem.setEnabled(anyLogin);
     }
 
     /** The item names how many of the selected hosts not checked yet it sends; off when all of them would go anyway. */
@@ -914,6 +927,12 @@ public final class RadarTab extends JPanel {
     public void sendToOrganizer(List<HostResult> rows) {
         List<HostResult> logins = rows.stream().filter(r -> r.login() != null).toList();
         background.execute(() -> log.info(toOrganizer.apply(logins)));
+    }
+
+    /** Opens the login pages of the rows in Repeater tabs in the background; nothing is sent, so it works in a private project too. */
+    public void sendToRepeater(List<HostResult> rows) {
+        List<HostResult> logins = rows.stream().filter(r -> r.login() != null).toList();
+        background.execute(() -> log.info(toRepeater.apply(logins)));
     }
 
     private void createIssues(List<HostResult> rows) {

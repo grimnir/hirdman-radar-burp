@@ -23,6 +23,7 @@ import pro.hirdman.radar.api.Radar;
 import pro.hirdman.radar.api.RadarClient;
 import pro.hirdman.radar.burp.BurpIssues;
 import pro.hirdman.radar.burp.BurpOrganizer;
+import pro.hirdman.radar.burp.BurpRepeater;
 import pro.hirdman.radar.burp.BurpSiteMap;
 import pro.hirdman.radar.burp.BurpThread;
 import pro.hirdman.radar.burp.BurpTransport;
@@ -166,7 +167,7 @@ public final class HirdmanRadar implements BurpExtension {
 
         RadarTab tab = Edt.call(() -> {
             RadarTab t = new RadarTab(api, store, queue, gate, settings::snapshot, projectSwitch, radar, createIssues,
-                    siteMap::addSelected, new BurpOrganizer(api)::send,
+                    siteMap::addSelected, new BurpOrganizer(api)::send, new BurpRepeater(api)::send,
                     inScope -> BurpSiteMap.inScopeHosts(api.siteMap(), inScope), settings::verifyTls, suiteFrame,
                     new Shortcuts(api.extension().isBapp(), api.userInterface()::openSettingsWindow,
                             (o, tls, rows, jobs) -> Diagnostics.text(burpFacts, Version.current(), o, tls, rows, jobs)));

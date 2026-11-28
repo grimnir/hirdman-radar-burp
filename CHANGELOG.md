@@ -81,6 +81,11 @@ All notable changes to this project are documented here. The format follows
   skips a page that is already there with the radar's note. The event log line
   says how many were in Organizer already and their status, for example
   "1 was in Organizer already (Done)".
+- *Send login page to Repeater* in the row menu opens the stored request of a
+  login page in a Repeater tab named "Radar: host" (up to 10 tabs at a time).
+  When Burp has none, Repeater gets a new GET request for the host and the
+  login path. Nothing is sent until you click Send in Repeater, and it also
+  works in a Private project.
 
 ### Changed
 
