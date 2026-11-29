@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.Executor;
+import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import javax.swing.JButton;
 import javax.swing.JLabel;
@@ -110,8 +111,8 @@ public final class LoginViewer implements LoginView {
     private volatile boolean closed;
 
     /** Makes the editors, so call it on the EDT. */
-    public LoginViewer(MontoyaApi api) {
-        this(montoya(api), new LoginLookup(api)::find, new SwingDebounce(DEBOUNCE_MILLIS), SwingUtilities::invokeLater, CACHE);
+    public LoginViewer(MontoyaApi api, BooleanSupplier unloading) {
+        this(montoya(api), new LoginLookup(api, unloading)::find, new SwingDebounce(DEBOUNCE_MILLIS), SwingUtilities::invokeLater, CACHE);
     }
 
     LoginViewer(Editors editors, Function<Collection<HostResult>, Map<String, HttpRequestResponse>> find, Debounce debounce,

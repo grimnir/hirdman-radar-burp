@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import pro.hirdman.radar.jobs.StatusText;
 import pro.hirdman.radar.model.HostResult;
@@ -28,8 +29,9 @@ public final class BurpRepeater {
     private final Function<String, HttpRequest> fromUrl;
     private final BiConsumer<HttpRequest, String> repeater;
 
-    public BurpRepeater(MontoyaApi api) {
-        this(new LoginLookup(api), HttpRequest::httpRequestFromUrl, api.repeater()::sendToRepeater);
+    /** {@code unloading} turns true at unload: the walks end at the next item and no more tabs open. */
+    public BurpRepeater(MontoyaApi api, BooleanSupplier unloading) {
+        this(new LoginLookup(api, unloading), HttpRequest::httpRequestFromUrl, api.repeater()::sendToRepeater);
     }
 
     /** Burp's factories work only inside Burp, so tests pass their own. */
@@ -49,6 +51,9 @@ public final class BurpRepeater {
         Map<String, HttpRequestResponse> found = lookup.find(chosen);
         List<String> built = new ArrayList<>();
         for (HostResult row : chosen) {
+            if (lookup.stopped()) {
+                break;
+            }
             HttpRequestResponse item = found.get(LoginLookup.key(row));
             String path = Objects.requireNonNull(row.login()).path();
             if (item == null) {

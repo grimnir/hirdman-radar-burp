@@ -87,6 +87,7 @@ class BurpIssuesTest {
             return all;
         }, rows -> {
             evidenceAsked.add(rows.stream().map(HostResult::host).toList());
+            evidenceHook.run();
             if (evidenceFails) {
                 throw new IllegalStateException("walk failed");
             }
@@ -99,8 +100,11 @@ class BurpIssuesTest {
         }, (task, delay) -> {
             delays.add(delay);
             gathered.add(() -> burpThread.execute(task));
-        });
+        }, () -> unloading);
     }
+
+    /** The plugin's shared unload flag. */
+    volatile boolean unloading;
 
     /** The login host lists the evidence lookup was asked for, and what each created issue was given. */
     final List<List<String>> evidenceAsked = new ArrayList<>();
@@ -116,6 +120,7 @@ class BurpIssuesTest {
     final java.util.concurrent.atomic.AtomicInteger optionReads = new java.util.concurrent.atomic.AtomicInteger();
     volatile Runnable duringWalk = () -> { };
     volatile Runnable duringAdd = () -> { };
+    volatile Runnable evidenceHook = () -> { };
     /** An issue added through the site map is in Burp's list from then on. */
     boolean addsShowInBurp;
 
@@ -206,7 +211,7 @@ class BurpIssuesTest {
             }
             return List.of();
         });
-        BurpIssues.existing(fake(MontoyaApi.class, Map.of("siteMap", siteMap)), Set.of("https://vpn.example.com/"));
+        BurpIssues.existing(fake(MontoyaApi.class, Map.of("siteMap", siteMap)), Set.of("https://vpn.example.com/"), () -> false);
         assertEquals(List.of(true, true, false, false, false, false), matched);
     }
 
@@ -349,6 +354,51 @@ class BurpIssuesTest {
         gathered.forEach(Runnable::run);
         assertEquals(List.of(), added);
         assertEquals(1, delays.size());
+    }
+
+    @Test
+    void unloadDuringTheWalkAddsNoIssue() {
+        BurpIssues b = issues();
+        duringWalk = () -> unloading = true;
+        assertEquals(0, b.reportAll(List.of(row(HostStatus.CHECKED, STEALER), row("mail.example.com", HostStatus.CHECKED, STEALER))));
+        assertEquals(List.of(), added);
+    }
+
+    @Test
+    void closeDuringTheLoginLookupAddsNoIssue() {
+        evidenceFor.add("vpn.example.com");
+        java.util.concurrent.atomic.AtomicReference<BurpIssues> ref = new java.util.concurrent.atomic.AtomicReference<>();
+        evidenceHook = () -> ref.get().close();
+        ref.set(issues());
+        ref.get().offerLogin(row(HostStatus.CHECKED, STEALER).withLogin(LOGIN_PAGE));
+        gathered.remove(0).run();
+        assertEquals(1, evidenceAsked.size());
+        assertEquals(List.of(), added);
+    }
+
+    @Test
+    void closeBetweenTwoAddsStopsTheRest() {
+        java.util.concurrent.atomic.AtomicReference<BurpIssues> ref = new java.util.concurrent.atomic.AtomicReference<>();
+        duringAdd = () -> ref.get().close();
+        ref.set(issues());
+        assertEquals(1, ref.get().report(row(HostStatus.CHECKED, STEALER, WORK)));
+        assertEquals(List.of(P + STEALER), added);
+    }
+
+    @Test
+    void theWalkOfBurpsIssuesStopsAtTheNextNodeOnceUnloading() {
+        List<Boolean> matched = new ArrayList<>();
+        java.util.concurrent.atomic.AtomicBoolean stop = new java.util.concurrent.atomic.AtomicBoolean();
+        SiteMap siteMap = fake(SiteMap.class, (m, a) -> {
+            burp.api.montoya.sitemap.SiteMapFilter f = (burp.api.montoya.sitemap.SiteMapFilter) a[0];
+            for (String url : new String[] {"https://vpn.example.com/a", "https://vpn.example.com/b"}) {
+                matched.add(f.matches(fake(burp.api.montoya.sitemap.SiteMapNode.class, Map.of("url", url))));
+                stop.set(true);
+            }
+            return List.of();
+        });
+        BurpIssues.existing(fake(MontoyaApi.class, Map.of("siteMap", siteMap)), Set.of("https://vpn.example.com/"), stop::get);
+        assertEquals(List.of(true, false), matched);
     }
 
     static AuditIssue issue(String name) {

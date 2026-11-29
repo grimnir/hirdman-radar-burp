@@ -22,6 +22,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
+import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import pro.hirdman.radar.issues.IssueOptions;
@@ -63,8 +64,10 @@ public final class BurpIssues {
     private final Set<String> looked = ConcurrentHashMap.newKeySet();
     /** Guarded by this: rows waiting for the next batch, the newest row of each host. */
     private final Map<String, Ask> pending = new LinkedHashMap<>();
+    private final BooleanSupplier unloading;
     private boolean drainQueued;
-    private boolean closed;
+    /** Written under this; read without the lock by {@link #stopping}. */
+    private volatile boolean closed;
     /** Guarded by this: counts {@link #reportAgain} clears; a walk begun before one does not feed the shared sets. */
     private long generation;
     /**
@@ -73,10 +76,14 @@ public final class BurpIssues {
      */
     private final Object createLock = new Object();
 
-    /** Gathered rows wait on the shared {@code timer}, which hands each batch to {@code burpThread}. */
-    public BurpIssues(MontoyaApi api, Supplier<IssueOptions> options, Executor burpThread, ScheduledExecutorService timer) {
-        this(api, options, roots -> existing(api, roots), new LoginLookup(api)::find, BurpIssues::toIssue,
-                (task, delay) -> SharedTimer.later(timer, () -> burpThread.execute(task), delay));
+    /**
+     * Gathered rows wait on the shared {@code timer}, which hands each batch to {@code burpThread}. {@code unloading} turns
+     * true at unload: Burp's walks end at the next item and no issue is added after it.
+     */
+    public BurpIssues(MontoyaApi api, Supplier<IssueOptions> options, Executor burpThread, ScheduledExecutorService timer,
+            BooleanSupplier unloading) {
+        this(api, options, roots -> existing(api, roots, unloading), new LoginLookup(api, unloading)::find,
+                BurpIssues::toIssue, (task, delay) -> SharedTimer.later(timer, () -> burpThread.execute(task), delay), unloading);
     }
 
     /**
@@ -85,23 +92,30 @@ public final class BurpIssues {
      */
     BurpIssues(MontoyaApi api, Supplier<IssueOptions> options, Function<Set<String>, List<AuditIssue>> existing,
             Function<List<HostResult>, Map<String, HttpRequestResponse>> evidence,
-            BiFunction<IssueSpec, List<HttpRequestResponse>, AuditIssue> toIssue, BiConsumer<Runnable, Duration> later) {
+            BiFunction<IssueSpec, List<HttpRequestResponse>, AuditIssue> toIssue, BiConsumer<Runnable, Duration> later,
+            BooleanSupplier unloading) {
         this.api = api;
         this.options = options;
         this.existing = existing;
         this.evidence = evidence;
         this.toIssue = toIssue;
         this.later = later;
+        this.unloading = unloading;
     }
 
     /**
      * Burp's issues under the roots, in one walk: the filter is a predicate on every issue's node, whatever it asks for, so a
-     * walk per host would read every issue of the project again.
+     * walk per host would read every issue of the project again. Once {@code stopped}, the filter keeps no more nodes.
      */
-    static List<AuditIssue> existing(MontoyaApi api, Set<String> roots) {
+    static List<AuditIssue> existing(MontoyaApi api, Set<String> roots, BooleanSupplier stopped) {
         // HashSet: the root of a node without one is null.
         Set<String> wanted = new HashSet<>(roots);
-        return api.siteMap().issues(node -> wanted.contains(BurpSiteMap.root(node.url())));
+        return api.siteMap().issues(node -> !stopped.getAsBoolean() && wanted.contains(BurpSiteMap.root(node.url())));
+    }
+
+    /** Unload has begun or this was closed: nothing more is added to Burp. */
+    private boolean stopping() {
+        return closed || unloading.getAsBoolean();
     }
 
     /** A checked row, for the automatic issues: gathered for {@link #GATHER}, then created on the Burp thread. */
@@ -188,6 +202,10 @@ public final class BurpIssues {
         Map<String, HttpRequestResponse> pages = loginPages(missing);
         for (Missing m : missing) {
             for (IssueSpec s : m.specs()) {
+                // After unload nothing reaches Burp; a walk that was cut short also stops here.
+                if (stopping()) {
+                    return added;
+                }
                 // Claimed first: a batch running at the same time skips it.
                 if (!reported.add(s.key())) {
                     continue;
@@ -238,7 +256,7 @@ public final class BurpIssues {
      */
     public List<AuditIssue> forScan(HostResult r) {
         List<Missing> missing = missing(List.of(new Ask(r, false)), options.get());
-        if (missing.isEmpty()) {
+        if (missing.isEmpty() || stopping()) {
             return List.of();
         }
         List<IssueSpec> specs = missing.get(0).specs();
@@ -295,8 +313,9 @@ public final class BurpIssues {
                 }
                 existing.apply(roots).forEach(i -> key(i).ifPresent(walked::add));
                 synchronized (this) {
-                    // After a clear, what this walk saw holds for this call only: the row menu walks again itself.
-                    if (before == generation) {
+                    // After a clear, what this walk saw holds for this call only: the row menu walks again itself. A walk
+                    // cut short by unload saw only part of Burp's issues.
+                    if (before == generation && !stopping()) {
                         reported.addAll(walked);
                         looked.addAll(roots);
                     }

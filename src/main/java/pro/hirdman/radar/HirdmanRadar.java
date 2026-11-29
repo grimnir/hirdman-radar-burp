@@ -11,6 +11,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
@@ -122,6 +123,8 @@ public final class HirdmanRadar implements BurpExtension {
                 Sleeper.real(), () -> JobRunner.RunOptions.of(settings.snapshot()), events, log::logToError);
         // Issues and site map calls go to their own thread: job polling must never wait on Burp.
         BurpThread burpThread = new BurpThread(log::logToError);
+        // Set first at unload: walks of Burp's stores for login pages and issues end at the next item and add nothing.
+        AtomicBoolean unloading = new AtomicBoolean();
         BurpSiteMap siteMap = new BurpSiteMap(api, store, burpThread, timer);
         // The queue starts working before the tab exists, so its changes reach the tab through this reference.
         AtomicReference<RadarTab> tabRef = new AtomicReference<>();
@@ -153,7 +156,8 @@ public final class HirdmanRadar implements BurpExtension {
         }
 
         // Community Edition has no issues, so the tab offers no issue action.
-        BurpIssues issues = pro ? new BurpIssues(api, () -> settings.snapshot().issueOptions(), burpThread, timer) : null;
+        BurpIssues issues = pro ? new BurpIssues(api, () -> settings.snapshot().issueOptions(), burpThread, timer,
+                unloading::get) : null;
         ScopeIssues scopeIssues = issues == null || otherCopy != null ? null
                 : autoIssues(api, settings, store, issues, burpThread, timer);
         ToIntFunction<List<HostResult>> createIssues = issues == null ? null : issues::reportAgain;
@@ -193,11 +197,11 @@ public final class HirdmanRadar implements BurpExtension {
 
         RadarTab tab = Edt.call(() -> {
             RadarTab t = new RadarTab(api, store, queue, gate, settings::snapshot, projectSwitch, radar, createIssues,
-                    siteMap::addSelected, new BurpOrganizer(api)::send, new BurpRepeater(api)::send,
+                    siteMap::addSelected, new BurpOrganizer(api, unloading::get)::send, new BurpRepeater(api, unloading::get)::send,
                     inScope -> BurpSiteMap.inScopeHosts(api.siteMap(), inScope), settings::verifyTls, suiteFrame,
                     new Shortcuts(api.extension().isBapp(), api.userInterface()::openSettingsWindow,
                             (o, tls, rows, jobs) -> Diagnostics.text(burpFacts, Version.current(), o, tls, rows, jobs)),
-                    new LoginViewer(api));
+                    new LoginViewer(api, unloading::get));
             t.setHostMarks(new BurpMarks(findings, hostTraffic));
             t.showLoad(true, false);
             if (otherCopy != null) {
@@ -274,6 +278,7 @@ public final class HirdmanRadar implements BurpExtension {
 
         api.extension().registerUnloadingHandler(() -> {
             long end = System.nanoTime() + UNLOAD_BUDGET.toNanos();
+            unloading.set(true);
             // First: a load ending during unload must not start a job or the traffic check.
             runAll(log::logToError, project::unloading, menuBar::deregister, () -> hotKeys.forEach(Registration::deregister),
                     traffic::close, historyMarks::close, () -> {

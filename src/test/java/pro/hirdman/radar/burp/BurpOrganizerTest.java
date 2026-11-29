@@ -60,8 +60,15 @@ class BurpOrganizerTest {
     }
 
     LoginLookup lookup() {
-        return new LoginLookup(this::walkSiteMap, this::walkHistory, (req, resp) -> item(req, resp, ""));
+        return new LoginLookup(this::walkSiteMap, this::walkHistory, (req, resp) -> item(req, resp, ""), () -> unloading);
     }
+
+    /** Unload begins once a walk reaches the item at this index; -1 never. */
+    volatile boolean unloading;
+    int unloadAtSiteMapItem = -1;
+    int unloadAtHistoryItem = -1;
+    /** The site map and history URLs the walk filters kept. */
+    final List<String> kept = new ArrayList<>();
 
     void inOrganizer(String url, String notes, OrganizerItemStatus status) {
         inOrganizer.add(fake(OrganizerItem.class, Map.of("request", request(url), "annotations", annotations(notes),
@@ -72,8 +79,12 @@ class BurpOrganizerTest {
         siteMapWalks++;
         List<HttpRequestResponse> out = new ArrayList<>();
         for (int i = 0; i < siteMapUrls.size(); i++) {
+            if (i == unloadAtSiteMapItem) {
+                unloading = true;
+            }
             HttpRequestResponse item = (HttpRequestResponse) siteMapItems.get(i);
             if (filter.matches(fake(SiteMapNode.class, Map.of("url", siteMapUrls.get(i), "requestResponse", item)))) {
+                kept.add(siteMapUrls.get(i));
                 out.add(item);
             }
         }
@@ -82,7 +93,17 @@ class BurpOrganizerTest {
 
     List<ProxyHttpRequestResponse> walkHistory(ProxyHistoryFilter filter) {
         historyWalks++;
-        return history.stream().filter(filter::matches).toList();
+        List<ProxyHttpRequestResponse> out = new ArrayList<>();
+        for (int i = 0; i < history.size(); i++) {
+            if (i == unloadAtHistoryItem) {
+                unloading = true;
+            }
+            if (filter.matches(history.get(i))) {
+                kept.add(history.get(i).finalRequest().url());
+                out.add(history.get(i));
+            }
+        }
+        return out;
     }
 
     static HostResult row(String host, LoginPage login, int stealer, int work, int personal) {
@@ -165,6 +186,58 @@ class BurpOrganizerTest {
         assertEquals(1, siteMapWalks);
         assertEquals(0, historyWalks, "the site map had it");
     }
+
+    @Test
+    void unloadStopsTheSiteMapWalkAtTheNextItemAndNothingIsSent() {
+        inSiteMap("https://a.example.com/owa/", response(200, MimeType.HTML, ""));
+        inSiteMap("https://b.example.com/owa/", response(200, MimeType.HTML, ""));
+        unloadAtSiteMapItem = 1;
+        organizer().send(List.of(row("a.example.com", OWA, 1, 0, 0), row("b.example.com", OWA, 1, 0, 0)));
+        assertEquals(List.of("https://a.example.com/owa/"), kept);
+        assertEquals(0, historyWalks, "no history walk after unload");
+        assertEquals(List.of(), sent);
+    }
+
+    @Test
+    void unloadStopsTheHistoryWalkAtTheNextItemAndNothingIsSent() {
+        inHistory("https://a.example.com/owa/", response(200, MimeType.HTML, ""));
+        inHistory("https://b.example.com/owa/", response(200, MimeType.HTML, ""));
+        unloadAtHistoryItem = 1;
+        organizer().send(List.of(row("a.example.com", OWA, 1, 0, 0), row("b.example.com", OWA, 1, 0, 0)));
+        assertEquals(List.of(), kept, "the history filter keeps no item itself");
+        assertEquals(List.of(), sent);
+    }
+
+    @Test
+    void unloadBetweenTwoSendsStopsTheRest() {
+        inSiteMap("https://a.example.com/owa/", response(200, MimeType.HTML, ""));
+        inSiteMap("https://b.example.com/owa/", response(200, MimeType.HTML, ""));
+        BurpOrganizer o = new BurpOrganizer(lookup(), filter -> List.of(), item -> {
+            sent.add(new Sent(item.request().url(), item.annotations().notes()));
+            unloading = true;
+        });
+        o.send(List.of(row("a.example.com", OWA, 1, 0, 0), row("b.example.com", OWA, 1, 0, 0)));
+        assertEquals(1, sent.size());
+    }
+
+    @Test
+    void unloadStopsTheOrganizerReadAtTheNextItem() {
+        inOrganizer("https://a.example.com/owa/", NOTE, OrganizerItemStatus.NEW);
+        inOrganizer("https://b.example.com/owa/", NOTE, OrganizerItemStatus.NEW);
+        List<Boolean> matched = new ArrayList<>();
+        BurpOrganizer o = new BurpOrganizer(lookup(), filter -> {
+            for (OrganizerItem item : inOrganizer) {
+                matched.add(filter.matches(item));
+                unloading = true;
+            }
+            return List.of();
+        }, item -> sent.add(new Sent(item.request().url(), item.annotations().notes())));
+        o.send(List.of(row("a.example.com", OWA, 1, 0, 0), row("b.example.com", OWA, 1, 0, 0)));
+        assertEquals(List.of(true, false), matched);
+        assertEquals(List.of(), sent);
+    }
+
+    static final String NOTE = "Hirdman Radar: 1 infostealer record; prioritise auth testing";
 
     @Test
     void aPasswordFormIsFoundByItsBody() {

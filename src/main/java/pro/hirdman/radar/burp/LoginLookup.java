@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.function.BiFunction;
+import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import org.jspecify.annotations.Nullable;
 import pro.hirdman.radar.model.HostResult;
@@ -30,38 +31,52 @@ final class LoginLookup {
     private final Function<SiteMapFilter, List<HttpRequestResponse>> siteMap;
     private final Function<ProxyHistoryFilter, List<ProxyHttpRequestResponse>> history;
     private final BiFunction<HttpRequest, HttpResponse, HttpRequestResponse> pair;
+    private final BooleanSupplier stopped;
 
-    LoginLookup(MontoyaApi api) {
-        this(api.siteMap()::requestResponses, api.proxy()::history, HttpRequestResponse::httpRequestResponse);
+    /** {@code stopped} turns true at unload. */
+    LoginLookup(MontoyaApi api, BooleanSupplier stopped) {
+        this(api.siteMap()::requestResponses, api.proxy()::history, HttpRequestResponse::httpRequestResponse, stopped);
     }
 
     /** Burp's factories work only inside Burp, so tests pass their own. */
     LoginLookup(Function<SiteMapFilter, List<HttpRequestResponse>> siteMap,
             Function<ProxyHistoryFilter, List<ProxyHttpRequestResponse>> history,
-            BiFunction<HttpRequest, HttpResponse, HttpRequestResponse> pair) {
+            BiFunction<HttpRequest, HttpResponse, HttpRequestResponse> pair, BooleanSupplier stopped) {
         this.siteMap = siteMap;
         this.history = history;
         this.pair = pair;
+        this.stopped = stopped;
     }
 
-    /** The stored item that shows each row's login page, by {@link #key}; rows without a login page or an item are left out. */
+    /** Whether unload has begun: callers add nothing to Burp from then on. */
+    boolean stopped() {
+        return stopped.getAsBoolean();
+    }
+
+    /**
+     * The stored item that shows each row's login page, by {@link #key}; rows without a login page or an item are left out.
+     * After unload begins it gives none: a walk under way ends at the next item.
+     */
     Map<String, HttpRequestResponse> find(Collection<HostResult> rows) {
         Map<String, HostResult> byHost = withLogin(rows);
-        if (byHost.isEmpty()) {
+        if (byHost.isEmpty() || stopped()) {
             return Map.of();
         }
         Map<String, HttpRequestResponse> found = fromSiteMap(byHost);
+        if (stopped()) {
+            return Map.of();
+        }
         if (found.size() < byHost.size()) {
             Map<String, HostResult> rest = new HashMap<>(byHost);
             rest.keySet().removeAll(found.keySet());
             found.putAll(fromHistory(rest));
         }
-        return found;
+        return stopped() ? Map.of() : found;
     }
 
     /** One site map walk: the filter keeps items under each login path, which are then checked for the login page itself. */
     private Map<String, HttpRequestResponse> fromSiteMap(Map<String, HostResult> byHost) {
-        List<HttpRequestResponse> items = siteMap.apply(node -> rowAt(node.url(), byHost) != null);
+        List<HttpRequestResponse> items = siteMap.apply(node -> !stopped() && rowAt(node.url(), byHost) != null);
         Map<String, HttpRequestResponse> found = new HashMap<>();
         for (HttpRequestResponse item : items) {
             HostResult row = item.hasResponse() ? rowAt(item.request().url(), byHost) : null;
@@ -83,6 +98,9 @@ final class LoginLookup {
     private Map<String, HttpRequestResponse> fromHistory(Map<String, HostResult> byHost) {
         Map<String, ProxyHttpRequestResponse> newest = new HashMap<>();
         history.apply(p -> {
+            if (stopped()) {
+                return false;
+            }
             HostResult row = p.hasResponse() ? rowAt(p.finalRequest().url(), byHost) : null;
             if (row != null && shows(p.finalRequest(), p.originalResponse(), row.login())) {
                 newest.put(key(row), p);

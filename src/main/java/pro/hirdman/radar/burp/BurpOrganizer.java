@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -35,8 +36,9 @@ public final class BurpOrganizer {
     private final Function<OrganizerItemFilter, List<OrganizerItem>> items;
     private final Consumer<HttpRequestResponse> organizer;
 
-    public BurpOrganizer(MontoyaApi api) {
-        this(new LoginLookup(api), api.organizer()::items, api.organizer()::sendToOrganizer);
+    /** {@code unloading} turns true at unload: the walks end at the next item and nothing more is sent. */
+    public BurpOrganizer(MontoyaApi api, BooleanSupplier unloading) {
+        this(new LoginLookup(api, unloading), api.organizer()::items, api.organizer()::sendToOrganizer);
     }
 
     /** Burp's factories work only inside Burp, so tests pass their own. */
@@ -60,6 +62,9 @@ public final class BurpOrganizer {
         List<String> missing = new ArrayList<>();
         int sent = 0;
         for (Map.Entry<String, HostResult> e : todo.entrySet()) {
+            if (lookup.stopped()) {
+                break;
+            }
             HttpRequestResponse item = found.get(e.getKey());
             if (item == null) {
                 // byHost holds only rows with a login page.
@@ -89,7 +94,7 @@ public final class BurpOrganizer {
     private Map<String, Set<OrganizerItemStatus>> alreadyThere(Map<String, HostResult> byHost) {
         List<OrganizerItem> held;
         try {
-            held = items.apply(item -> ours(item, byHost) != null);
+            held = items.apply(item -> !lookup.stopped() && ours(item, byHost) != null);
         } catch (RuntimeException e) {
             return Map.of();
         }

@@ -25,7 +25,7 @@ public final class BurpReport {
     private final BiConsumer<List<AuditIssue>, Path> generate;
 
     public BurpReport(MontoyaApi api) {
-        this(roots -> BurpIssues.existing(api, roots), (issues, path) -> api.scanner().generateReport(issues, ReportFormat.HTML, path));
+        this(roots -> BurpIssues.existing(api, roots, () -> false), (issues, path) -> api.scanner().generateReport(issues, ReportFormat.HTML, path));
     }
 
     BurpReport(Function<Set<String>, List<AuditIssue>> existing, BiConsumer<List<AuditIssue>, Path> generate) {

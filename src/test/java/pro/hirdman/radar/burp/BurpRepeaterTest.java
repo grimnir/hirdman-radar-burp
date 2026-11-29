@@ -40,6 +40,30 @@ class BurpRepeaterTest {
     }
 
     @Test
+    void unloadBetweenTwoTabsOpensNoMore() {
+        base.inSiteMap("https://a.example.com/owa/", response(200, MimeType.HTML, ""));
+        base.inSiteMap("https://b.example.com/owa/", response(200, MimeType.HTML, ""));
+        BurpRepeater r = new BurpRepeater(base.lookup(), url -> {
+            built.add(url);
+            return request(url);
+        }, (req, name) -> {
+            tabs.add(new Tab(req.url(), name));
+            base.unloading = true;
+        });
+        r.send(List.of(row("a.example.com", OWA, 1, 0, 0), row("b.example.com", OWA, 1, 0, 0)));
+        assertEquals(List.of(new Tab("https://a.example.com/owa/", "Radar: a.example.com")), tabs);
+    }
+
+    @Test
+    void unloadDuringTheLookupOpensNoTab() {
+        base.inSiteMap("https://a.example.com/owa/", response(200, MimeType.HTML, ""));
+        base.unloadAtSiteMapItem = 0;
+        repeater().send(List.of(row("a.example.com", OWA, 1, 0, 0)));
+        assertEquals(List.of(), tabs);
+        assertEquals(List.of(), built);
+    }
+
+    @Test
     void theProxyHistoryIsUsedWhenTheSiteMapLacksIt() {
         base.inHistory("https://mail.example.com/owa/", response(200, MimeType.HTML, ""));
         repeater().send(List.of(row("mail.example.com", OWA, 1, 0, 0)));
