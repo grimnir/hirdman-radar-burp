@@ -11,7 +11,8 @@ import java.util.TreeMap;
 /**
  * The golden files of the 0.3 formats, under src/test/resources/format. Tests only read them. To change them after a format
  * change, run {@code ./gradlew updateGoldens}, then review the diff of the files. {@code project-0.2.json} is history and is
- * never regenerated.
+ * never regenerated, nor are the {@code *-0.1.0.json} and {@code *-0.2.0.json} files: the v0.1.0 and v0.2.0 builds wrote
+ * them from one synthetic check.
  */
 public final class Goldens {
 

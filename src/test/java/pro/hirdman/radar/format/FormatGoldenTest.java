@@ -13,11 +13,15 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Function;
 import org.junit.jupiter.api.Test;
+import pro.hirdman.radar.api.ServerEvent.BreachSource;
 import pro.hirdman.radar.api.ServerEvent.Finding;
 import pro.hirdman.radar.burp.Fakes;
 import pro.hirdman.radar.burp.ProjectStore;
 import pro.hirdman.radar.export.ResultsImport;
 import pro.hirdman.radar.model.HostResult;
+import pro.hirdman.radar.model.HostResult.Previous;
+import pro.hirdman.radar.model.HostStatus;
+import pro.hirdman.radar.model.LoginPage;
 import pro.hirdman.radar.model.ResultStore;
 import pro.hirdman.radar.model.ResultsJson;
 import pro.hirdman.radar.model.Triage;
@@ -85,6 +89,109 @@ class FormatGoldenTest {
         assertTrue(store.history("example.com").isEmpty(), "0.2 saved no history");
     }
 
+    /** A Burp project that holds {@code key} with the text of the golden file {@code name}. */
+    static ResultStore loadProject(String key, String name, List<String> errors) {
+        Map<String, String> strings = new TreeMap<>();
+        PersistedObject data = Fakes.fake(PersistedObject.class, (m, a) -> switch (m) {
+            case "getString" -> strings.get((String) a[0]);
+            case "stringKeys" -> Set.copyOf(strings.keySet());
+            case "setString" -> {
+                strings.put((String) a[0], (String) a[1]);
+                yield null;
+            }
+            case "deleteString" -> {
+                strings.remove((String) a[0]);
+                yield null;
+            }
+            default -> Fakes.DEFAULT;
+        });
+        strings.put(key, Goldens.read(name));
+        return new ProjectStore(data, errors::add, (m, e) -> errors.add(m), pro.hirdman.radar.jobs.TestJobs.timer()).load();
+    }
+
+    static final java.time.Instant WRITTEN_CHECKED = java.time.Instant.parse("2026-11-18T09:30:00Z");
+    static final java.time.Instant WRITTEN_EARLIER = java.time.Instant.parse("2026-11-10T08:00:00Z");
+
+    static Finding written(String kind, String name, String severity, String detail) {
+        return new Finding(kind, severity, "firm", name, detail, "<p>Infostealer logs hold sign-ins of this host.</p>",
+                "<p>Reset the passwords and end the sessions.</p>", null);
+    }
+
+    /**
+     * The rows of the check that v0.1.0 and v0.2.0 saved and exported in the *-0.1.0.json and *-0.2.0.json files: written by
+     * those builds from one synthetic check, not by hand. {@code of020} adds what 0.2.0 kept: an earlier check of three hosts
+     * and a saved result of the server for vpn.
+     */
+    static List<HostResult> writtenRows(boolean of020) {
+        return List.of(
+                new HostResult("vpn.example.com", "example.com", HostStatus.CHECKED, 12, 3, 1, 40,
+                        List.of(written("stealer", "Infostealer records linked to host", "high", "<p>Found <b>12</b> records.</p>"),
+                                written("work", "Work accounts found in breaches", "high", "<p>Found <b>3</b> accounts.</p>")),
+                        WRITTEN_CHECKED, List.of(new BreachSource("Stealer Logs", "2024-03", 12),
+                                new BreachSource("Collection One", null, 3), new BreachSource("Forum Dump", "2019", 1)),
+                        new LoginPage(LoginPage.Kind.KNOWN_PATH, "FortiGate SSL VPN", "/remote/login"), of020,
+                        of020 ? new Previous(10, 3, 2, 35, WRITTEN_EARLIER) : null),
+                new HostResult("www.example.com", "example.com", HostStatus.CLEAN, 0, 0, 0, 0, List.of(), WRITTEN_CHECKED,
+                        List.of(), new LoginPage(LoginPage.Kind.PASSWORD_FORM, "Password form", "/login"), false,
+                        of020 ? new Previous(0, 0, 0, 0, WRITTEN_EARLIER) : null),
+                new HostResult("mail.example.com", "example.com", HostStatus.CHECKED, 0, 0, 4, 9,
+                        List.of(written("host", "Credentials for host found in breaches", "medium", "<p>Found <b>4</b> logins.</p>")),
+                        WRITTEN_CHECKED, List.of(new BreachSource("Stealer Logs", "2023-11-02", 4)), null, false,
+                        of020 ? Previous.FIRST : null),
+                new HostResult("old.example.com", "example.com", HostStatus.NOT_CHECKED, 0, 0, 0, 0, List.of(), WRITTEN_CHECKED,
+                        List.of(), null, false, of020 ? new Previous(1, 0, 0, 2, WRITTEN_EARLIER) : null),
+                new HostResult("new.example.com", "example.com", HostStatus.FOUND, 0, 0, 0, 0, List.of(), null));
+    }
+
+    /**
+     * What an export carries of a row: counts and finding names, not the texts of the issues or a replay. 0.1.0 wrote no
+     * finding kind ({@code withKind} false); findings without a kind count as one kind, so the row keeps the first of them.
+     */
+    static HostResult asExported(HostResult r, boolean withKind) {
+        return new HostResult(r.host(), r.domain(), r.status(), r.stealer(), r.work(), r.personal(), r.dbRecords(),
+                r.findings().stream().map(f -> new Finding(withKind ? f.kind() : null, f.severity(), f.confidence(), f.name(),
+                        null, null, null)).toList(),
+                r.checkedAt(), r.sources(), r.login(), false, r.previous(), r.wholeDomain(), r.priority(), Triage.NONE);
+    }
+
+    @Test
+    void projectBlockWrittenBy010LoadsWithEveryRow() {
+        String saved = Goldens.read("project-0.1.0.json");
+        assertTrue(saved.startsWith("{\"v\":2,"), saved);
+        List<String> errors = new ArrayList<>();
+        ResultStore store = loadProject("hirdman.radar.results", "project-0.1.0.json", errors);
+        assertEquals(List.of(), errors);
+        assertEquals(sorted(writtenRows(false)), sorted(store.all()));
+    }
+
+    @Test
+    void projectBlockWrittenBy020LoadsWithEveryRow() {
+        List<String> errors = new ArrayList<>();
+        ResultStore store = loadProject("hirdman.radar.domain.example.com", "project-0.2.0.json", errors);
+        assertEquals(List.of(), errors);
+        assertEquals(sorted(writtenRows(true)), sorted(store.all()));
+    }
+
+    @Test
+    void jsonExportWrittenBy010ImportsWithEveryRow() throws ResultsImport.Refused {
+        String exported = Goldens.read("export-0.1.0.json");
+        assertTrue(exported.contains("\"version\": \"0.1.0\""), exported);
+        ResultsImport.Imported in = ResultsImport.parse(exported, FormatSample.NOW);
+        assertEquals(List.of(), in.notes());
+        assertEquals(0, in.skipped());
+        assertEquals(sorted(writtenRows(false).stream().map(r -> asExported(r, false)).toList()), sorted(in.rows()));
+    }
+
+    @Test
+    void jsonExportWrittenBy020ImportsWithEveryRow() throws ResultsImport.Refused {
+        String exported = Goldens.read("export-0.2.0.json");
+        assertTrue(exported.contains("\"version\": \"0.2.0\""), exported);
+        ResultsImport.Imported in = ResultsImport.parse(exported, FormatSample.NOW);
+        assertEquals(List.of(), in.notes());
+        assertEquals(0, in.skipped());
+        assertEquals(sorted(writtenRows(true).stream().map(r -> asExported(r, true)).toList()), sorted(in.rows()));
+    }
+
     @Test
     void jsonExportIsWrittenAsTheGolden() {
         assertEquals(Goldens.read("export-0.3.json"), FormatSample.json());
@@ -119,7 +226,8 @@ class FormatGoldenTest {
     @Test
     void goldensHoldOnlyExampleHosts() {
         java.util.regex.Pattern named = java.util.regex.Pattern.compile("\"(?:host|domain)\"\\s*:\\s*\"([^\"]*)\"");
-        for (String name : List.of("project-0.3.json", "project-0.2.json", "export-0.3.json", "export-0.3.csv")) {
+        for (String name : List.of("project-0.3.json", "project-0.2.json", "export-0.3.json", "export-0.3.csv",
+                "project-0.1.0.json", "export-0.1.0.json", "project-0.2.0.json", "export-0.2.0.json")) {
             String text = Goldens.read(name);
             List<String> names = new ArrayList<>();
             if (name.endsWith(".csv")) {
