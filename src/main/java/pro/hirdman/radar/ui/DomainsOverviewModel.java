@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.stream.Collectors;
 import javax.swing.table.AbstractTableModel;
 import org.jspecify.annotations.Nullable;
@@ -41,7 +42,7 @@ public final class DomainsOverviewModel extends AbstractTableModel {
             String risk) {
 
         static Row of(String domain, List<HostResult> rows, @Nullable DomainCard card) {
-            Instant last = rows.stream().filter(HostResult::checked).map(HostResult::checkedAt).filter(a -> a != null)
+            Instant last = rows.stream().filter(HostResult::checked).map(HostResult::checkedAt).filter(Objects::nonNull)
                     .max(Comparator.naturalOrder()).orElse(null);
             String risk = card == null || card.risk() == null ? "" : capital(card.risk());
             return new Row(domain, rows.size(), (int) rows.stream().filter(HostResult::hasLeaks).count(),

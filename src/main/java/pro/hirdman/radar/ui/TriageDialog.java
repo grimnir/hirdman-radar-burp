@@ -4,6 +4,7 @@ import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Consumer;
 import javax.swing.JComboBox;
@@ -83,7 +84,7 @@ final class TriageDialog {
         }
 
         Triage triage() {
-            return new Triage((Triage.Status) java.util.Objects.requireNonNull(statusBox.getSelectedItem()), noteArea.getText());
+            return new Triage((Triage.Status) Objects.requireNonNull(statusBox.getSelectedItem()), noteArea.getText());
         }
     }
 
