@@ -9,11 +9,13 @@ import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import java.text.NumberFormat;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Set;
 import javax.swing.JTable;
 import javax.swing.KeyStroke;
@@ -98,7 +100,7 @@ public final class ResultsTable extends JTable {
         this.model = model;
         this.renderer = new Renderer(model);
         this.hostFit = new NameColumn(this, ResultsTableModel.HOST, () -> {
-            List<String> hosts = new java.util.ArrayList<>(model.getRowCount());
+            List<String> hosts = new ArrayList<>(model.getRowCount());
             for (int i = 0; i < model.getRowCount(); i++) {
                 hosts.add(model.rowAt(i).host());
             }
@@ -129,7 +131,7 @@ public final class ResultsTable extends JTable {
         getTableHeader().addPropertyChangeListener("font", e -> fitColumns());
         model.addTableModelListener(e -> {
             String domain = model.domain();
-            if (!java.util.Objects.equals(domain, fittedDomain)) {
+            if (!Objects.equals(domain, fittedDomain)) {
                 fittedDomain = domain;
                 hostFit.reset();
                 fitHost();

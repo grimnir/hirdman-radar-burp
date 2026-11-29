@@ -10,11 +10,12 @@ import javax.swing.JComponent;
 import javax.swing.JTable;
 import javax.swing.JViewport;
 import javax.swing.event.ChangeEvent;
+import javax.swing.event.ListSelectionEvent;
 import javax.swing.event.TableColumnModelEvent;
 import javax.swing.event.TableColumnModelListener;
-import javax.swing.event.ListSelectionEvent;
 import javax.swing.table.JTableHeader;
 import javax.swing.table.TableColumn;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Keeps one column as wide as its longest name, measured with the font and insets of the renderer that draws it, up to about
@@ -70,11 +71,7 @@ final class NameColumn {
         dragged = false;
     }
 
-    boolean dragged() {
-        return dragged;
-    }
-
-    private @org.jspecify.annotations.Nullable TableColumn column() {
+    private @Nullable TableColumn column() {
         int view = table.convertColumnIndexToView(modelColumn);
         return view < 0 ? null : table.getColumnModel().getColumn(view);
     }
