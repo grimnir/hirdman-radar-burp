@@ -72,6 +72,7 @@ import pro.hirdman.radar.menu.ParentDomains;
 import pro.hirdman.radar.model.HostNames;
 import pro.hirdman.radar.model.HostResult;
 import pro.hirdman.radar.model.ResultStore;
+import pro.hirdman.radar.model.Risk;
 
 /** The Hirdman Radar suite tab: domain field, Jobs strip, results table, server line and footer, in Burp's own theme. */
 public final class RadarTab extends JPanel {
@@ -166,6 +167,8 @@ public final class RadarTab extends JPanel {
     final JComboBox<ResultsFilter> filterBox = new JComboBox<>(ResultsFilter.values());
     final JLabel showLabel = new JLabel("Show");
     /** Checks again the hosts the "Checked more than 7 days ago" filter shows; visible only then. */
+    final JLabel searchLabel = new JLabel("Search");
+    final JTextField searchField = new JTextField(14);
     final JButton staleButton = new JButton("Check again");
     final ResultsTableModel model;
     final ResultsTable table;
@@ -459,10 +462,16 @@ public final class RadarTab extends JPanel {
         showLabel.setDisplayedMnemonic(KeyEvent.VK_S);
         header.add(showLabel);
         header.add(filterBox);
+        buildSearch();
+        header.add(searchLabel);
+        header.add(searchField);
         header.add(staleButton);
         header.add(export.button);
         cards.add(new JScrollPane(table), TABLE_CARD);
-        showAllButton.addActionListener(e -> filterBox.setSelectedItem(ResultsFilter.ALL));
+        showAllButton.addActionListener(e -> {
+            searchField.setText("");
+            filterBox.setSelectedItem(ResultsFilter.ALL);
+        });
         JPanel showAll = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
         showAll.add(showAllButton);
         emptyCard.add(emptyLabel, BorderLayout.NORTH);
@@ -583,6 +592,41 @@ public final class RadarTab extends JPanel {
                 }
             });
         });
+    }
+
+    /** The search words and the key that jumps to the field, on this tab only: no Burp hotkey. */
+    private void buildSearch() {
+        searchLabel.setLabelFor(searchField);
+        searchField.setToolTipText(searchTip());
+        searchField.putClientProperty("JTextField.placeholderText", "host or host:vpn stealer>0");
+        searchField.getDocument().addDocumentListener(new SimpleDocumentListener(this::search));
+        KeyStroke key = KeyStroke.getKeyStroke(KeyEvent.VK_F, shortcutMask());
+        getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(key, "radar.search");
+        getActionMap().put("radar.search", new AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                searchField.requestFocusInWindow();
+                searchField.selectAll();
+            }
+        });
+    }
+
+    static String searchTip() {
+        return "Part of a host name, or words that must all match: host:vpn stealer>0 work>=10 scope:in scope:out login:any "
+                + "status:failed type:remote breach>=2025. Compare with > >= < <= =. Stealer and work need a checked host; "
+                + "breach is the year of the latest breach. Case does not matter. Works together with Show. "
+                + KeyEvent.getModifiersExText(shortcutMask()) + "+F jumps here.";
+    }
+
+    /** Applies the text to the rows; a text that does not parse marks the field and narrows nothing. */
+    private void search() {
+        RowQuery q = RowQuery.parse(searchField.getText());
+        String error = q.error();
+        searchField.setToolTipText(error == null ? searchTip() : error + " " + searchTip());
+        searchField.putClientProperty("JComponent.outline", error == null ? null : "error");
+        searchField.setForeground(error == null ? null
+                : RiskColors.text(Risk.HIGH, RiskColors.dark(searchField.getBackground())));
+        model.setQuery(q);
     }
 
     private void showStale() {
@@ -1152,7 +1196,8 @@ public final class RadarTab extends JPanel {
         int total = model.getRowCount() > 0 || model.domain() == null ? 0 : store.domain(model.domain()).size();
         boolean working = queue.jobs().stream().anyMatch(j -> !j.state().finished());
         String text = loading && !anyStored && model.getRowCount() == 0 ? LOADING
-                : emptyText(model.domain(), model.filter(), model.getRowCount(), total, anyStored, working);
+                : emptyText(model.domain(), model.filter(), model.getRowCount(), total, anyStored, working,
+                        model.query().isEmpty() ? "" : searchField.getText());
         if (text != null) {
             emptyLabel.setText(text);
             showAllButton.setVisible(total > 0);
@@ -1163,11 +1208,19 @@ public final class RadarTab extends JPanel {
     /** Null while rows are shown; otherwise why there are none: the filter, a job on its way, or nothing done yet. */
     static @Nullable String emptyText(@Nullable String domain, ResultsFilter filter, int shown, int total, boolean anyStored,
             boolean working) {
+        return emptyText(domain, filter, shown, total, anyStored, working, "");
+    }
+
+    /** As above; {@code search} is the text of the search field when it narrows the rows, else empty. */
+    static @Nullable String emptyText(@Nullable String domain, ResultsFilter filter, int shown, int total, boolean anyStored,
+            boolean working, String search) {
         if (shown > 0) {
             return null;
         }
         if (total > 0) {
-            return "No hosts match \"" + filter + "\". " + StatusText.count(total, "host") + " in total.";
+            String what = search.isEmpty() ? "\"" + filter + "\""
+                    : filter == ResultsFilter.ALL ? "the search" : "\"" + filter + "\" and the search";
+            return "No hosts match " + what + ". " + StatusText.count(total, "host") + " in total.";
         }
         if (working) {
             return domain == null ? WORKING : "Results for " + domain + " appear here as hosts are checked.";

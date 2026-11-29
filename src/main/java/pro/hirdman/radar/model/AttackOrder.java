@@ -24,7 +24,10 @@ public final class AttackOrder {
     private AttackOrder() {
     }
 
-    /** Login page 3 (known product or single sign-on), 2 (HTTP auth) or 1 (password form); Infostealer 3; Work 2; Host logins 1; recent breach 1; top server priority 2. */
+    /**
+     * Login page 3 (known product or single sign-on), 2 (HTTP auth) or 1 (password form); Infostealer 3; Work 2; Host
+     * logins 1; a recent breach 1; the server's top priority 2.
+     */
     public static int points(HostResult r, boolean recentBreach) {
         int p = 0;
         LoginPage login = r.login();

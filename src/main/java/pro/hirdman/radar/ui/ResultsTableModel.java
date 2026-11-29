@@ -26,7 +26,7 @@ import pro.hirdman.radar.model.HostStatus;
 import pro.hirdman.radar.model.ResultStore;
 import pro.hirdman.radar.model.Risk;
 
-/** Rows of one domain, filtered, highest risk first. Reads the store only in {@link #refresh()}. */
+/** Rows of one domain, filtered and searched, in start here order. Reads the store only in {@link #refresh()}. */
 public final class ResultsTableModel extends AbstractTableModel {
 
     static final int HOST = 0;
@@ -86,6 +86,7 @@ public final class ResultsTableModel extends AbstractTableModel {
     private final Clock clock;
     private volatile @Nullable String domain;
     private ResultsFilter filter = ResultsFilter.ALL;
+    private RowQuery query = RowQuery.NONE;
     private List<Row> rows = List.of();
     private String summary = "";
     private String cardLine = "";
@@ -111,6 +112,7 @@ public final class ResultsTableModel extends AbstractTableModel {
     /** The rows of the last refresh before the filter, and the filter that was applied to them. */
     private List<Row> built = List.of();
     private @Nullable ResultsFilter filterShown;
+    private @Nullable RowQuery queryShown;
     /** Counts the answers swapped in. */
     private long scopeAnswers;
     /** The oldest epoch day whose breach gets the accent: the chosen breach period, 12 months without one. */
@@ -155,6 +157,16 @@ public final class ResultsTableModel extends AbstractTableModel {
         refresh();
     }
 
+    public RowQuery query() {
+        return query;
+    }
+
+    /** The search text, parsed; it narrows the rows together with the filter, and one that failed to parse narrows nothing. */
+    public void setQuery(RowQuery q) {
+        query = q;
+        refresh();
+    }
+
     /**
      * From now on Burp's scope is asked on {@code work}, never on the calling thread, once per domain and after each
      * {@link #forgetScope}. The answer reaches the model through {@code onEdt}; {@code shown} then redraws the table. A task
@@ -188,14 +200,16 @@ public final class ResultsTableModel extends AbstractTableModel {
         }
         cardLine = d == null ? "" : store.card(d).map(c -> c.line(d)).orElse("");
         // Rows that are all the same objects as before, under the same filter, give the same table.
-        if (filter == filterShown && sameRows(scoped, built)) {
+        if (filter == filterShown && query == queryShown && sameRows(scoped, built)) {
             return;
         }
         built = scoped;
         filterShown = filter;
+        queryShown = query;
+        RowQuery q = query;
         long breachCutoff = AttackOrder.cutoffDay(today, filter.months());
         List<Row> next = scoped.stream().filter(r -> filter.keeps(r.result(), r.inScope(), r.burpIssues(), r.traffic(),
-                r.breachDay(), breachCutoff, r.stale())).sorted(ORDER).toList();
+                r.breachDay(), breachCutoff, r.stale()) && q.matches(r.result(), r.inScope())).sorted(ORDER).toList();
         leaksOutOfScope = scoped.stream().filter(r -> !r.inScope() && r.result().hasLeaks()).count();
         summary = summary(all);
         rest = RestCheck.of(d, all, this::inScope);

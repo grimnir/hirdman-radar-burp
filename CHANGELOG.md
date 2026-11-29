@@ -27,6 +27,13 @@ All notable changes to this project are documented here. The format follows
   be seen at a glance. *Check again* appears beside it and sends those hosts
   again, with the same question as the other large checks (hosts left this
   hour) and the same refusal in a Private project.
+- A *Search* field above the results table (Ctrl+F, Cmd+F on macOS, on this
+  tab only) narrows the rows together with *Show*. Plain text matches part of
+  the host name. Words separated by spaces must all match: `host:vpn`,
+  `stealer>0`, `work>=10` (also `>`, `<`, `<=`, `=`), `scope:in`, `scope:out`,
+  `login:any`, `status:failed`, `type:remote`, `breach>=2025` (the year of the
+  latest breach). Case does not matter. A text that does not parse turns the
+  field red, says why in its tooltip and narrows nothing.
 - The Markdown summary names the dates of the checks it covers and how many
   hosts were last checked more than 7 days ago.
 - *Show saved scan (free)* next to *Find and check* shows the server's last

@@ -1716,4 +1716,98 @@ class RadarTabTest {
         assertTrue(queue.jobs().isEmpty());
         assertEquals(0, radar.metaCalls.get());
     }
+
+    List<String> shownHosts() {
+        List<String> out = new ArrayList<>();
+        for (int i = 0; i < tab().table.getRowCount(); i++) {
+            out.add((String) tab().table.getValueAt(i, ResultsTableModel.HOST));
+        }
+        return out;
+    }
+
+    @Test
+    void theSearchFieldNarrowsTheRowsAsTheUserTypes() {
+        checked("vpn.example.com", "high");
+        checked("mail.example.com", null);
+        tab().flush();
+        assertEquals(2, tab().table.getRowCount());
+        tab().searchField.setText("vpn");
+        assertEquals(List.of("vpn.example.com"), shownHosts());
+        tab().searchField.setText("stealer>5 host:mail");
+        assertEquals(0, tab().table.getRowCount());
+        tab().searchField.setText("");
+        assertEquals(2, tab().table.getRowCount());
+    }
+
+    @Test
+    void aSearchThatDoesNotParseMarksTheFieldAndFiltersNothing() {
+        checked("vpn.example.com", "high");
+        checked("mail.example.com", null);
+        tab().flush();
+        java.awt.Color normal = tab().searchField.getForeground();
+        String tip = tab().searchField.getToolTipText();
+        tab().searchField.setText("vpn nonsense:1");
+        assertEquals(2, tab().table.getRowCount());
+        assertEquals("Unknown search term \"nonsense:1\". " + tip, tab().searchField.getToolTipText());
+        assertTrue(!normal.equals(tab().searchField.getForeground()));
+        assertEquals("error", tab().searchField.getClientProperty("JComponent.outline"));
+        tab().searchField.setText("vpn");
+        assertEquals(1, tab().table.getRowCount());
+        assertEquals(normal, tab().searchField.getForeground());
+        assertEquals(tip, tab().searchField.getToolTipText());
+        assertEquals(null, tab().searchField.getClientProperty("JComponent.outline"));
+    }
+
+    @Test
+    void theSearchAppliesTogetherWithTheFilterAndShowAllClearsBoth() {
+        checked("vpn.example.com", "high");
+        checked("vpn-old.example.com", null);
+        checked("mail.example.com", "high");
+        tab().flush();
+        tab().filterBox.setSelectedItem(ResultsFilter.WITH_LEAKS);
+        tab().searchField.setText("vpn");
+        assertEquals(List.of("vpn.example.com"), shownHosts());
+        tab().searchField.setText("mail vpn");
+        assertEquals(0, tab().table.getRowCount());
+        assertEquals("No hosts match \"With leaks\" and the search. 3 hosts in total.", tab().emptyLabel.getText());
+        tab().showAllButton.doClick(0);
+        assertEquals("", tab().searchField.getText());
+        assertEquals(ResultsFilter.ALL, tab().filterBox.getSelectedItem());
+        assertEquals(3, tab().table.getRowCount());
+    }
+
+    @Test
+    void emptyTextNamesTheSearch() {
+        assertEquals("No hosts match the search. 9 hosts in total.",
+                RadarTab.emptyText("example.com", ResultsFilter.ALL, 0, 9, true, true, "vpn"));
+        assertEquals("No hosts match \"Check failed\" and the search. 1 host in total.",
+                RadarTab.emptyText("example.com", ResultsFilter.FAILED, 0, 1, true, true, "vpn"));
+        assertEquals("No hosts match \"Check failed\". 9 hosts in total.",
+                RadarTab.emptyText("example.com", ResultsFilter.FAILED, 0, 9, true, true, ""));
+    }
+
+    @Test
+    void controlFJumpsToTheSearchFieldOnTheRadarTabOnly() {
+        javax.swing.KeyStroke key = javax.swing.KeyStroke.getKeyStroke(KeyEvent.VK_F, RadarTab.shortcutMask());
+        Object name = tab().getInputMap(javax.swing.JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).get(key);
+        assertTrue(name != null, "no Ctrl+F binding on the tab");
+        // The table, the domain field and the Burp window are not touched.
+        assertEquals(null, tab().table.getInputMap(javax.swing.JComponent.WHEN_FOCUSED).get(key));
+        assertEquals(null, tab().getInputMap(javax.swing.JComponent.WHEN_IN_FOCUSED_WINDOW).get(key));
+        assertEquals(null, tab().getInputMap(javax.swing.JComponent.WHEN_FOCUSED).get(key));
+        tab().searchField.setText("vpn");
+        tab().searchField.select(0, 0);
+        tab().getActionMap().get(name).actionPerformed(new java.awt.event.ActionEvent(tab(), 0, ""));
+        assertEquals("vpn", tab().searchField.getSelectedText());
+    }
+
+    @Test
+    void theSearchFieldHasALabelAndAGrammarTip() {
+        assertSame(tab().searchField, tab().searchLabel.getLabelFor());
+        String tip = tab().searchField.getToolTipText();
+        for (String part : new String[] {"host:", "stealer>0", "work>=10", "scope:in", "scope:out", "login:any", "status:failed",
+                "type:remote", "breach>=2025"}) {
+            assertTrue(tip.contains(part), part);
+        }
+    }
 }
