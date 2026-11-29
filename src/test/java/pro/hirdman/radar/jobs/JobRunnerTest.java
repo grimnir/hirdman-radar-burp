@@ -1067,6 +1067,7 @@ class JobRunnerTest {
         assertEquals(JobState.DONE, j.state());
         assertEquals(StatusText.nothingNew("example.com"), j.status());
         assertTrue(events.contains("Hirdman Radar: " + StatusText.nothingNew("example.com")), events.toString());
+        assertEquals(1, store.history("example.com").entries().size(), "a finished domain check still moves the history");
     }
 
     @Test
@@ -1166,7 +1167,7 @@ class JobRunnerTest {
     }
 
     @Test
-    void otherServiceWarningsChangeNothing() {
+    void otherServiceWarningsOnlyCountAsSilentSources() {
         radar.polls.add(page(3, true, rootCheck("example.com"),
                 ev("service_warning", "{\"service\":\"crtsh\",\"message\":\"crt.sh did not answer\"}"), done(1, 0)));
         Job j = domainJob();

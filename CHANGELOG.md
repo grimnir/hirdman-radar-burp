@@ -178,8 +178,8 @@ All notable changes to this project are documented here. The format follows
   Nothing is sent to any host. It works in Professional and Community.
 - The project keeps the totals of each domain after every finished domain check,
   the last 20: hosts checked, hosts with leaks, hosts at High risk and the sums of
-  Infostealer, Work, Host logins and DB records (the DB records of a whole-domain
-  row are left out of the sum). A check that adds nothing new only moves the
+  Infostealer, Work, Host logins and DB records (the DB records of the domain's
+  whole-domain row when it was checked, else the sum over the hosts). A check that adds nothing new only moves the
   date of the last entry. The text above the table and the Markdown summary
   show a trend such as "Infostealer 4 → 9 → 12". Projects saved
   before have no history and load as before. Numbers and dates only.
@@ -192,7 +192,8 @@ All notable changes to this project are documented here. The format follows
   dates, the login page seen in traffic, the check date in UTC (marked when the
   server gave a saved result), the line "Counts only, records not verified" and
   the link to the latest scan of the domain. Text from the server is escaped so
-  it cannot make links or tags in a report tool. The triage note and status are
+  it makes no tags, links, emphasis or table breaks in a report tool, and bare
+  web addresses and e-mail addresses are broken so they do not turn into links. The triage note and status are
   never part of the block.
 - *Export > Targets...* writes `hosts.txt`, `urls.txt` (`https://host/`) and
   `login-pages.txt` (`https://host` and the path of the login page seen) from the
@@ -214,10 +215,11 @@ All notable changes to this project are documented here. The format follows
   without pop-ups: "N with login pages: show" (the *Login page + leaks* filter),
   "N not checked: check the N most important" (only when all of them fit what is
   left this hour, with the same question as *Check the most important* for more
-  than 50 hosts) and "N sources didn't answer: find again" (the same check as
-  *Fresh check*, counted from the sources the server said did not answer). A link
-  sends nothing that its button elsewhere would not, and a Private project still
-  blocks sending.
+  than 50 hosts) and "N sources didn't answer: find again with Rescan" (counted from the
+  sources the server said did not answer; it shows the domain and ticks *Rescan*,
+  and sends nothing: you start the search with the usual button). The check link
+  sends no more hosts than it showed, goes only once a job is queued, and a Private
+  project still blocks sending.
 
 ### Changed
 

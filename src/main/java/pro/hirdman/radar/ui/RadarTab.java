@@ -381,10 +381,18 @@ public final class RadarTab extends JPanel {
         buildDiagnostics(shortcuts.diagnose(), verifyTls);
 
         doneLine.onFresh = this::freshCheck;
-        doneLine.onRetry = this::freshCheck;
+        doneLine.onRetry = d -> {
+            showDomain(d);
+            if (!rescanBox.isSelected()) {
+                rescanBox.doClick(0);
+            }
+        };
         doneLine.allowed = this::importantCount;
         doneLine.onShowLogins = this::showLoginsWithLeaks;
-        doneLine.onCheckImportant = d -> checkMostImportant(RestCheck.ordered(store.domain(d), model::inScope), doneLine.actions);
+        doneLine.onCheckImportant = (d, n) -> {
+            List<String> ordered = RestCheck.ordered(store.domain(d), model::inScope);
+            checkMostImportant(ordered.subList(0, Math.min(n, ordered.size())), doneLine.actions, doneLine::importantQueued);
+        };
         // Only a change to the shown domain, a new or gone domain, or one the list lacks redraws the table.
         store.addDomainListener(domains -> {
             if (touchesShownRows(domains)) {
@@ -609,6 +617,11 @@ public final class RadarTab extends JPanel {
      * background; {@code busy} is off while it asks.
      */
     private void checkMostImportant(List<String> ordered, JComponent busy) {
+        checkMostImportant(ordered, busy, () -> { });
+    }
+
+    /** As above; {@code queued} runs when a job was queued, not when the send was refused. */
+    private void checkMostImportant(List<String> ordered, JComponent busy, Runnable queued) {
         if (ordered.isEmpty() || sayIfPrivate()) {
             return;
         }
@@ -623,6 +636,7 @@ public final class RadarTab extends JPanel {
                     message.accept(RestCheck.NONE_LEFT);
                 } else if (confirm.allows(n)) {
                     queue.submit(JobKind.CHECK_HOSTS, null, ordered.subList(0, n), false);
+                    queued.run();
                 }
             });
         });

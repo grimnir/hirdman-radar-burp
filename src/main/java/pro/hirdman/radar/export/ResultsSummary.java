@@ -73,7 +73,7 @@ public final class ResultsSummary {
                 : " " + StatusText.count(stale, "host") + (stale == 1 ? " was" : " were") + " last checked more than 7 days ago.");
     }
 
-    /** Host names are checked names and the cells are numbers and dates, so nothing needs Markdown escaping. */
+    /** Host names are checked names and the cells are numbers and dates; source names from the server are escaped. */
     public static String markdown(String domain, List<HostResult> rows, @Nullable String site, Instant now) {
         return markdown(domain, rows, site, now, DomainHistory.EMPTY);
     }

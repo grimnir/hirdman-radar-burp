@@ -45,15 +45,16 @@ public record DomainHistory(List<Entry> entries) {
     }
 
     /**
-     * The totals of the checked rows. The DB records of a whole-domain row (the root of a domain scan) already count every
-     * subdomain, so they are left out of the sum.
+     * The totals of the checked rows. The DB records are those of a checked whole-domain row (the root of a domain scan), which
+     * already count every subdomain; without one, the sum over the hosts.
      */
     public static Entry entryOf(List<HostResult> rows, Instant at) {
         List<HostResult> checked = rows.stream().filter(HostResult::checked).toList();
         return new Entry(at, checked.size(), (int) checked.stream().filter(HostResult::hasLeaks).count(),
                 (int) checked.stream().filter(r -> r.risk() == Risk.HIGH).count(), sum(checked, HostResult::stealer),
                 sum(checked, HostResult::work), sum(checked, HostResult::personal),
-                checked.stream().filter(r -> !r.wholeDomain()).mapToLong(HostResult::dbRecords).sum());
+                checked.stream().filter(HostResult::wholeDomain).mapToLong(HostResult::dbRecords).max()
+                        .orElseGet(() -> sum(checked, HostResult::dbRecords)));
     }
 
     private static long sum(List<HostResult> rows, ToLongFunction<HostResult> f) {

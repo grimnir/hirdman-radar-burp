@@ -128,7 +128,7 @@ class DoneLineTest {
 
     void wire() {
         line.onShowLogins = d -> acted.add("login " + d);
-        line.onCheckImportant = d -> acted.add("important " + d);
+        line.onCheckImportant = (d, n) -> acted.add("important " + d + " " + n);
         line.onRetry = d -> acted.add("retry " + d);
     }
 
@@ -143,13 +143,13 @@ class DoneLineTest {
         TestJobs.silent(job, 1);
         line.show(List.of(job), d -> rows);
         assertEquals(List.of("2 with login pages: show", "3 not checked: check the 3 most important",
-                "1 source didn't answer: find again"), links());
+                "1 source didn't answer: find again with Rescan"), links());
         for (java.awt.Component c : line.actions.getComponents()) {
             if (c instanceof JButton b) {
                 b.doClick(0);
             }
         }
-        assertEquals(List.of("login example.com", "important example.com", "retry example.com"), acted);
+        assertEquals(List.of("login example.com", "important example.com 3", "retry example.com"), acted);
     }
 
     @Test
@@ -185,10 +185,32 @@ class DoneLineTest {
         Job one = done("Done");
         TestJobs.silent(one, 2);
         line.show(List.of(one), d -> List.of(row("a.example.com", HostStatus.CHECKED, true, true), row("d.example.com", HostStatus.FOUND, false, false)));
-        assertEquals(List.of("1 with a login page: show", "1 not checked: check the most important", "2 sources didn't answer: find again"),
+        assertEquals(List.of("1 with a login page: show", "1 not checked: check the most important", "2 sources didn't answer: find again with Rescan"),
                 links());
         line.show(List.of(one, done("Done")), d -> List.of(row("a.example.com", HostStatus.CLEAN, false, false)));
         assertEquals(List.of(), links());
+    }
+
+    @Test
+    void theSendingLinkGoesOnlyWhenTheTabSaysItQueuedAJob() {
+        wire();
+        line.allowed = n -> n;
+        line.show(List.of(done("Done")), d -> List.of(row("d.example.com", HostStatus.FOUND, false, false)));
+        assertEquals(1, links().size());
+        ((JButton) line.actions.getComponent(0)).doClick(0);
+        assertEquals(1, links().size(), "a refused send leaves the link");
+        line.importantQueued();
+        assertEquals(List.of(), links());
+    }
+
+    @Test
+    void theFindAgainLinkStaysAfterAClick() {
+        wire();
+        Job job = done("Done");
+        TestJobs.silent(job, 1);
+        line.show(List.of(job), d -> List.of());
+        ((JButton) line.actions.getComponent(0)).doClick(0);
+        assertEquals(1, links().size());
     }
 
     @Test

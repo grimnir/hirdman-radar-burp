@@ -1876,7 +1876,7 @@ class RadarTabTest {
         assertEquals(20, tab().doneLine.allowed.applyAsInt(20));
         assertEquals(40, tab().doneLine.allowed.applyAsInt(60), "only 40 of 60 fit: the link is not offered");
         radar.answer.set(new Meta(1, "0.1.0", "anonymous", new Meta.Limits(50, 1.5, 300, 40), META.notes()));
-        tab().doneLine.onCheckImportant.accept("example.com");
+        tab().doneLine.onCheckImportant.accept("example.com", 20);
         drainEdt();
         Job j = queue.jobs().get(0);
         assertEquals(JobKind.CHECK_HOSTS, j.kind());
@@ -1895,7 +1895,7 @@ class RadarTabTest {
             asked.add(q);
             return false;
         };
-        tab().doneLine.onCheckImportant.accept("example.com");
+        tab().doneLine.onCheckImportant.accept("example.com", 60);
         drainEdt();
         assertEquals(1, asked.size(), "more than 50 hosts wait for the question");
         assertTrue(queue.jobs().isEmpty());
@@ -1903,18 +1903,31 @@ class RadarTabTest {
         options.set(new Options(d.serverUrl(), true, true, Risk.LOW, true, false, true, 5, false, true));
         List<String> said = new ArrayList<>();
         tab().message = said::add;
-        tab().doneLine.onCheckImportant.accept("example.com");
+        tab().doneLine.onCheckImportant.accept("example.com", 60);
         drainEdt();
         assertEquals(List.of(ServerLine.OFF_FOR_PROJECT.text()), said);
         assertEquals(1, asked.size());
     }
 
     @Test
-    void theDoneLineFindsAgainThroughTheFreshCheck() {
+    void theDoneLineFindAgainQueuesNothingAndTicksRescan() {
+        checked("a.example.com", "high");
+        assertFalse(tab().rescanBox.isSelected());
         tab().doneLine.onRetry.accept("example.com");
-        Job j = queue.jobs().get(0);
-        assertEquals(JobKind.FIND_AND_CHECK, j.kind());
-        assertFalse(j.rescan());
+        assertTrue(queue.jobs().isEmpty());
+        assertTrue(tab().rescanBox.isSelected());
+        assertEquals("example.com", tab().model.domain());
+    }
+
+    @Test
+    void theDoneLineSendsNoMoreThanTheHostsItOffered() throws Exception {
+        restWithPriorities(20);
+        tab().flush();
+        knownLimits(40);
+        radar.answer.set(new Meta(1, "0.1.0", "anonymous", new Meta.Limits(50, 1.5, 300, 40), META.notes()));
+        tab().doneLine.onCheckImportant.accept("example.com", 5);
+        drainEdt();
+        assertEquals(5, queue.jobs().get(0).hosts().size());
     }
 
     @Test

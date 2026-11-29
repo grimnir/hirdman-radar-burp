@@ -84,7 +84,7 @@ final class FormatSample {
     static final DomainHistory HISTORY = DomainHistory.EMPTY
             .with(new DomainHistory.Entry(Instant.parse("2026-08-04T09:00:00Z"), 4, 1, 0, 4, 0, 1, 20))
             .with(new DomainHistory.Entry(Instant.parse("2026-09-15T09:00:00Z"), 5, 2, 1, 9, 2, 1, 30))
-            .with(new DomainHistory.Entry(CHECKED, 5, 3, 2, 12, 3, 5, 49));
+            .with(new DomainHistory.Entry(CHECKED, 5, 3, 2, 12, 3, 5, 11850));
 
     static String project() {
         return ResultsJson.write(rows(), CARD, HISTORY) + "\n";

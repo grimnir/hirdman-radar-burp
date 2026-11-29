@@ -544,6 +544,8 @@ public final class JobRunner {
             String status = StatusText.nothingNew(domain);
             c.job.update(JobState.DONE, status);
             event(c, "Hirdman Radar: " + status);
+            // A finished domain check, so the history date moves though nothing was sent.
+            store.recordCheck(domain, Instant.now());
             return true;
         }
         sendHosts(c, send);

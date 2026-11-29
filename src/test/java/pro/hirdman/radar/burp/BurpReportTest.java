@@ -45,6 +45,14 @@ class BurpReportTest {
     }
 
     @Test
+    void anHttpIssueAndALookAlikeHostAreLeftOut() throws Exception {
+        inBurp.add(issue("Hirdman Radar: Credentials for host found in breaches", "http://vpn.example.com/"));
+        inBurp.add(issue("Hirdman Radar: Credentials for host found in breaches", "https://vpn.example.com.evil.org/"));
+        assertEquals(0, report.write(List.of("vpn.example.com"), Path.of("/opt/burp/r.html")));
+        assertEquals(List.of(), written);
+    }
+
+    @Test
     void withoutIssuesNothingIsWritten() throws Exception {
         inBurp.add(issue("Cross-site scripting", "https://vpn.example.com/"));
         assertEquals(0, report.write(List.of("vpn.example.com"), Path.of("/opt/burp/r.html")));

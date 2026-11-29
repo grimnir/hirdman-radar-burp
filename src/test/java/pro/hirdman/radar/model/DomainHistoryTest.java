@@ -33,11 +33,14 @@ class DomainHistoryTest {
     }
 
     @Test
-    void theRootsWholeDomainRecordsAreNotAddedToTheHosts() {
+    void aCheckedWholeDomainRowGivesTheDomainsRealDbTotal() {
         HostResult root = new HostResult("example.com", "example.com", HostStatus.CHECKED, 0, 0, 0, 11850, List.of(), T,
                 List.of(), null, false, null, true);
         Entry e = DomainHistory.entryOf(List.of(root, row("a.example.com", 1, 0, 0, 7, null)), T);
-        assertEquals(7, e.dbRecords());
+        assertEquals(11850, e.dbRecords());
+        HostResult notChecked = new HostResult("example.com", "example.com", HostStatus.NOT_CHECKED, 0, 0, 0, 0, List.of(), T,
+                List.of(), null, false, null, true);
+        assertEquals(7, DomainHistory.entryOf(List.of(notChecked, row("a.example.com", 1, 0, 0, 7, null)), T).dbRecords());
     }
 
     @Test

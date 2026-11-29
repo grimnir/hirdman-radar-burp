@@ -8,6 +8,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.IntUnaryOperator;
@@ -42,8 +43,9 @@ final class DoneLine {
     /** Show the domain's hosts with a login page and leaks. */
     Consumer<String> onShowLogins = d -> { };
     /** Check the domain's hosts not checked yet, the most important first, as the Rest panel's button does. */
-    Consumer<String> onCheckImportant = d -> { };
-    /** Find the domain's subdomains again and check what is new or failed, as Fresh check does. */
+    BiConsumer<String, Integer> onCheckImportant = (d, n) -> { };
+    private @Nullable Link importantLink;
+    /** Show the domain and tick Rescan; sends nothing. */
     Consumer<String> onRetry = d -> { };
     /** How many of this many hosts one check may send now; 0 while the limits are not known. */
     IntUnaryOperator allowed = n -> 0;
@@ -106,24 +108,25 @@ final class DoneLine {
     /** The links the finished check calls for, replacing the earlier ones. */
     private void offer(@Nullable String domain, List<HostResult> rows, int silent) {
         actions.removeAll();
+        importantLink = null;
         if (domain != null) {
             long logins = rows.stream().filter(r -> r.hasLeaks() && r.login() != null).count();
             int notChecked = (int) rows.stream().filter(r -> r.status() == HostStatus.FOUND).count();
             if (logins > 0) {
                 link(logins + (logins == 1 ? " with a login page" : " with login pages") + ": show", () -> onShowLogins.accept(domain),
-                        "Shows the hosts of " + domain + " with leaks and a login page seen in traffic.", false);
+                        "Shows the hosts of " + domain + " with leaks and a login page seen in traffic.");
             }
             // Only when every one of them fits what is left this hour; the Rest panel offers the rest.
             if (notChecked > 0 && allowed.applyAsInt(notChecked) >= notChecked) {
-                link(notChecked + " not checked: " + RestCheck.importantText(notChecked).toLowerCase(Locale.ROOT),
-                        () -> onCheckImportant.accept(domain),
-                        "Sends the host names to the radar server, with the usual question when there are many.", true);
+                importantLink = link(notChecked + " not checked: " + RestCheck.importantText(notChecked).toLowerCase(Locale.ROOT),
+                        () -> onCheckImportant.accept(domain, notChecked),
+                        "Sends the host names to the radar server, with the usual question when there are many.");
             }
             if (silent > 0) {
-                link(silent + (silent == 1 ? " source didn't answer" : " sources didn't answer") + ": find again",
+                link(silent + (silent == 1 ? " source didn't answer" : " sources didn't answer") + ": find again with Rescan",
                         () -> onRetry.accept(domain),
-                        "Finds the subdomains of " + domain + " again and checks the new or failed ones. Sends the domain name to the radar"
-                                + " server.", true);
+                        "Shows " + domain + " and ticks Rescan. The saved list of subdomains is reused; Rescan asks the sources again."
+                                + " Nothing is sent until you start the search.");
             }
         }
         actions.setVisible(actions.getComponentCount() > 0);
@@ -131,20 +134,24 @@ final class DoneLine {
         actions.repaint();
     }
 
-    /** {@code once}: the link goes after one click, so a second click cannot send the same hosts again. */
-    private void link(String text, Runnable run, String tip, boolean once) {
+    private Link link(String text, Runnable run, String tip) {
         Link l = new Link(text);
         l.setToolTipText(tip);
-        l.addActionListener(e -> {
-            if (once) {
-                actions.remove(l);
-                actions.setVisible(actions.getComponentCount() > 0);
-                actions.revalidate();
-                actions.repaint();
-            }
-            run.run();
-        });
+        l.addActionListener(e -> run.run());
         actions.add(l);
+        return l;
+    }
+
+    /** A job for the hosts offered is queued: the link has done its work. */
+    void importantQueued() {
+        Link l = importantLink;
+        if (l != null) {
+            actions.remove(l);
+            importantLink = null;
+            actions.setVisible(actions.getComponentCount() > 0);
+            actions.revalidate();
+            actions.repaint();
+        }
     }
 
     static String text(@Nullable String domain, long withLeaks, long hosts) {

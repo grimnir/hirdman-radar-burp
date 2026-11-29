@@ -75,7 +75,16 @@ class ResultsSummaryTest {
         HostResult odd = new HostResult("a.example.com", "example.com", HostStatus.CHECKED, 1, 0, 0, 0, List.of(f("low")), NOW,
                 List.of(new BreachSource("<b>X</b> [l](http://evil.example.net)", null, 1)));
         String md = ResultsSummary.markdown("example.com", List.of(odd), null, NOW);
-        assertTrue(md.contains("Top sources: \\<b\\>X\\</b\\> \\[l\\]\\(http://evil.example.net\\): 1 host, 1 record."), md);
+        assertTrue(md.contains("Top sources: \\<b\\>X\\</b\\> \\[l\\]\\(http:\\/\\/evil.example.net\\): 1 host, 1 record."), md);
+    }
+
+    @Test
+    void bareUrlsAndAddressesInServerTextAreDefusedAgainstAutolinks() {
+        String e = Markdown.escape("see http://evil.example.net/x and WWW.evil.example.net or a@evil.example.net");
+        assertFalse(e.contains("http://"), e);
+        assertFalse(e.toLowerCase(java.util.Locale.ROOT).contains("www."), e);
+        assertFalse(e.contains("a@"), e);
+        assertEquals("plain text 12", Markdown.escape("plain text 12"));
     }
 
     @Test
