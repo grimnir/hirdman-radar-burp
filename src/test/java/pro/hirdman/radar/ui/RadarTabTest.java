@@ -97,6 +97,7 @@ class RadarTabTest {
         default -> pro.hirdman.radar.burp.Fakes.DEFAULT;
     }));
     final Map<String, Boolean> prefs = new HashMap<>();
+    final Map<String, Integer> intPrefs = new HashMap<>();
     final List<String> scopeHosts = new ArrayList<>();
 
     final MontoyaApi api = fake(MontoyaApi.class, Map.of(
@@ -105,6 +106,11 @@ class RadarTabTest {
                 case "getBoolean" -> prefs.get((String) a[0]);
                 case "setBoolean" -> {
                     prefs.put((String) a[0], (Boolean) a[1]);
+                    yield null;
+                }
+                case "getInteger" -> intPrefs.get((String) a[0]);
+                case "setInteger" -> {
+                    intPrefs.put((String) a[0], (Integer) a[1]);
                     yield null;
                 }
                 default -> pro.hirdman.radar.burp.Fakes.DEFAULT;
@@ -238,6 +244,109 @@ class RadarTabTest {
         store.apply("other.org", new Check(false, "y.other.org", 0, 0, 0, 0, 1, true,
                 List.of(new Finding("k", "high", "tentative", "Leak", "", "", ""))), Instant.EPOCH);
         tab().flush();
+    }
+
+    /** A login page viewer that notes what it is asked. */
+    static final class SpyLogin implements LoginView {
+        final List<String> shown = new ArrayList<>();
+        int closed;
+        final javax.swing.JLabel label = new javax.swing.JLabel("login");
+
+        @Override
+        public Component component() {
+            return label;
+        }
+
+        @Override
+        public void show(HostResult row, java.util.concurrent.Executor background) {
+            shown.add(row == null ? "none" : row.host());
+        }
+
+        @Override
+        public void close() {
+            closed++;
+        }
+    }
+
+    RadarTab tabWith(LoginView view) {
+        tab = new RadarTab(api, store, queue, gate, this::currentOptions, projectSwitch, () -> radar, rows -> 0, hosts -> "",
+                rows -> "", rows -> "", this::walk, () -> true, () -> suiteFrame, Shortcuts.NONE, Runnable::run, view);
+        return tab;
+    }
+
+    @Test
+    void theDetailsFollowTheSelectedHost() {
+        checked("a.example.com", "high");
+        checked("b.example.com", null);
+        tab().flush();
+        assertEquals(DetailsPane.NONE, tab().details.text.getText());
+        tab().table.selectHosts(Set.of("a.example.com"));
+        assertTrue(tab().details.text.getText().startsWith("a.example.com: High risk.\n"), tab().details.text.getText());
+        assertTrue(tab().details.text.getText().contains("Triage: New"));
+        tab().table.selectAll();
+        assertEquals("2 hosts selected. Select one host to see its details.", tab().details.text.getText());
+        tab().table.clearSelection();
+        assertEquals(DetailsPane.NONE, tab().details.text.getText());
+        assertEquals(List.of("Details", "Login page"), List.of(tab().details.tabs.getTitleAt(0), tab().details.tabs.getTitleAt(1)));
+    }
+
+    @Test
+    void aNoteTypedForTheSelectedHostShowsInItsDetails() {
+        checked("a.example.com", "high");
+        tab().flush();
+        tab().table.selectHosts(Set.of("a.example.com"));
+        store.triage(List.of("a.example.com"), t -> new pro.hirdman.radar.model.Triage(
+                pro.hirdman.radar.model.Triage.Status.REPORTED, "Sent on Monday."));
+        tab().flush();
+        assertTrue(tab().details.text.getText().contains("Triage: Reported\nNote: Sent on Monday."), tab().details.text.getText());
+    }
+
+    @Test
+    void enterInTheTableMovesTheKeyboardToTheDetails() {
+        checked("a.example.com", "high");
+        tab().flush();
+        assertEquals("radar.details", tab().table.getInputMap(javax.swing.JComponent.WHEN_FOCUSED)
+                .get(javax.swing.KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0)));
+        tab().table.getActionMap().get("radar.details").actionPerformed(new java.awt.event.ActionEvent(tab().table, 0, ""));
+        assertEquals(1, tab().details.focusRequests);
+    }
+
+    @Test
+    void theDividerHasItsOwnPreferenceKeyAndTheOldOnesAreUntouched() {
+        tab().split.setSize(800, 601);
+        tab().split.doLayout();
+        tab().split.setDividerLocation(100);
+        Component divider = ((javax.swing.plaf.basic.BasicSplitPaneUI) tab().split.getUI()).getDivider();
+        divider.dispatchEvent(new java.awt.event.MouseEvent(divider, java.awt.event.MouseEvent.MOUSE_RELEASED, 0, 0, 1, 1, 1, false));
+        assertEquals(Set.of("hirdman.radar.detailsDivider"), intPrefs.keySet());
+        assertFalse(prefs.containsKey("hirdman.radar.detailsDivider"));
+    }
+
+    @Test
+    void theLoginPageIsLookedUpOnlyWhileItsTabIsOpenAndForOneHost() {
+        SpyLogin spy = new SpyLogin();
+        checked("a.example.com", "high");
+        checked("b.example.com", null);
+        tabWith(spy).flush();
+        assertEquals(spy.label, tab().details.tabs.getComponentAt(1));
+        tab().table.selectHosts(Set.of("a.example.com"));
+        assertEquals("none", spy.shown.get(spy.shown.size() - 1), "the Details tab is open: nothing is looked up");
+        tab().details.tabs.setSelectedIndex(1);
+        assertEquals("a.example.com", spy.shown.get(spy.shown.size() - 1));
+        tab().table.selectAll();
+        assertEquals("none", spy.shown.get(spy.shown.size() - 1), "two hosts: nothing to show");
+        tab().table.selectHosts(Set.of("b.example.com"));
+        assertEquals("b.example.com", spy.shown.get(spy.shown.size() - 1));
+        tab().details.tabs.setSelectedIndex(0);
+        assertEquals("none", spy.shown.get(spy.shown.size() - 1));
+    }
+
+    @Test
+    void closingTheTabClosesTheLoginViewer() {
+        SpyLogin spy = new SpyLogin();
+        tabWith(spy);
+        tab.close();
+        assertEquals(1, spy.closed);
     }
 
     @Test

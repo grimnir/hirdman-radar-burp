@@ -14,7 +14,7 @@ import org.jspecify.annotations.Nullable;
  * Server HTML for issue fields, cut down to bare formatting tags and plain https links to the radar server and the
  * reference sites; everything else is shown as text.
  */
-final class IssueHtml {
+public final class IssueHtml {
 
     static final int MAX_LENGTH = 10_000;
     /** Deeper tags are text: Swing's HTML views recurse per level and overflow the stack on deep nesting. */
@@ -95,6 +95,26 @@ final class IssueHtml {
                 }
             }
         }
+    }
+
+    private static final Pattern TAG = Pattern.compile("<[^>]*>");
+    private static final Pattern NUMERIC = Pattern.compile("&#([0-9]{1,7});");
+
+    /**
+     * The server's HTML as plain text for a text area: {@link #clean} first, then the tags that are left become line breaks
+     * and bullets or go, and the entities become characters. What was escaped stays as the text it was, so the result is
+     * never to be shown as HTML.
+     */
+    public static String plain(@Nullable String html) {
+        String s = clean(html)
+                .replace("<br>", "\n").replace("</p>", "\n\n").replace("<p>", "").replace("</li>", "\n").replace("<li>", "- ");
+        s = TAG.matcher(s).replaceAll("");
+        s = NUMERIC.matcher(s).replaceAll(m -> {
+            int c = Integer.parseInt(m.group(1));
+            return Matcher.quoteReplacement(Character.isValidCodePoint(c) ? new String(Character.toChars(c)) : "");
+        });
+        s = s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&nbsp;", " ").replace("&amp;", "&");
+        return s.replaceAll("\n{3,}", "\n\n").strip();
     }
 
     /** Plain text for HTML element content (never an attribute): markup characters escaped, entities included. */

@@ -222,6 +222,10 @@ public final class RadarTab extends JPanel {
     private final JMenuItem copyCsvItem = new JMenuItem("Copy as CSV");
     private final JMenuItem removeItem = new JMenuItem("Remove from results");
     private final TriageActions triage;
+    private final LoginView loginView;
+    /** The host table over the details panel. */
+    final DetailsSplit split;
+    final DetailsPane details;
     /** How often the estimate was computed; tests read it. */
     int estimates;
     /** The domain the estimate is for, and whether stored rows of it changed since; the store calls from any thread. */
@@ -251,7 +255,18 @@ public final class RadarTab extends JPanel {
             Function<Predicate<String>, List<String>> scopeHosts, BooleanSupplier verifyTls, Supplier<Component> dialogParent,
             Shortcuts shortcuts) {
         this(api, store, queue, gate, options, projectSwitch, radar, report, addToSiteMap, toOrganizer, toRepeater, scopeHosts, verifyTls,
-                dialogParent, shortcuts, TabTasks.threads());
+                dialogParent, shortcuts, TabTasks.threads(), LoginView.none());
+    }
+
+    /** As above, with the viewer of the login page Burp holds for the selected host; unload closes it. */
+    public RadarTab(MontoyaApi api, ResultStore store, JobQueue queue, MetaGate gate, Supplier<Options> options,
+            ProjectSwitch projectSwitch, Supplier<Radar> radar, @Nullable ToIntFunction<List<HostResult>> report,
+            Function<List<String>, String> addToSiteMap, Function<List<HostResult>, String> toOrganizer,
+            Function<List<HostResult>, String> toRepeater,
+            Function<Predicate<String>, List<String>> scopeHosts, BooleanSupplier verifyTls, Supplier<Component> dialogParent,
+            Shortcuts shortcuts, LoginView loginView) {
+        this(api, store, queue, gate, options, projectSwitch, radar, report, addToSiteMap, toOrganizer, toRepeater, scopeHosts, verifyTls,
+                dialogParent, shortcuts, TabTasks.threads(), loginView);
     }
 
     RadarTab(MontoyaApi api, ResultStore store, JobQueue queue, MetaGate gate, Supplier<Options> options,
@@ -261,7 +276,7 @@ public final class RadarTab extends JPanel {
             Function<Predicate<String>, List<String>> scopeHosts, BooleanSupplier verifyTls, Supplier<Component> dialogParent,
             Executor background) {
         this(api, store, queue, gate, options, projectSwitch, radar, report, addToSiteMap, toOrganizer, toRepeater, scopeHosts, verifyTls,
-                dialogParent, Shortcuts.NONE, TabTasks.on(background));
+                dialogParent, Shortcuts.NONE, TabTasks.on(background), LoginView.none());
     }
 
     RadarTab(MontoyaApi api, ResultStore store, JobQueue queue, MetaGate gate, Supplier<Options> options,
@@ -271,7 +286,18 @@ public final class RadarTab extends JPanel {
             Function<Predicate<String>, List<String>> scopeHosts, BooleanSupplier verifyTls, Supplier<Component> dialogParent,
             Shortcuts shortcuts, Executor background) {
         this(api, store, queue, gate, options, projectSwitch, radar, report, addToSiteMap, toOrganizer, toRepeater, scopeHosts, verifyTls,
-                dialogParent, shortcuts, TabTasks.on(background));
+                dialogParent, shortcuts, TabTasks.on(background), LoginView.none());
+    }
+
+    /** For tests: the viewer is given. */
+    RadarTab(MontoyaApi api, ResultStore store, JobQueue queue, MetaGate gate, Supplier<Options> options,
+            ProjectSwitch projectSwitch, Supplier<Radar> radar, @Nullable ToIntFunction<List<HostResult>> report,
+            Function<List<String>, String> addToSiteMap, Function<List<HostResult>, String> toOrganizer,
+            Function<List<HostResult>, String> toRepeater,
+            Function<Predicate<String>, List<String>> scopeHosts, BooleanSupplier verifyTls, Supplier<Component> dialogParent,
+            Shortcuts shortcuts, Executor background, LoginView loginView) {
+        this(api, store, queue, gate, options, projectSwitch, radar, report, addToSiteMap, toOrganizer, toRepeater, scopeHosts, verifyTls,
+                dialogParent, shortcuts, TabTasks.on(background), loginView);
     }
 
     private RadarTab(MontoyaApi api, ResultStore store, JobQueue queue, MetaGate gate, Supplier<Options> options,
@@ -279,8 +305,9 @@ public final class RadarTab extends JPanel {
             Function<List<String>, String> addToSiteMap, Function<List<HostResult>, String> toOrganizer,
             Function<List<HostResult>, String> toRepeater,
             Function<Predicate<String>, List<String>> scopeHosts, BooleanSupplier verifyTls, Supplier<Component> dialogParent,
-            Shortcuts shortcuts, TabTasks background) {
+            Shortcuts shortcuts, TabTasks background, LoginView loginView) {
         super(new BorderLayout(0, 6));
+        this.loginView = loginView;
         this.api = api;
         this.dialogParent = dialogParent;
         this.message = m -> JOptionPane.showMessageDialog(dialogParent.get(), m, "Hirdman Radar", JOptionPane.INFORMATION_MESSAGE);
@@ -335,6 +362,10 @@ public final class RadarTab extends JPanel {
         this.scopeCheck = new ScopeCheckButton(options, store, queue, walk, server::limitsNow, background, background::closed,
                 log, tell, ask);
 
+        this.details = new DetailsPane(loginView, table::requestFocusInWindow);
+        this.split = new DetailsSplit(cards, details.tabs, () -> api.persistence().preferences().getInteger(DetailsSplit.KEY),
+                v -> api.persistence().preferences().setInteger(DetailsSplit.KEY, v));
+        watchSelection();
         setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
         add(north(), BorderLayout.NORTH);
         add(results(), BorderLayout.CENTER);
@@ -500,7 +531,7 @@ public final class RadarTab extends JPanel {
         top.add(header, BorderLayout.NORTH);
         top.add(cardLabel, BorderLayout.SOUTH);
         p.add(top, BorderLayout.NORTH);
-        p.add(cards, BorderLayout.CENTER);
+        p.add(split, BorderLayout.CENTER);
         scopeHint.setVisible(false);
         restButton.addActionListener(e -> checkRest());
         importantButton.addActionListener(e -> model.rest().ifPresent(r -> checkMostImportant(r.hosts(), importantButton)));
@@ -1124,6 +1155,7 @@ public final class RadarTab extends JPanel {
     public boolean close(Duration wait) {
         timer.stop();
         scopeWatch.deregister();
+        loginView.close();
         return background.close(wait);
     }
 
@@ -1205,6 +1237,7 @@ public final class RadarTab extends JPanel {
         anyStored = !stored.isEmpty();
         refreshDomains(stored);
         table.refreshKeepingSelection();
+        showSelected();
         if (allDomains) {
             overview.refresh();
             summaryLabel.setText(overview.summary());
@@ -1273,6 +1306,25 @@ public final class RadarTab extends JPanel {
             projectBox.setToolTipText(tip);
             projectHelp.setToolTipText(tip);
         }
+    }
+
+    /** The details panel follows the selection; Enter in the table moves the keyboard to it. */
+    private void watchSelection() {
+        table.getSelectionModel().addListSelectionListener(e -> {
+            if (!e.getValueIsAdjusting()) {
+                showSelected();
+            }
+        });
+        details.tabs.addChangeListener(e -> showSelected());
+        bind("radar.details", details::focus, KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0));
+    }
+
+    /** The details of the one selected host, read from the store so a check or a note that just landed shows. */
+    private void showSelected() {
+        List<HostResult> rows = table.selected().stream().map(r -> store.host(r.host()).orElse(r)).toList();
+        details.show(rows);
+        // The login page is looked up only while its tab is open, and for one host.
+        loginView.show(details.loginTabShown() && rows.size() == 1 ? rows.get(0) : null, background);
     }
 
     /** Shows one domain's hosts, leaving the overview of all domains if it was open. */

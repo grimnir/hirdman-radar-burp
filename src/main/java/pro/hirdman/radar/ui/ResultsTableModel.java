@@ -493,7 +493,11 @@ public final class ResultsTableModel extends AbstractTableModel {
 
     /** The previous check's counts for the Change cell's tooltip; null when there is nothing to compare. */
     public @Nullable String previousText(int row) {
-        HostResult h = rows.get(row).result();
+        return previousText(rows.get(row).result());
+    }
+
+    /** The previous check's counts of a row, as the Change cell's tooltip words them; null when there is nothing to compare. */
+    static @Nullable String previousText(HostResult h) {
         HostResult.Previous p = h.previous();
         if (!h.checked() || p == null) {
             return null;
