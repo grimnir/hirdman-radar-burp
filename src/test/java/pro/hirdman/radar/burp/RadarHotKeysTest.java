@@ -141,59 +141,76 @@ class RadarHotKeysTest {
         assertEquals(RadarMenu.MAX_HOSTS, queue.jobs().get(0).hosts().size());
     }
 
-    private static Registration registration(boolean registered, List<String> gone, String name) {
+    private static Registration registration(List<String> gone, String name) {
         return fake(Registration.class, (m, a) -> {
             if (m.equals("deregister")) {
                 gone.add(name);
                 return Fakes.DEFAULT;
             }
-            return registered;
+            return false; // isRegistered is not trusted for hotkeys
         });
     }
 
-    private List<Registration> registerRefusing(String refused, boolean throwing, List<String> registered, List<String> gone,
+    /** A UI whose context-free call and context call throw as told; calls are noted as "free name" or "CONTEXT name". */
+    private List<Registration> register(boolean freeThrows, boolean contextThrows, List<String> calls, List<String> gone,
             List<String> logged) {
         UserInterface ui = fake(UserInterface.class, (m, a) -> {
-            HotKey hotKey = (HotKey) a[1];
-            boolean refuse = hotKey.name().equals(refused);
-            if (refuse && throwing) {
+            boolean free = a.length == 2;
+            HotKey hotKey = (HotKey) a[free ? 0 : 1];
+            calls.add((free ? "free " : a[0] + " ") + hotKey.name());
+            if (free ? freeThrows : contextThrows) {
                 throw new IllegalArgumentException("taken");
             }
-            String name = a[0] + " " + hotKey.name();
-            if (!refuse) {
-                registered.add(name);
-            }
-            return registration(!refuse, gone, name);
+            return registration(gone, calls.get(calls.size() - 1));
         });
         return keys.register(ui, (name, k) -> fake(HotKey.class, Map.of("name", name, "hotkey", k)), logged::add);
     }
 
     @Test
-    void aHotkeyBurpRefusesWithAnExceptionIsLoggedOnceAndTheOthersStillRegister() {
-        List<String> registered = new ArrayList<>();
+    void eachCommandIsRegisteredOnceWithoutAContext() {
+        List<String> calls = new ArrayList<>();
         List<String> gone = new ArrayList<>();
         List<String> logged = new ArrayList<>();
-        List<Registration> registrations = registerRefusing(RadarHotKeys.SHOW, true, registered, gone, logged);
-        assertEquals(10, registrations.size());
-        assertEquals(10, registered.size());
-        assertEquals(List.of("Hirdman Radar: Burp did not take the hotkey Ctrl+Alt+Shift+T of \"" + RadarHotKeys.SHOW
-                + "\"; it is still in the context menu and the command palette."), logged);
+        List<Registration> registrations = register(false, false, calls, gone, logged);
+        assertEquals(3, registrations.size());
+        assertEquals(List.of("free " + RadarHotKeys.CHECK, "free " + RadarHotKeys.SHOW, "free " + RadarHotKeys.FIND), calls);
+        assertEquals(List.of(), logged);
         registrations.forEach(Registration::deregister);
-        assertEquals(registered.size(), gone.size());
+        assertEquals(calls, gone);
     }
 
     @Test
-    void aHotkeyBurpAcceptsButDoesNotRegisterIsLoggedOnceToo() {
-        List<String> registered = new ArrayList<>();
+    void whenTheContextFreeCallThrowsTheMessageEditorIsUsedOncePerCommand() {
+        List<String> calls = new ArrayList<>();
         List<String> gone = new ArrayList<>();
         List<String> logged = new ArrayList<>();
-        List<Registration> registrations = registerRefusing(RadarHotKeys.FIND, false, registered, gone, logged);
-        assertEquals(10, registrations.size());
-        assertEquals(1, logged.size());
-        assertTrue(logged.get(0).contains(RadarHotKeys.KEYS.get(RadarHotKeys.FIND)), logged.get(0));
-        assertTrue(logged.get(0).contains("command palette"), logged.get(0));
+        List<Registration> registrations = register(true, false, calls, gone, logged);
+        assertEquals(3, registrations.size());
+        assertEquals(6, calls.size());
+        assertEquals(3, calls.stream().filter(c -> c.startsWith(HotKeyContext.HTTP_MESSAGE_EDITOR + " ")).count());
+        assertEquals(List.of(), logged);
         registrations.forEach(Registration::deregister);
-        assertEquals(registered.size(), gone.size());
+        assertEquals(3, gone.size());
+    }
+
+    @Test
+    void whenBothCallsThrowEachCommandIsLoggedOnceAndNothingIsThrown() {
+        List<String> calls = new ArrayList<>();
+        List<String> logged = new ArrayList<>();
+        List<Registration> registrations = register(true, true, calls, new ArrayList<>(), logged);
+        assertEquals(List.of(), registrations);
+        assertEquals(3, logged.size());
+        for (String command : List.of(RadarHotKeys.CHECK, RadarHotKeys.SHOW, RadarHotKeys.FIND)) {
+            assertEquals(1, logged.stream().filter(l -> l.contains("\"" + command + "\"")).count(), logged.toString());
+        }
+        assertTrue(logged.get(0).contains("it is still in the context menu and the command palette"), logged.get(0));
+    }
+
+    @Test
+    void anAnswerOfIsRegisteredFalseIsNotARefusal() {
+        List<String> logged = new ArrayList<>();
+        assertEquals(3, register(false, false, new ArrayList<>(), new ArrayList<>(), logged).size());
+        assertEquals(List.of(), logged);
     }
 
     @Test
@@ -202,31 +219,27 @@ class RadarHotKeysTest {
     }
 
     @Test
-    void theThreeCommandsAreRegisteredInEveryContextAndCanBeTakenBack() {
-        List<String> registered = new CopyOnWriteArrayList<>();
-        List<String> gone = new CopyOnWriteArrayList<>();
+    void theHandlersWorkAndUnloadTakesTheRegistrationsBack() {
         Map<String, HotKeyHandler> handlers = new java.util.concurrent.ConcurrentHashMap<>();
+        List<String> keysSeen = new ArrayList<>();
+        List<String> gone = new ArrayList<>();
         UserInterface ui = fake(UserInterface.class, (m, a) -> {
-            if (!m.equals("registerHotKeyHandler") || a.length != 3 || !(a[1] instanceof HotKey hotKey)) {
-                throw new AssertionError("only the non-deprecated overload: " + m);
+            if (!m.equals("registerHotKeyHandler") || a.length != 2 || !(a[0] instanceof HotKey hotKey)) {
+                throw new AssertionError("only the context-free overload: " + m);
             }
-            String name = ((HotKeyContext) a[0]) + " " + hotKey.name() + " " + hotKey.hotkey();
-            registered.add(name);
-            handlers.put(hotKey.name(), (HotKeyHandler) a[2]);
-            return registration(true, gone, name);
+            keysSeen.add(hotKey.hotkey());
+            handlers.put(hotKey.name(), (HotKeyHandler) a[1]);
+            return registration(gone, hotKey.name());
         });
         List<Registration> registrations = keys.register(ui, (name, k) -> fake(HotKey.class, Map.of("name", name, "hotkey", k)),
                 told::add);
-        assertEquals(15, registered.size());
-        for (HotKeyContext c : HotKeyContext.values()) {
-            assertTrue(registered.contains(c + " Hirdman Radar: Check selected hosts for leaks Ctrl+Alt+Shift+R"), registered.toString());
-            assertTrue(registered.contains(c + " Hirdman Radar: Show in Hirdman Radar tab Ctrl+Alt+Shift+T"), registered.toString());
-            assertTrue(registered.contains(c + " Hirdman Radar: Find and check domain of selected host Ctrl+Alt+Shift+Y"),
-                    registered.toString());
-        }
+        assertEquals(List.of("Ctrl+Alt+Shift+R", "Ctrl+Alt+Shift+T", "Ctrl+Alt+Shift+Y"), keysSeen);
         handlers.get(RadarHotKeys.CHECK).handle(event("a.example.com"));
         assertEquals(List.of("a.example.com"), queue.jobs().get(0).hosts());
+        handlers.get(RadarHotKeys.CHECK).handle(event());
+        handlers.get(RadarHotKeys.SHOW).handle(event());
+        assertEquals(1, queue.jobs().size());
         registrations.forEach(Registration::deregister);
-        assertEquals(registered, gone);
+        assertEquals(3, gone.size());
     }
 }

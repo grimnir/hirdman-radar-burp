@@ -89,9 +89,8 @@ All notable changes to this project are documented here. The format follows
   in-scope hosts...*, *Import JSON...*, *Settings...* and a *Private project*
   tick. The tick and the box at the bottom of the tab are the same switch:
   either one moves the other, and it is kept in the project as before.
-- Hotkeys on the requests selected in Proxy history, the site map, Organizer,
-  Intruder results or a message editor, also listed in Burp's command
-  palette (Ctrl+K): *Hirdman Radar: Check selected hosts for leaks*
+- Hotkeys that work where Burp offers them, at least in a message editor, and
+  that are always in Burp's command palette (Ctrl+K) and the context menu: *Hirdman Radar: Check selected hosts for leaks*
   (Ctrl+Alt+Shift+R), *Hirdman Radar: Show in Hirdman Radar tab*
   (Ctrl+Alt+Shift+T) and *Hirdman Radar: Find and check domain of selected
   host* (Ctrl+Alt+Shift+Y, the domain of the first selected host). They ask
@@ -398,7 +397,8 @@ All notable changes to this project are documented here. The format follows
 
 - The hotkey of *Find and check domain of selected host* is now
   Ctrl+Alt+Shift+Y: Ctrl+Alt+Shift+D is already assigned in Burp. A hotkey Burp
-  cannot register is logged once, not once per context.
+  cannot register is logged once. Each hotkey is registered once, as Burp keeps
+  one handler per combination.
 - Import JSON opens every finding of an export written by 0.1.0. That version
   wrote no finding kind, and the findings of a host were merged into one.
 - Cancelling a job while its server job is being created no longer leaves
