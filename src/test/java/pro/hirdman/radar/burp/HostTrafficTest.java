@@ -31,6 +31,8 @@ class HostTrafficTest {
     int changes;
     boolean throwOnChange;
     final Set<String> failing = new HashSet<>();
+    final List<String> lines = new ArrayList<>();
+    final List<String> failures = new ArrayList<>();
     final HostTraffic traffic = new HostTraffic((host, stop) -> {
         asked.add(host);
         if (failing.contains(host)) {
@@ -46,7 +48,7 @@ class HostTrafficTest {
         if (throwOnChange) {
             throw new IllegalStateException("redraw");
         }
-    }, nanos::get);
+    }, lines::add, (m, e) -> failures.add(m + ": " + e.getMessage()), nanos::get);
 
     void runAll() {
         while (!queued.isEmpty()) {
@@ -217,5 +219,15 @@ class HostTrafficTest {
         runAll();
         assertEquals(List.of("a.example.com", "b.example.com"), asked);
         assertEquals(Boolean.FALSE, traffic.traffic("b.example.com"));
+    }
+
+    @Test
+    void aRedrawThatThrowsIsLoggedOnceNotOnEveryLookup() {
+        throwOnChange = true;
+        traffic.lookUp(List.of("a.example.com", "b.example.com", "c.example.com"));
+        runAll();
+        assertEquals(3, changes);
+        assertEquals(List.of("Hirdman Radar: the Traffic column could not be redrawn: redraw"), failures);
+        assertEquals(List.of(), lines);
     }
 }

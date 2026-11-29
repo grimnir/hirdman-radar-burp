@@ -182,7 +182,7 @@ public final class HirdmanRadar implements BurpExtension {
         BurpFindings findings = pro ? new BurpFindings(api, store, burpThread, timer, marksChanged, log::logToError) : null;
         // A copy that backs off watches no traffic, so it flags none.
         HostTraffic hostTraffic = otherCopy == null ? new HostTraffic(api, h -> store.peek(h).isPresent(), burpThread, timer,
-                marksChanged) : null;
+                marksChanged, log::logToError, log::logToError) : null;
         Registration findingsHandler = findings == null ? null : api.scanner().registerAuditIssueHandler(findings::handle);
         if (hostTraffic != null) {
             // A host that leaks after its check gets its site map lookup too.

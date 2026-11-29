@@ -13,6 +13,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.function.BiConsumer;
 import java.util.function.BiPredicate;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 import java.util.function.Predicate;
 import org.jspecify.annotations.Nullable;
@@ -36,6 +37,7 @@ public final class HostTraffic {
     private final BiConsumer<Runnable, Duration> later;
     private final Runnable changed;
     private final LongSupplier nanoTime;
+    private final RepeatedFailure redrawFailure;
     /** Hosts with traffic, and hosts the site map had nothing for. Only hosts with a row get in, so both are bounded. */
     private final Set<String> yes = ConcurrentHashMap.newKeySet();
     private final Set<String> no = ConcurrentHashMap.newKeySet();
@@ -47,22 +49,26 @@ public final class HostTraffic {
 
     /** Lookups wait on the shared {@code timer}, which hands each one to {@code burpThread}. */
     public HostTraffic(MontoyaApi api, Predicate<String> hasRow, Executor burpThread, ScheduledExecutorService timer,
-            Runnable changed) {
+            Runnable changed, Consumer<String> lines, BiConsumer<String, Throwable> failures) {
         this((host, stop) -> inSiteMap(api.siteMap(), host, stop), hasRow,
-                (task, delay) -> SharedTimer.later(timer, () -> burpThread.execute(task), delay), changed, System::nanoTime);
+                (task, delay) -> SharedTimer.later(timer, () -> burpThread.execute(task), delay), changed, lines, failures,
+                System::nanoTime);
     }
 
     /**
      * {@code lookup} asks the site map whether the host has an item with a response, and stops early when told to, {@code hasRow} whether it has a row
-     * (lock-free), {@code later} runs a task on the Burp thread after a delay and {@code changed} hears a new flag.
+     * (lock-free), {@code later} runs a task on the Burp thread after a delay and {@code changed} hears a new flag. A
+     * {@code changed} that keeps failing goes to {@code failures} once, then to {@code lines} now and then.
      */
     HostTraffic(BiPredicate<String, BooleanSupplier> lookup, Predicate<String> hasRow, BiConsumer<Runnable, Duration> later, Runnable changed,
-            LongSupplier nanoTime) {
+            Consumer<String> lines, BiConsumer<String, Throwable> failures, LongSupplier nanoTime) {
         this.lookup = lookup;
         this.hasRow = hasRow;
         this.later = later;
         this.changed = changed;
         this.nanoTime = nanoTime;
+        this.redrawFailure = new RepeatedFailure("Hirdman Radar: the Traffic column could not be redrawn",
+                "Hirdman Radar: the Traffic column is redrawn again", lines, failures, nanoTime);
     }
 
     /** True when Burp has traffic for the host, false when the site map had none, null while it is not known. */
@@ -153,8 +159,10 @@ public final class HostTraffic {
                 }
                 try {
                     changed.run();
+                    redrawFailure.worked();
                 } catch (RuntimeException e) {
                     // Only a redraw request: it must not hide the lookup's own failure or stop the next hosts.
+                    redrawFailure.failed(e);
                 }
             }
             boolean more;

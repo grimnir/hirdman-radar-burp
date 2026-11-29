@@ -25,7 +25,8 @@ class BurpMarksTest {
         List<String> shown = new java.util.ArrayList<>();
         BurpFindings findings = new BurpFindings(roots -> List.of(), d -> List.of("a.example.com"), h -> true,
                 (task, delay) -> shown.add(delay.toString()), () -> { }, (m, e) -> { });
-        HostTraffic traffic = new HostTraffic((h, stop) -> true, Set.of("a.example.com")::contains, (task, delay) -> { }, () -> { }, () -> 0);
+        HostTraffic traffic = new HostTraffic((h, stop) -> true, Set.of("a.example.com")::contains, (task, delay) -> { }, () -> { }, m -> { },
+                (m, e) -> { }, () -> 0);
         BurpMarks marks = new BurpMarks(findings, traffic);
         assertTrue(marks.hasBurpIssues());
         assertEquals(-1, marks.burpIssues("a.example.com"));
