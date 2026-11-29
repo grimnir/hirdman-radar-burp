@@ -1,6 +1,7 @@
 package pro.hirdman.radar.ui;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
@@ -97,6 +98,27 @@ class ExportActionsTest {
         assertTrue(copied.get(0).startsWith("## Hirdman Radar: example.com\n\n2 hosts, 1 with leaks, 1 failed."), copied.get(0));
         assertTrue(copied.get(0).contains("| a.example.com | High |"), copied.get(0));
         assertTrue(copied.get(0).contains("https://scan.hirdman.pro/?domain=example.com"), copied.get(0));
+    }
+
+    @Test
+    void inTheOverviewTheSummaryCoversEveryDomainAndTheHostExportsAreOff() {
+        checked("a.example.com", "high");
+        store.apply("other.org", new Check(false, "x.other.org", 0, 0, 0, 0, 1, true, List.of()), Instant.EPOCH);
+        DomainsOverviewModel overview = new DomainsOverviewModel(store);
+        overview.refresh();
+        actions.overview = () -> overview;
+        actions.syncItems();
+        item("Copy summary").doClick(0);
+        assertEquals(1, copied.size());
+        assertTrue(copied.get(0).startsWith("# Hirdman Radar: all domains\n\n## Hirdman Radar: example.com"), copied.get(0));
+        assertTrue(copied.get(0).contains("## Hirdman Radar: other.org"), copied.get(0));
+        assertFalse(item("JSON...").isEnabled());
+        assertFalse(item("CSV...").isEnabled());
+        assertTrue(item("Import JSON...").isEnabled());
+        actions.overview = () -> null;
+        actions.syncItems();
+        assertTrue(item("JSON...").isEnabled());
+        assertTrue(item("CSV...").isEnabled());
     }
 
     @Test

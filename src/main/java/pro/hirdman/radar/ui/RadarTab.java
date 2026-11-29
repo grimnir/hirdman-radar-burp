@@ -106,6 +106,7 @@ public final class RadarTab extends JPanel {
     private static final Duration PERIOD = Duration.ofMillis(250);
     private static final String TABLE_CARD = "table";
     private static final String EMPTY_CARD = "empty";
+    private static final String OVERVIEW_CARD = "overview";
     static final String NOTICE_SEEN = "noticeSeen";
     private static final List<String> NOTICE = List.of(
             "Hirdman Radar sends the domains and host names you pick to the radar server and gets back counts only. "
@@ -172,6 +173,8 @@ public final class RadarTab extends JPanel {
     final JButton staleButton = new JButton("Check again");
     final ResultsTableModel model;
     final ResultsTable table;
+    /** The table of all domains, shown while "All domains" is chosen. */
+    final OverviewPane overview;
     final JPanel emptyCard = new JPanel(new BorderLayout(0, 8));
     final WrapText emptyLabel = new WrapText(EMPTY);
     final JButton showAllButton = new JButton("Show all");
@@ -225,6 +228,8 @@ public final class RadarTab extends JPanel {
     private volatile @Nullable String estimateDomain;
     private final AtomicBoolean estimateStale = new AtomicBoolean();
     private boolean updatingDomains;
+    /** "All domains" is chosen: the overview shows, the host table has no domain. Read on any thread. */
+    private volatile boolean allDomains;
     private boolean loading;
     private boolean anyStored;
     private @Nullable String tipHost = "";
@@ -311,6 +316,7 @@ public final class RadarTab extends JPanel {
         // The table asks it on the background tasks only, and after unload no more.
         this.model = new ResultsTableModel(store, h -> !background.closed() && inScope.test(h));
         this.table = new ResultsTable(model);
+        this.overview = new OverviewPane(store, this::showDomain);
         this.triage = new TriageActions(table, store, dialogParent, api.userInterface()::applyThemeToComponent);
         model.scopeInBackground(background, SwingUtilities::invokeLater, table::refreshKeepingSelection);
         this.jobsPanel = new JobsPanel(queue, shortcuts.openSettings());
@@ -325,6 +331,7 @@ public final class RadarTab extends JPanel {
                 System::nanoTime, shortcuts.bapp(), shortcuts.openSettings());
         this.export = new ExportActions(model, store, options, inScope, background, log, tell, t -> clipboard.accept(t),
                 dialogParent, api.userInterface()::applyThemeToComponent);
+        export.overview = () -> allDomains ? overview.model : null;
         this.scopeCheck = new ScopeCheckButton(options, store, queue, walk, server::limitsNow, background, background::closed,
                 log, tell, ask);
 
@@ -438,8 +445,13 @@ public final class RadarTab extends JPanel {
     private JPanel results() {
         domainBox.addActionListener(e -> {
             String d = (String) domainBox.getSelectedItem();
-            if (!updatingDomains && d != null && !d.equals(model.domain())) {
-                model.setDomain(d);
+            if (updatingDomains || d == null) {
+                return;
+            }
+            if (d.equals(DomainsOverviewModel.ALL)) {
+                showAllDomains();
+            } else if (allDomains || !d.equals(model.domain())) {
+                showDomain(d);
             }
         });
         filterBox.addActionListener(e -> {
@@ -471,6 +483,7 @@ public final class RadarTab extends JPanel {
         header.add(staleButton);
         header.add(export.button);
         cards.add(new JScrollPane(table), TABLE_CARD);
+        cards.add(overview.component(), OVERVIEW_CARD);
         showAllButton.addActionListener(e -> {
             searchField.setText("");
             filterBox.setSelectedItem(ResultsFilter.ALL);
@@ -854,8 +867,7 @@ public final class RadarTab extends JPanel {
         String domain = rows.get(0).domain();
         Set<String> wanted = rows.stream().filter(r -> r.domain().equals(domain)).map(HostResult::host)
                 .collect(Collectors.toSet());
-        model.setDomain(domain);
-        refreshDomains(store.domains());
+        showDomain(domain);
         if (!table.hosts().containsAll(wanted)) {
             filterBox.setSelectedItem(ResultsFilter.ALL);
         }
@@ -890,8 +902,7 @@ public final class RadarTab extends JPanel {
         if (job.rescan()) {
             rescanBox.setSelected(false);
         }
-        model.setDomain(domain);
-        refreshDomains(store.domains());
+        showDomain(domain);
         jobUpdates.mark();
     }
 
@@ -901,8 +912,7 @@ public final class RadarTab extends JPanel {
             return;
         }
         queue.submit(JobKind.FIND_AND_CHECK, domain, List.of(), false);
-        model.setDomain(domain);
-        refreshDomains(store.domains());
+        showDomain(domain);
         jobUpdates.mark();
     }
 
@@ -1158,6 +1168,9 @@ public final class RadarTab extends JPanel {
 
     /** Whether a store change touches what the table and the domain list show; on any thread. */
     private boolean touchesShownRows(Set<String> domains) {
+        if (allDomains) {
+            return true;
+        }
         String shownDomain = model.domain();
         Set<String> known = listed;
         for (String d : domains) {
@@ -1192,6 +1205,10 @@ public final class RadarTab extends JPanel {
         anyStored = !stored.isEmpty();
         refreshDomains(stored);
         table.refreshKeepingSelection();
+        if (allDomains) {
+            overview.refresh();
+            summaryLabel.setText(overview.summary());
+        }
         // A new scan can change the card without changing a row.
         showCard();
         // Only rows of the typed domain change the estimate.
@@ -1202,6 +1219,10 @@ public final class RadarTab extends JPanel {
 
     /** The table, or what its place says when it has no rows to show. */
     private void showEmptyState() {
+        if (allDomains) {
+            cardLayout.show(cards, OVERVIEW_CARD);
+            return;
+        }
         int total = model.getRowCount() > 0 || model.domain() == null ? 0 : store.domain(model.domain()).size();
         boolean working = queue.jobs().stream().anyMatch(j -> !j.state().finished());
         String text = loading && !anyStored && model.getRowCount() == 0 ? LOADING
@@ -1254,16 +1275,57 @@ public final class RadarTab extends JPanel {
         }
     }
 
+    /** Shows one domain's hosts, leaving the overview of all domains if it was open. */
+    private void showDomain(String domain) {
+        allDomains = false;
+        model.setDomain(domain);
+        refreshDomains(store.domains());
+        showMode();
+    }
+
+    /** Shows the overview of all domains in place of the host table. */
+    private void showAllDomains() {
+        allDomains = true;
+        model.setDomain(null);
+        overview.refresh();
+        showMode();
+    }
+
+    /** The host-only controls and the table card follow the mode; "All domains" has no hosts to filter, search or export. */
+    private void showMode() {
+        boolean hosts = !allDomains;
+        for (JComponent c : List.of(filterBox, showLabel, searchField, searchLabel)) {
+            c.setEnabled(hosts);
+        }
+        export.syncItems();
+        if (allDomains) {
+            summaryLabel.setText(overview.summary());
+            staleButton.setVisible(false);
+        }
+        showEmptyState();
+    }
+
     /** The chooser lists the stored domains, plus the one on screen while its first rows are on the way. */
     private void refreshDomains(List<String> stored) {
         List<String> domains = new ArrayList<>(stored);
-        String current = model.domain();
-        if (current == null && !domains.isEmpty()) {
-            current = domains.get(0);
-            model.setDomain(current);
+        if (allDomains && domains.isEmpty()) {
+            // The last domain was removed: nothing is left to overview.
+            allDomains = false;
+            showMode();
         }
-        if (current != null && !domains.contains(current)) {
-            domains.add(current);
+        String current = allDomains ? DomainsOverviewModel.ALL : model.domain();
+        if (!allDomains) {
+            if (current == null && !domains.isEmpty()) {
+                current = domains.get(0);
+                model.setDomain(current);
+            }
+            if (current != null && !domains.contains(current)) {
+                domains.add(current);
+            }
+        }
+        // The synthetic first entry is not a domain of the store, so it is never saved or remembered.
+        if (!domains.isEmpty()) {
+            domains.add(0, DomainsOverviewModel.ALL);
         }
         List<String> shown = new ArrayList<>();
         for (int i = 0; i < domainBox.getItemCount(); i++) {

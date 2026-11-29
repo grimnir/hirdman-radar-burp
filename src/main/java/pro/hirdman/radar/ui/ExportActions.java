@@ -59,6 +59,10 @@ final class ExportActions {
     interface Writer {
         void write(Path path, String text) throws IOException;
     }
+    /** The overview of all domains while it is on screen, else null; the tab sets it. The row exports are off then. */
+    Supplier<@Nullable DomainsOverviewModel> overview = () -> null;
+    private final JMenuItem jsonItem = new JMenuItem("JSON...");
+    private final JMenuItem csvItem = new JMenuItem("CSV...");
     /** Asks which export to import; tests replace it. */
     Supplier<Optional<Path>> openDialog = this::chooseImport;
     /** A larger file is not read; tests lower it. */
@@ -96,14 +100,12 @@ final class ExportActions {
     }
 
     private void buildMenu() {
-        JMenuItem json = new JMenuItem("JSON...");
-        json.addActionListener(e -> export("json"));
-        JMenuItem csv = new JMenuItem("CSV...");
-        csv.addActionListener(e -> export("csv"));
+        jsonItem.addActionListener(e -> export("json"));
+        csvItem.addActionListener(e -> export("csv"));
         JMenuItem summary = new JMenuItem("Copy summary");
         summary.addActionListener(e -> copySummary());
-        menu.add(json);
-        menu.add(csv);
+        menu.add(jsonItem);
+        menu.add(csvItem);
         menu.addSeparator();
         menu.add(summary);
         JMenuItem importJson = new JMenuItem("Import JSON...");
@@ -114,8 +116,18 @@ final class ExportActions {
         button.addActionListener(e -> menu.show(button, 0, button.getHeight()));
     }
 
+    /** Turns the row exports off while the overview of all domains is shown: it has no rows. */
+    void syncItems() {
+        boolean rows = overview.get() == null;
+        jsonItem.setEnabled(rows);
+        csvItem.setEnabled(rows);
+    }
+
     /** The rows shown (domain and filter), written in the background. */
     private void export(String ext) {
+        if (overview.get() != null) {
+            return;
+        }
         List<HostResult> rows = IntStream.range(0, model.getRowCount()).mapToObj(model::rowAt).toList();
         String domain = model.domain();
         Optional<Path> path = saveDialog.apply(ResultsExport.fileName(domain, ext));
@@ -166,8 +178,13 @@ final class ExportActions {
         }
     }
 
-    /** The whole domain, whatever the filter, as Markdown for a report. */
+    /** The whole domain, whatever the filter, as Markdown for a report; in the overview, every domain under one title. */
     private void copySummary() {
+        DomainsOverviewModel all = overview.get();
+        if (all != null) {
+            clipboard.accept(all.summary(options.get().issueOptions().site(), Instant.now()));
+            return;
+        }
         String domain = model.domain();
         if (domain != null) {
             clipboard.accept(ResultsSummary.markdown(domain, store.domain(domain), options.get().issueOptions().site(), Instant.now()));

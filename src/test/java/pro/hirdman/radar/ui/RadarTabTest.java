@@ -2,6 +2,7 @@ package pro.hirdman.radar.ui;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static pro.hirdman.radar.burp.Fakes.fake;
@@ -227,6 +228,113 @@ class RadarTabTest {
     void selectAll() {
         tab().flush();
         tab().table.selectAll();
+    }
+
+    void twoDomains() {
+        checked("a.example.com", "high");
+        checked("b.example.com", null);
+        store.apply("other.org", new Check(false, "x.other.org", 0, 0, 0, 0, 1, true,
+                List.of(new Finding("k", "high", "tentative", "Leak", "", "", ""))), Instant.EPOCH);
+        store.apply("other.org", new Check(false, "y.other.org", 0, 0, 0, 0, 1, true,
+                List.of(new Finding("k", "high", "tentative", "Leak", "", "", ""))), Instant.EPOCH);
+        tab().flush();
+    }
+
+    @Test
+    void allDomainsIsTheFirstEntryAndOpensTheOverviewTable() {
+        twoDomains();
+        tab().domainBox.setSelectedItem(DomainsOverviewModel.ALL);
+        assertNull(tab().model.domain());
+        assertEquals(2, tab().overview.model.getRowCount());
+        assertEquals("other.org", tab().overview.model.domainAt(0), "the domain with most High hosts first");
+        assertTrue(tab().overview.component().isVisible());
+        assertFalse(tab().table.getParent().getParent().isVisible(), "the host table is hidden");
+        assertEquals("All domains", tab().domainBox.getSelectedItem());
+        assertEquals("2 domains, 4 hosts, 3 with leaks", tab().summaryLabel.getText());
+        // It is no domain of the store, and nothing was saved for it.
+        assertEquals(List.of("example.com", "other.org"), store.domains());
+        assertFalse(prefs.keySet().stream().anyMatch(k -> k.contains("All")), prefs.toString());
+        // The tab keeps the overview over a refresh of the list.
+        tab().flush();
+        assertEquals("All domains", tab().domainBox.getSelectedItem());
+    }
+
+    @Test
+    void hostOnlyControlsAreOffInTheOverviewAndBackAfterwards() {
+        twoDomains();
+        tab().domainBox.setSelectedItem(DomainsOverviewModel.ALL);
+        assertFalse(tab().filterBox.isEnabled());
+        assertFalse(tab().searchField.isEnabled());
+        assertFalse(tab().staleButton.isVisible());
+        tab().domainBox.setSelectedItem("other.org");
+        assertTrue(tab().filterBox.isEnabled());
+        assertTrue(tab().searchField.isEnabled());
+        assertEquals("other.org", tab().model.domain());
+        assertEquals(2, tab().model.getRowCount());
+    }
+
+    @Test
+    void aDoubleClickOnAnOverviewRowOpensThatDomain() {
+        twoDomains();
+        tab().domainBox.setSelectedItem(DomainsOverviewModel.ALL);
+        tab().overview.open(1);
+        assertEquals("example.com", tab().domainBox.getSelectedItem());
+        assertEquals("example.com", tab().model.domain());
+        assertTrue(tab().filterBox.isEnabled());
+        // The real thing: two clicks on the row.
+        tab().domainBox.setSelectedItem(DomainsOverviewModel.ALL);
+        java.awt.Rectangle r = tab().overview.table.getCellRect(0, 0, true);
+        for (int clicks = 1; clicks <= 2; clicks++) {
+            tab().overview.table.dispatchEvent(new java.awt.event.MouseEvent(tab().overview.table,
+                    java.awt.event.MouseEvent.MOUSE_CLICKED, 0, 0, r.x + 2, r.y + 2, clicks, false));
+        }
+        assertEquals("other.org", tab().model.domain());
+    }
+
+    @Test
+    void theOverviewFollowsTheStoreAndCopySummaryCoversEveryDomain() {
+        twoDomains();
+        tab().domainBox.setSelectedItem(DomainsOverviewModel.ALL);
+        List<String> copied = new ArrayList<>();
+        tab().clipboard = copied::add;
+        store.apply("third.example.net", new Check(false, "z.third.example.net", 0, 0, 0, 0, 0, true, List.of()), Instant.EPOCH);
+        tab().flush();
+        assertEquals(3, tab().overview.model.getRowCount());
+        for (Component c : tab().export.menu.getComponents()) {
+            if (c instanceof JMenuItem i && i.getText().equals("Copy summary")) {
+                i.doClick(0);
+            }
+        }
+        assertEquals(1, copied.size());
+        assertTrue(copied.get(0).startsWith("# Hirdman Radar: all domains\n\n## Hirdman Radar: other.org"), copied.get(0));
+        assertTrue(copied.get(0).contains("## Hirdman Radar: third.example.net"), copied.get(0));
+    }
+
+    @Test
+    void theOverviewTableNeverRendersHtmlFromTheServer() {
+        twoDomains();
+        store.card("example.com", new pro.hirdman.radar.model.DomainCard(1L, 1L, "<html><img src=x>", 1, 1));
+        tab().domainBox.setSelectedItem(DomainsOverviewModel.ALL);
+        javax.swing.JTable t = tab().overview.table;
+        int row = 0;
+        for (int i = 0; i < t.getRowCount(); i++) {
+            if (t.getValueAt(i, DomainsOverviewModel.DOMAIN).equals("example.com")) {
+                row = i;
+            }
+        }
+        javax.swing.JLabel cell = (javax.swing.JLabel) t.prepareRenderer(t.getCellRenderer(row, DomainsOverviewModel.RISK), row,
+                DomainsOverviewModel.RISK);
+        assertEquals(Boolean.TRUE, cell.getClientProperty("html.disable"));
+    }
+
+    @Test
+    void aFreshCheckOrARevealLeavesTheOverview() {
+        twoDomains();
+        tab().domainBox.setSelectedItem(DomainsOverviewModel.ALL);
+        tab().reveal(List.of("x.other.org"));
+        assertEquals("other.org", tab().domainBox.getSelectedItem());
+        assertEquals("other.org", tab().model.domain());
+        assertTrue(tab().filterBox.isEnabled());
     }
 
     @Test
@@ -988,7 +1096,9 @@ class RadarTabTest {
         checked("b.example.com", null);
         store.apply("other.org", new Check(false, "x.other.org", 0, 0, 0, 0, 0, true, List.of()), Instant.EPOCH);
         tab().flush();
-        assertEquals(List.of("example.com", "other.org"), List.of(tab().domainBox.getItemAt(0), tab().domainBox.getItemAt(1)));
+        assertEquals(List.of("All domains", "example.com", "other.org"),
+                List.of(tab().domainBox.getItemAt(0), tab().domainBox.getItemAt(1), tab().domainBox.getItemAt(2)));
+        assertEquals("example.com", tab().domainBox.getSelectedItem(), "the first real domain is shown at the start");
         tab().domainBox.setSelectedItem("other.org");
         assertEquals("other.org", tab().model.domain());
         tab().domainBox.setSelectedItem("example.com");
