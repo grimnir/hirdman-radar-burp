@@ -3,7 +3,9 @@ package pro.hirdman.radar.ui;
 import java.awt.Font;
 import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
+import java.time.Instant;
 import java.util.List;
+import java.util.function.Supplier;
 import javax.swing.AbstractAction;
 import javax.swing.JComponent;
 import javax.swing.JScrollPane;
@@ -25,11 +27,19 @@ final class DetailsPane {
     /** How often the panel was asked to take the keyboard focus; tests read it. */
     int focusRequests;
     private String host = "";
+    /** The time the shown text was written for. */
+    private Instant shownAt = Instant.EPOCH;
     private final LoginView login;
+    private final Supplier<Instant> clock;
 
     /** {@code toTable} gives the focus back to the table; Escape in the text does that. */
     DetailsPane(LoginView login, Runnable toTable) {
+        this(login, toTable, Instant::now);
+    }
+
+    DetailsPane(LoginView login, Runnable toTable, Supplier<Instant> clock) {
         this.login = login;
+        this.clock = clock;
         text.setEditable(false);
         text.setLineWrap(true);
         text.setWrapStyleWord(true);
@@ -60,8 +70,13 @@ final class DetailsPane {
         }
         HostResult r = rows.get(0);
         boolean same = r.host().equals(host);
+        // "Checked 5 min ago" changes with the clock alone: a row that did not change keeps its text and the selection in it.
+        if (same && DetailsText.of(r, shownAt).equals(text.getText())) {
+            return;
+        }
         host = r.host();
-        set(DetailsText.of(r));
+        shownAt = clock.get();
+        set(DetailsText.of(r, shownAt));
         if (!same) {
             text.setCaretPosition(0);
         }
