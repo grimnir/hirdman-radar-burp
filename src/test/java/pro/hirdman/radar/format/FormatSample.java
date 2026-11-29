@@ -6,6 +6,7 @@ import pro.hirdman.radar.api.ServerEvent.BreachSource;
 import pro.hirdman.radar.api.ServerEvent.Finding;
 import pro.hirdman.radar.export.ResultsExport;
 import pro.hirdman.radar.model.DomainCard;
+import pro.hirdman.radar.model.DomainHistory;
 import pro.hirdman.radar.model.HostResult;
 import pro.hirdman.radar.model.HostResult.Previous;
 import pro.hirdman.radar.model.HostStatus;
@@ -79,8 +80,14 @@ final class FormatSample {
     /** What a domain scan said about the domain as a whole. */
     static final DomainCard CARD = new DomainCard(120L, 45L, "high", 612, 400);
 
+    /** The totals after three finished checks of the domain. */
+    static final DomainHistory HISTORY = DomainHistory.EMPTY
+            .with(new DomainHistory.Entry(Instant.parse("2026-08-04T09:00:00Z"), 4, 1, 0, 4, 0, 1, 20))
+            .with(new DomainHistory.Entry(Instant.parse("2026-09-15T09:00:00Z"), 5, 2, 1, 9, 2, 1, 30))
+            .with(new DomainHistory.Entry(CHECKED, 5, 3, 2, 12, 3, 5, 49));
+
     static String project() {
-        return ResultsJson.write(rows(), CARD) + "\n";
+        return ResultsJson.write(rows(), CARD, HISTORY) + "\n";
     }
 
     static String json() {

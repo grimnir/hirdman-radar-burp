@@ -15,6 +15,7 @@ import java.util.Optional;
 import java.util.concurrent.Executor;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import javax.swing.table.AbstractTableModel;
 import org.jspecify.annotations.Nullable;
 import pro.hirdman.radar.api.ServerEvent.BreachSource;
@@ -25,6 +26,7 @@ import pro.hirdman.radar.model.HostResult;
 import pro.hirdman.radar.model.HostStatus;
 import pro.hirdman.radar.model.ResultStore;
 import pro.hirdman.radar.model.Risk;
+import pro.hirdman.radar.model.SourceStats;
 
 /** Rows of one domain, filtered and searched, in start here order. Reads the store only in {@link #refresh()}. */
 public final class ResultsTableModel extends AbstractTableModel {
@@ -200,7 +202,7 @@ public final class ResultsTableModel extends AbstractTableModel {
                 scoped = rowsOf(all, new ArrayList<>(), today);
             }
         }
-        cardLine = d == null ? "" : store.card(d).map(c -> c.line(d)).orElse("");
+        cardLine = d == null ? "" : cardText(d, all);
         // Rows that are all the same objects as before, under the same filter, give the same table.
         if (filter == filterShown && query == queryShown && sameRows(scoped, built)) {
             repaintIfAccentMoved(accentBefore);
@@ -345,7 +347,13 @@ public final class ResultsTableModel extends AbstractTableModel {
         return StatusText.summary(all.size(), leaks, notCheckedYet, failed);
     }
 
-    /** The domain's card from its last scan as one line, or "" when the server sent none. */
+    /** The card's line, then the trend of the last checks and the top sources, each on a line of its own; "" when none. */
+    private String cardText(String d, List<HostResult> all) {
+        return Stream.of(store.card(d).map(c -> c.line(d)).orElse(""), store.history(d).trend(),
+                SourceStats.line(SourceStats.top(all))).filter(l -> !l.isEmpty()).collect(Collectors.joining("\n"));
+    }
+
+    /** The domain's card from its last scan, with the trend and the top sources under it, or "" when there is nothing to say. */
     public String cardLine() {
         return cardLine;
     }

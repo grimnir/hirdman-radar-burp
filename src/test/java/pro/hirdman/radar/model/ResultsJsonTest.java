@@ -176,6 +176,45 @@ class ResultsJsonTest {
         assertTrue(json.startsWith("{\"v\":3,\"header\":{},\"texts\":[],\"hosts\":[{\"host\":\"x.other.org\""), json);
     }
 
+    static final java.time.Instant AT1 = java.time.Instant.parse("2026-08-01T10:00:00Z");
+    static final java.time.Instant AT2 = java.time.Instant.parse("2026-11-01T10:00:00Z");
+
+    @Test
+    void theHistoryIsSavedInTheHeaderAndReadBack() {
+        DomainHistory h = DomainHistory.EMPTY.with(new DomainHistory.Entry(AT1, 5, 2, 1, 4, 1, 2, 30))
+                .with(new DomainHistory.Entry(AT2, 6, 3, 1, 9, 2, 2, 31));
+        String json = ResultsJson.write(sample().domain("other.org"), null, h);
+        assertTrue(json.contains("\"history\":[{\"at\":\"2026-08-01T10:00:00Z\",\"hosts\":5,\"leaks\":2,\"high\":1,\"stealer\":4,"
+                + "\"work\":1,\"personal\":2,\"db_records\":30}"), json);
+        ResultStore s = ResultsJson.read(json, e -> { });
+        assertEquals(h, s.history("other.org"));
+        assertTrue(s.card("other.org").isEmpty());
+    }
+
+    @Test
+    void aBlockWithoutAHistoryLoadsWithoutOne() {
+        String json = ResultsJson.write(sample().domain("other.org"));
+        assertTrue(ResultsJson.read(json, e -> { }).history("other.org").isEmpty());
+    }
+
+    @Test
+    void anEntryThatIsNoCheckIsSkippedAndOnlyTheLastTwentyLoad() {
+        StringBuilder entries = new StringBuilder("1,{\"at\":\"nope\",\"hosts\":1,\"leaks\":1,\"high\":0,\"stealer\":1,\"work\":0,"
+                + "\"personal\":0,\"db_records\":0},{\"at\":\"2026-08-01T10:00:00Z\",\"hosts\":-1}");
+        for (int i = 0; i < 25; i++) {
+            entries.append(",{\"at\":\"2026-08-").append(String.format("%02d", i + 1)).append("T10:00:00Z\",\"hosts\":1,\"leaks\":1,")
+                    .append("\"high\":0,\"stealer\":").append(i).append(",\"work\":0,\"personal\":0,\"db_records\":0,\"x\":1}");
+        }
+        String json = "{\"v\":3,\"header\":{\"domain\":\"example.com\",\"history\":[" + entries + "]},\"hosts\":[{\"host\":\"a.example.com\","
+                + "\"domain\":\"example.com\",\"status\":\"CLEAN\"}]}";
+        List<String> errors = new ArrayList<>();
+        List<DomainHistory.Entry> e = ResultsJson.read(json, errors::add).history("example.com").entries();
+        assertEquals(20, e.size());
+        assertEquals(5, e.get(0).stealer());
+        assertEquals(24, e.get(19).stealer());
+        assertTrue(errors.isEmpty(), errors.toString());
+    }
+
     @Test
     void format3SkipsFieldsItDoesNotKnow() {
         String json = """

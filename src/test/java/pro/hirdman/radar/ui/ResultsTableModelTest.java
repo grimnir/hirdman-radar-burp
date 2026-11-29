@@ -64,6 +64,28 @@ class ResultsTableModelTest {
     }
 
     @Test
+    void theCardLineAddsTheTrendAndTheTopSourcesOnTheirOwnLines() {
+        store.apply(D, new Check(false, "a.example.com", 0, 0, 0, 0, 1, true, List.of(finding("high")),
+                List.of(new BreachSource("Stealer Logs", "2024-03", 7)), null, false), Instant.EPOCH);
+        store.card(D, new pro.hirdman.radar.model.DomainCard(120L, 45L, "high", 612, 400));
+        store.restoreHistories(Map.of(D, pro.hirdman.radar.model.DomainHistory.EMPTY
+                .with(new pro.hirdman.radar.model.DomainHistory.Entry(Instant.parse("2026-08-01T10:00:00Z"), 1, 1, 1, 4, 0, 0, 0))
+                .with(new pro.hirdman.radar.model.DomainHistory.Entry(Instant.parse("2026-11-01T10:00:00Z"), 1, 1, 1, 9, 0, 0, 0))));
+        List<String> lines = model(h -> true).cardLine().lines().toList();
+        assertEquals(3, lines.size());
+        assertEquals("example.com: 120 emails and 45 URLs in breached databases, risk High. 612 subdomains found, 400 checked.",
+                lines.get(0));
+        assertTrue(lines.get(1).startsWith("Trend over 2 checks"), lines.get(1));
+        assertEquals("Top sources: Stealer Logs (2024-03): 1 host, 7 records. One record may count for several hosts.", lines.get(2));
+    }
+
+    @Test
+    void aDomainWithNoCardHistoryOrSourcesHasNoCardLine() {
+        checked("a.example.com", 0, 0, 0, 0, 0);
+        assertEquals("", model(h -> true).cardLine());
+    }
+
+    @Test
     void columnsAreTheSpecOnes() {
         ResultsTableModel m = model(h -> true);
         List<String> names = new ArrayList<>();

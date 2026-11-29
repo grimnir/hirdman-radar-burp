@@ -9,6 +9,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import pro.hirdman.radar.api.ServerEvent.BreachSource;
 import pro.hirdman.radar.api.ServerEvent.Finding;
+import pro.hirdman.radar.model.DomainHistory;
 import pro.hirdman.radar.model.HostResult;
 import pro.hirdman.radar.model.HostResult.Previous;
 import pro.hirdman.radar.model.HostStatus;
@@ -46,12 +47,33 @@ class ResultsSummaryTest {
 
                 Host logins are credentials for a site on the host, whoever they belong to: for a public service, its users.
 
+                Top sources: S (2024-03): 1 host, 1 record. One record may count for several hosts.
+
                 Counts only: no accounts, passwords, raw records or dumps. Partial check: about a third of a full \
                 HIRDMAN review. A full review shows which accounts and devices are affected and whether the passwords still \
                 work.
 
                 Latest scan of example.com and its subdomains: https://scan.hirdman.pro/?domain=example.com
                 """, ResultsSummary.markdown("example.com", rows, "https://scan.hirdman.pro", NOW));
+    }
+
+    @Test
+    void aHistoryOfTwoChecksAddsOneTrendLine() {
+        DomainHistory h = DomainHistory.EMPTY.with(new DomainHistory.Entry(NOW.minusSeconds(86400L * 90), 4, 1, 0, 4, 0, 1, 20))
+                .with(new DomainHistory.Entry(NOW, 4, 2, 1, 12, 3, 5, 49));
+        String md = ResultsSummary.markdown("example.com", rows, null, NOW, h);
+        assertTrue(md.contains("\nTrend over 2 checks, 2026-08-19 to 2026-11-17 (UTC): Infostealer 4 \u2192 12, Work 0 \u2192 3, "
+                + "Host logins 1 \u2192 5, DB records 20 \u2192 49.\n"), md);
+        assertEquals(1, md.split("Trend over", -1).length - 1);
+        assertFalse(ResultsSummary.markdown("example.com", rows, null, NOW).contains("Trend over"));
+        assertFalse(ResultsSummary.markdown("example.com", rows, null, NOW,
+                DomainHistory.EMPTY.with(h.entries().get(1))).contains("Trend over"));
+    }
+
+    @Test
+    void noSourcesGiveNoTopSourcesLine() {
+        assertFalse(ResultsSummary.markdown("example.com", List.of(checked("a.example.com", "low", 1, 0, 0, 0, null)), null, NOW)
+                .contains("Top sources"));
     }
 
     static HostResult reviewed(String host, String severity, String review) {

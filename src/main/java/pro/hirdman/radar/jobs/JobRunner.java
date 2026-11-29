@@ -998,6 +998,10 @@ public final class JobRunner {
             tail = tail.substring(1);
         }
         c.job.update(JobState.DONE, done + tail);
+        if (c.job.kind() == JobKind.FIND_AND_CHECK && c.job.domain() != null) {
+            // A finished domain check, not a check of single hosts from traffic: one more point of the domain's trend.
+            store.recordCheck(c.job.domain(), Instant.now());
+        }
         String counted = c.job.domain() == null ? "" : ", " + StatusText.hosts(hosts);
         event(c, "Hirdman Radar: finished " + subject(c.job) + counted + ", " + leaks + " with leaks");
     }

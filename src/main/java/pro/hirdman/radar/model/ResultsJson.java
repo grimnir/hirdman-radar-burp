@@ -16,6 +16,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -84,7 +85,11 @@ public final class ResultsJson {
     }
 
     /** What the block knows about its domain as a whole: the card of its last scan, with the domain it belongs to. */
-    private record Header(@Nullable String domain, @Nullable SavedCard card) {
+    private record Header(@Nullable String domain, @Nullable SavedCard card, @Nullable List<SavedEntry> history) {
+    }
+
+    /** One finished check of the domain: numbers and a date. */
+    private record SavedEntry(String at, int hosts, int leaks, int high, long stealer, long work, long personal, long dbRecords) {
     }
 
     private record Saved(int v, Header header, List<String> texts, List<Row> hosts) {
@@ -103,6 +108,11 @@ public final class ResultsJson {
 
     /** One domain's rows with the card of its last scan, if there is one. */
     public static String write(Collection<HostResult> rows, @Nullable DomainCard card) {
+        return write(rows, card, DomainHistory.EMPTY);
+    }
+
+    /** One domain's rows with the card of its last scan and the totals of its last checks, if there are any. */
+    public static String write(Collection<HostResult> rows, @Nullable DomainCard card, DomainHistory history) {
         Map<String, Integer> texts = new LinkedHashMap<>();
         List<Row> hosts = new ArrayList<>();
         for (HostResult r : rows) {
@@ -118,9 +128,13 @@ public final class ResultsJson {
                     r.triage().status() == Triage.Status.NEW ? null : new JsonPrimitive(r.triage().status().name()),
                     r.triage().note().isEmpty() ? null : new JsonPrimitive(r.triage().note())));
         }
-        Header header = card == null || card.isEmpty() || hosts.isEmpty() ? new Header(null, null)
+        DomainCard kept = card == null || card.isEmpty() ? null : card;
+        List<SavedEntry> saved = history.entries().stream().map(e -> new SavedEntry(e.at().toString(), e.hosts(), e.leaks(),
+                e.high(), e.stealer(), e.work(), e.personal(), e.dbRecords())).toList();
+        Header header = hosts.isEmpty() || (kept == null && saved.isEmpty()) ? new Header(null, null, null)
                 : new Header(rows.iterator().next().domain(),
-                        new SavedCard(card.emails(), card.urls(), card.risk(), card.found(), card.checked()));
+                        kept == null ? null : new SavedCard(kept.emails(), kept.urls(), kept.risk(), kept.found(), kept.checked()),
+                        saved.isEmpty() ? null : saved);
         return Json.GSON.toJson(new Saved(VERSION, header, List.copyOf(texts.keySet()), hosts));
     }
 
@@ -180,7 +194,13 @@ public final class ResultsJson {
             return;
         }
         block.rows.forEach(store::put);
-        block.card.ifPresent(c -> store.restoreCards(Map.of(c.domain(), c.card())));
+        block.header.ifPresent(h -> {
+            DomainCard card = h.card();
+            if (card != null) {
+                store.restoreCards(Map.of(h.domain(), card));
+            }
+            store.restoreHistories(Map.of(h.domain(), h.history()));
+        });
         if (block.skipped > 0) {
             errors.accept("Hirdman Radar: skipped " + block.skipped + " saved rows that could not be read");
         }
@@ -207,7 +227,7 @@ public final class ResultsJson {
         /** Whether {@link #rows} came from the last hosts list, with the version and texts that are final. */
         private boolean rowsRead;
         final List<HostResult> rows = new ArrayList<>();
-        Optional<Carded> card = Optional.empty();
+        Optional<Headed> header = Optional.empty();
         int skipped;
         boolean full;
 
@@ -232,7 +252,7 @@ public final class ResultsJson {
                         texts = texts(in);
                         rowsRead = false;
                     }
-                    case "header" -> card = header(in);
+                    case "header" -> header = header(in);
                     case "hosts" -> {
                         hostsKeys++;
                         hostsArray = in.peek() == JsonToken.BEGIN_ARRAY;
@@ -298,25 +318,28 @@ public final class ResultsJson {
         }
     }
 
-    /** A card and the domain it belongs to. */
-    private record Carded(String domain, DomainCard card) {
+    /** What a header says about its domain: the card of the last scan and the totals of the last checks, each optional. */
+    private record Headed(String domain, @Nullable DomainCard card, DomainHistory history) {
     }
 
     /**
      * The card of a header, read as a stream so a large header costs nothing; empty when there is none or it is not one: the
      * header of a later plugin may say more.
      */
-    private static Optional<Carded> header(JsonReader in) throws IOException {
+    private static Optional<Headed> header(JsonReader in) throws IOException {
         if (in.peek() != JsonToken.BEGIN_OBJECT) {
             in.skipValue();
             return Optional.empty();
         }
         String domain = null;
         DomainCard card = null;
+        DomainHistory history = DomainHistory.EMPTY;
         in.beginObject();
         while (in.hasNext()) {
             String name = in.nextName();
-            if (name.equals("domain") && in.peek() == JsonToken.STRING) {
+            if (name.equals("history") && in.peek() == JsonToken.BEGIN_ARRAY) {
+                history = history(in);
+            } else if (name.equals("domain") && in.peek() == JsonToken.STRING) {
                 String d = in.nextString();
                 domain = d.length() <= MAX_STRING ? d : null;
             } else if (name.equals("card") && in.peek() == JsonToken.BEGIN_OBJECT) {
@@ -327,8 +350,60 @@ public final class ResultsJson {
         }
         in.endObject();
         Optional<String> normal = domain == null ? Optional.empty() : HostNames.normalize(domain);
-        return normal.isEmpty() || card == null || card.isEmpty() ? Optional.empty() : Optional.of(new Carded(normal.get(), card));
+        DomainCard kept = card == null || card.isEmpty() ? null : card;
+        return normal.isEmpty() || (kept == null && history.isEmpty()) ? Optional.empty()
+                : Optional.of(new Headed(normal.get(), kept, history));
     }
+
+    /** The saved checks, each one that reads; a value that is no check is skipped, the last {@link DomainHistory#MAX} are kept. */
+    private static DomainHistory history(JsonReader in) throws IOException {
+        DomainHistory history = DomainHistory.EMPTY;
+        in.beginArray();
+        while (in.hasNext()) {
+            if (in.peek() != JsonToken.BEGIN_OBJECT) {
+                in.skipValue();
+                continue;
+            }
+            Instant at = null;
+            Long[] n = new Long[7];
+            in.beginObject();
+            while (in.hasNext()) {
+                switch (in.nextName()) {
+                    case "at" -> {
+                        if (in.peek() == JsonToken.STRING) {
+                            at = parsed(in.nextString());
+                        } else {
+                            in.skipValue();
+                        }
+                    }
+                    case "hosts" -> n[0] = count(in);
+                    case "leaks" -> n[1] = count(in);
+                    case "high" -> n[2] = count(in);
+                    case "stealer" -> n[3] = count(in);
+                    case "work" -> n[4] = count(in);
+                    case "personal" -> n[5] = count(in);
+                    case "db_records" -> n[6] = count(in);
+                    default -> in.skipValue();
+                }
+            }
+            in.endObject();
+            if (at != null && Arrays.stream(n).allMatch(Objects::nonNull)) {
+                history = history.with(new DomainHistory.Entry(at, (int) Math.min(n[0], Integer.MAX_VALUE),
+                        (int) Math.min(n[1], Integer.MAX_VALUE), (int) Math.min(n[2], Integer.MAX_VALUE), n[3], n[4], n[5], n[6]));
+            }
+        }
+        in.endArray();
+        return history;
+    }
+
+    private static @Nullable Instant parsed(String s) {
+        try {
+            return Instant.parse(s);
+        } catch (DateTimeParseException e) {
+            return null;
+        }
+    }
+
 
     private static DomainCard card(JsonReader in) throws IOException {
         Long emails = null;

@@ -395,4 +395,50 @@ class ResultStoreTest {
         s.apply("example.com", check("sso.example.com", true, 0), T1);
         assertFalse(s.seenInResponses("sso.example.com"), "the mark is for rows not checked yet");
     }
+
+    @Test
+    void aRecordedCheckKeepsTheTotalsAndEqualTotalsOnlyMoveTheDate() {
+        ResultStore s = new ResultStore();
+        AtomicInteger changes = new AtomicInteger();
+        s.addListener(changes::incrementAndGet);
+        s.apply("example.com", check("vpn.example.com", true, 4, finding("stealer", "high")), T1);
+        int before = changes.get();
+        s.recordCheck("example.com", T1);
+        assertEquals(before + 1, changes.get());
+        s.recordCheck("example.com", T2);
+        List<DomainHistory.Entry> e = s.history("example.com").entries();
+        assertEquals(1, e.size());
+        assertEquals(T2, e.get(0).at());
+        assertEquals(4, e.get(0).stealer());
+        assertEquals(1, e.get(0).high());
+        s.apply("example.com", check("vpn.example.com", true, 9, finding("stealer", "high")), T2);
+        s.recordCheck("example.com", T2);
+        assertEquals(2, s.history("example.com").entries().size());
+    }
+
+    @Test
+    void aDomainWithoutACheckedRowGetsNoHistoryAndAGoneDomainLosesIt() {
+        ResultStore s = new ResultStore();
+        s.found("example.com", List.of("a.example.com"));
+        s.recordCheck("example.com", T1);
+        assertTrue(s.history("example.com").isEmpty());
+        s.apply("example.com", check("a.example.com", true, 1), T1);
+        s.recordCheck("example.com", T1);
+        assertFalse(s.history("example.com").isEmpty());
+        s.remove(List.of("a.example.com"));
+        assertTrue(s.history("example.com").isEmpty());
+    }
+
+    @Test
+    void savedHistoryComesBeforeTheChecksMadeWhileLoading() {
+        ResultStore s = new ResultStore();
+        s.apply("example.com", check("a.example.com", true, 5), T2);
+        s.recordCheck("example.com", T2);
+        DomainHistory saved = DomainHistory.EMPTY.with(new DomainHistory.Entry(T1, 1, 1, 0, 1, 0, 0, 0));
+        s.restoreHistories(java.util.Map.of("example.com", saved));
+        List<DomainHistory.Entry> e = s.history("example.com").entries();
+        assertEquals(2, e.size());
+        assertEquals(T1, e.get(0).at());
+        assertEquals(T2, e.get(1).at());
+    }
 }

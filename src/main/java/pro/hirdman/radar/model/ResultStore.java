@@ -35,6 +35,8 @@ public final class ResultStore {
     private final Set<String> seen = ConcurrentHashMap.newKeySet();
     /** What the last domain scan said about each domain as a whole. */
     private final Map<String, DomainCard> cards = new HashMap<>();
+    /** The totals after each finished check of each domain. */
+    private final Map<String, DomainHistory> histories = new HashMap<>();
     private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
     private final List<Consumer<HostResult>> checkListeners = new CopyOnWriteArrayList<>();
     private final List<Consumer<List<String>>> foundListeners = new CopyOnWriteArrayList<>();
@@ -92,6 +94,38 @@ public final class ResultStore {
     /** Puts cards loaded from the project under the ones already here, without a change event: nothing was scanned. */
     public synchronized void restoreCards(Map<String, DomainCard> loaded) {
         loaded.forEach(cards::putIfAbsent);
+    }
+
+    /** The totals after the domain's last finished checks; empty when there is none. */
+    public synchronized DomainHistory history(String domain) {
+        return histories.getOrDefault(domain, DomainHistory.EMPTY);
+    }
+
+    /** Adds the totals of the domain's rows as of {@code at}: a finished domain check. Equal numbers only move the date. */
+    public void recordCheck(String domain, Instant at) {
+        Optional<String> d = HostNames.normalize(domain);
+        if (d.isEmpty()) {
+            return;
+        }
+        List<HostResult> now = domain(d.get());
+        if (now.stream().noneMatch(HostResult::checked)) {
+            return;
+        }
+        DomainHistory.Entry entry = DomainHistory.entryOf(now, at);
+        synchronized (this) {
+            histories.merge(d.get(), DomainHistory.EMPTY.with(entry), (old, one) -> old.with(entry));
+        }
+        fire(Set.of(d.get()));
+    }
+
+    /** Every history, by domain. */
+    public synchronized Map<String, DomainHistory> histories() {
+        return Map.copyOf(histories);
+    }
+
+    /** Puts histories loaded from the project before the checks made here meanwhile, without a change event. */
+    public synchronized void restoreHistories(Map<String, DomainHistory> loaded) {
+        loaded.forEach((d, h) -> histories.merge(d, h, (mine, saved) -> saved.then(mine)));
     }
 
     /** Notes a login page on a host that has a row, when it says more than the one already noted. */
@@ -510,6 +544,7 @@ public final class ResultStore {
             domainIndex.remove(gone.domain());
             refreshLastLabels();
             cards.remove(gone.domain());
+            histories.remove(gone.domain());
         }
         return gone;
     }

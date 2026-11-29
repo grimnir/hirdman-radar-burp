@@ -1729,6 +1729,16 @@ class JobRunnerTest {
         assertEquals(before, store.card("example.com").orElseThrow());
     }
 
+    @Test
+    void aFinishedDomainCheckAddsOnePointToTheHistoryAndAHostCheckDoesNot() {
+        radar.polls.add(page(3, true, rootCheck("example.com"), check("vpn.example.com", true), done(2, 0)));
+        run(domainJob());
+        assertEquals(1, store.history("example.com").entries().size());
+        radar.polls.add(page(2, true, check("a.example.com", true), done(1, 0)));
+        run(job(JobKind.CHECK_HOSTS, null, List.of("a.example.com"), false));
+        assertEquals(1, store.history("example.com").entries().size());
+    }
+
     static SavedScan saved(String finished, String... hosts) {
         List<ServerEvent.Check> subs = java.util.Arrays.stream(hosts).map(h -> new ServerEvent.Check(false, h, 0, 0, 3, 4, 2, true,
                 List.of(new ServerEvent.Finding("stealer_logs", "high", "tentative", "Host found in infostealer logs", "d", "b",

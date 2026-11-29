@@ -176,6 +176,17 @@ All notable changes to this project are documented here. The format follows
   after you stop on a row, and only while that tab is open. Answers, including
   "not found", are kept for 200 hosts, and *Look again* asks Burp once more.
   Nothing is sent to any host. It works in Professional and Community.
+- The project keeps the totals of each domain after every finished domain check,
+  the last 20: hosts checked, hosts with leaks, hosts at High risk and the sums of
+  Infostealer, Work, Host logins and DB records (the DB records of a whole-domain
+  row are left out of the sum). A check that adds nothing new only moves the
+  date of the last entry. The text above the table and the Markdown summary
+  show a trend such as "Infostealer 4 → 9 → 12". Projects saved
+  before have no history and load as before. Numbers and dates only.
+- The text above the table and the Markdown summary name the top 10 breach
+  sources of the domain with their dates, how many hosts name each and the sum of
+  their records, with the note that one record may count for several hosts. It is
+  worked out from the rows and not stored.
 
 ### Changed
 

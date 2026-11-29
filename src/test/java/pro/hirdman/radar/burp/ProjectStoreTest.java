@@ -183,6 +183,20 @@ class ProjectStoreTest {
     }
 
     @Test
+    void theHistoryOfADomainIsSavedInItsHeaderAndComesBack() {
+        ResultStore s = project.load();
+        check(s, "example.com", "a.example.com");
+        s.recordCheck("example.com", java.time.Instant.parse("2026-11-01T10:00:00Z"));
+        project.tick();
+        assertTrue(strings.get(EXAMPLE).contains("\"history\":[{\"at\":\"2026-11-01T10:00:00Z\""), strings.get(EXAMPLE));
+        ProjectStore again = new ProjectStore(data, errors::add, this::error, TestJobs.timer());
+        ResultStore loaded = again.load();
+        assertEquals(s.history("example.com"), loaded.history("example.com"));
+        assertEquals(List.of(), errors);
+        again.close();
+    }
+
+    @Test
     void domainKeysOf02AreMovedOnceAndThenDeleted() {
         ResultStore before = saved();
         strings.put(OLD_EXAMPLE, format2(before, "example.com"));

@@ -187,7 +187,8 @@ final class ExportActions {
         }
         String domain = model.domain();
         if (domain != null) {
-            clipboard.accept(ResultsSummary.markdown(domain, store.domain(domain), options.get().issueOptions().site(), Instant.now()));
+            clipboard.accept(ResultsSummary.markdown(domain, store.domain(domain), options.get().issueOptions().site(), Instant.now(),
+                    store.history(domain)));
         }
     }
 

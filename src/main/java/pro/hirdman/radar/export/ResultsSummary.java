@@ -9,8 +9,10 @@ import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 import pro.hirdman.radar.issues.IssuePlanner;
 import pro.hirdman.radar.jobs.StatusText;
+import pro.hirdman.radar.model.DomainHistory;
 import pro.hirdman.radar.model.HostResult;
 import pro.hirdman.radar.model.HostStatus;
+import pro.hirdman.radar.model.SourceStats;
 
 /** A domain's results as a short Markdown block to paste into a report: totals, hosts with leaks, the notes. */
 public final class ResultsSummary {
@@ -73,6 +75,12 @@ public final class ResultsSummary {
 
     /** Host names are checked names and the cells are numbers and dates, so nothing needs Markdown escaping. */
     public static String markdown(String domain, List<HostResult> rows, @Nullable String site, Instant now) {
+        return markdown(domain, rows, site, now, DomainHistory.EMPTY);
+    }
+
+    /** With a line on how the totals moved over the domain's last checks, and one on the sources most hosts name. */
+    public static String markdown(String domain, List<HostResult> rows, @Nullable String site, Instant now,
+            DomainHistory history) {
         long notCheckedYet = rows.stream().filter(r -> r.status() == HostStatus.FOUND).count();
         long failed = rows.stream().filter(r -> r.status() == HostStatus.NOT_CHECKED).count();
         List<HostResult> leaks = rows.stream().filter(HostResult::hasLeaks)
@@ -96,6 +104,14 @@ public final class ResultsSummary {
             }
         }
         changes(b, rows);
+        String trend = history.trend();
+        if (!trend.isEmpty()) {
+            b.append(trend).append("\n\n");
+        }
+        String sources = SourceStats.line(SourceStats.top(rows));
+        if (!sources.isEmpty()) {
+            b.append(sources).append("\n\n");
+        }
         // One review line for the document: the server's, from the most severe host, or the built-in sentence.
         String review = leaks.stream().map(HostResult::review).filter(Objects::nonNull).findFirst().orElse(FULL_REVIEW);
         b.append(PARTIAL).append(' ').append(review).append('\n');

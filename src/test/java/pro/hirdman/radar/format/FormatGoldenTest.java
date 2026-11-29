@@ -50,6 +50,7 @@ class FormatGoldenTest {
         assertEquals(List.of(), errors);
         assertEquals(sorted(FormatSample.rows()), sorted(store.all()));
         assertEquals(FormatSample.CARD, store.card("example.com").orElseThrow());
+        assertEquals(FormatSample.HISTORY, store.history("example.com"));
     }
 
     @Test
@@ -81,6 +82,7 @@ class FormatGoldenTest {
         assertEquals(Set.of("hirdman.radar.v3.domain.example.com"), strings.keySet());
         assertEquals(ResultsJson.write(store.domain("example.com")), strings.get("hirdman.radar.v3.domain.example.com"));
         assertTrue(store.card("example.com").isEmpty(), "0.2 saved no card");
+        assertTrue(store.history("example.com").isEmpty(), "0.2 saved no history");
     }
 
     @Test

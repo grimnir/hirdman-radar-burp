@@ -211,6 +211,7 @@ public final class ProjectStore {
                     }
                     live.restore(loaded.all());
                     live.restoreCards(loaded.cards());
+                    live.restoreHistories(loaded.histories());
                 } catch (RuntimeException e) {
                     // A listener failed: the rows may be in only in part, so treat it as a failed load.
                     failures.accept("Hirdman Radar: saved results could not be loaded", e);
@@ -444,7 +445,7 @@ public final class ProjectStore {
                 if (rows.isEmpty()) {
                     data.deleteString(key);
                 } else {
-                    data.setString(key, ResultsJson.write(rows, store.card(domain).orElse(null)));
+                    data.setString(key, ResultsJson.write(rows, store.card(domain).orElse(null), store.history(domain)));
                 }
             } catch (RuntimeException e) {
                 // Tried again on the next tick, job or not.

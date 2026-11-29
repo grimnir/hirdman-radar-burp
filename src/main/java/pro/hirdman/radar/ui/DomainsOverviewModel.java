@@ -86,7 +86,7 @@ public final class DomainsOverviewModel extends AbstractTableModel {
             return "";
         }
         return "# Hirdman Radar: all domains\n\n" + rows.stream()
-                .map(r -> ResultsSummary.markdown(r.domain(), store.domain(r.domain()), site, now))
+                .map(r -> ResultsSummary.markdown(r.domain(), store.domain(r.domain()), site, now, store.history(r.domain())))
                 .collect(Collectors.joining("\n"));
     }
 
