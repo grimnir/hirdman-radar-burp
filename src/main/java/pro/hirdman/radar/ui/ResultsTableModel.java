@@ -321,6 +321,9 @@ public final class ResultsTableModel extends AbstractTableModel {
             boolean inPlace = Thread.currentThread() == caller;
             Runnable deliver = () -> {
                 scopeBusy = false;
+                if (done == null && full) {
+                    scopeStale = true;
+                }
                 if (done != null) {
                     scope = done;
                     scopeAnswers++;

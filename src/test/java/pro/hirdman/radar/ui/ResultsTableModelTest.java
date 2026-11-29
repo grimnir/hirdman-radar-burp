@@ -275,6 +275,30 @@ class ResultsTableModelTest {
     }
 
     @Test
+    void aFailedReAskAfterAScopeChangeAsksEveryHostAgain() {
+        checked("a.example.com", 0, 0, 0, 0, 0);
+        boolean[] answer = {true};
+        boolean[] fail = {false};
+        ResultsTableModel m = new ResultsTableModel(store, h -> {
+            if (fail[0]) {
+                fail[0] = false;
+                throw new IllegalStateException("Burp is busy");
+            }
+            return answer[0];
+        });
+        m.scopeInBackground(Runnable::run, Runnable::run, () -> { });
+        m.setDomain(D);
+        m.refresh();
+        assertEquals("in", m.getValueAt(0, ResultsTableModel.SCOPE));
+        answer[0] = false;
+        fail[0] = true;
+        m.forgetScope();
+        m.refresh();
+        m.refresh();
+        assertEquals("out", m.getValueAt(0, ResultsTableModel.SCOPE));
+    }
+
+    @Test
     void theTriageColumnShowsTheStatusAndTheNoteIsItsTooltip() {
         checked("a.example.com", 1, 0, 0, 0, 0, finding("high"));
         checked("b.example.com", 0, 0, 0, 0, 0);
