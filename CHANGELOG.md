@@ -17,7 +17,7 @@ All notable changes to this project are documented here. The format follows
   1 and the server's top importance (remote access) 2. P1 is 7 points or more,
   P2 4 to 6, P3 1 to 3. The table starts in this order, hosts in scope first,
   then by risk and name. Hover a cell for the reasons. The score is worked out
-  in the table only: it is not saved, exported or sent.
+  in the table and the CSV export only: it is not saved or sent.
 - Three *Show* filters, *Breach in last 6 / 12 / 24 months*, keep the hosts
   whose latest breach is not older than that. The Latest breach cell gets a
   soft background when its date is within the chosen period (12 months when no
@@ -223,6 +223,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- The CSV export gets four columns at the end: `type` (the server's importance, 3
+  remote access to 0 other), `triage` (the status code), `start_here` (P1 to P4)
+  and `login_kind` (the login page code). The old columns and their order are
+  unchanged. A value that is not known is an empty cell. *Copy as CSV* in the
+  row menu keeps its own columns.
 - The results table stays light on large domains. Sorting by Host and the other
   text columns is cheaper, a scan of another domain no longer redraws the table,
   and Burp's scope is asked in the background, so *Add to scope* no longer

@@ -41,9 +41,9 @@ class ResultsExportTest {
         assertEquals("Sent in the weekly report.", hosts.get(0).getAsJsonObject().get("note").getAsString());
         assertEquals("new", hosts.get(1).getAsJsonObject().get("triage").getAsString());
         assertTrue(hosts.get(1).getAsJsonObject().get("note").isJsonNull());
-        assertFalse(ResultsExport.csv(List.of(marked), h -> true).contains("Sent in the weekly report."));
-        assertEquals(ResultsExport.csv(List.of(leaky), h -> true).lines().findFirst().orElseThrow(),
-                ResultsExport.csv(List.of(marked), h -> true).lines().findFirst().orElseThrow());
+        assertFalse(ResultsExport.csv(List.of(marked), h -> true, AT).contains("Sent in the weekly report."));
+        assertEquals(ResultsExport.csv(List.of(leaky), h -> true, AT).lines().findFirst().orElseThrow(),
+                ResultsExport.csv(List.of(marked), h -> true, AT).lines().findFirst().orElseThrow());
     }
 
     @Test
@@ -100,8 +100,8 @@ class ResultsExportTest {
         assertEquals("fortigate_vpn", login.get("type").getAsString());
         assertEquals("/remote/login", login.get("path").getAsString());
         assertTrue(hosts.get(1).getAsJsonObject().get("login_page").isJsonNull());
-        assertTrue(ResultsExport.csv(List.of(r), h -> true).strip().endsWith(",FortiGate SSL VPN at /remote/login,"),
-                ResultsExport.csv(List.of(r), h -> true));
+        assertTrue(ResultsExport.csv(List.of(r), h -> true, AT).strip().endsWith(",FortiGate SSL VPN at /remote/login,,,new,P1,fortigate_vpn"),
+                ResultsExport.csv(List.of(r), h -> true, AT));
     }
 
     @Test
@@ -115,20 +115,35 @@ class ResultsExportTest {
     void csvHasOneLinePerHost() {
         assertEquals("""
                 host,domain,status,risk,scope,stealer,work_accounts,personal_accounts,db_records,latest_breach,checked_at,breach_sources,\
-                findings,login_page,change
+                findings,login_page,change,type,triage,start_here,login_kind
                 vpn.example.com,example.com,Checked (leaks found),High,in,12,3,1,40,2024-03,2026-11-17T20:00:00Z,Stealer Logs: 12 (2024-03); \
-                Collection #1: 3,Infostealer records linked to host (high); Work accounts found in breaches (high),,
-                old.example.com,example.com,Check failed,,out,,,,,,2026-11-17T20:00:00Z,,,,
-                new.example.com,example.com,Not checked yet,,out,,,,,,,,,,
-                """, ResultsExport.csv(rows, h -> h.startsWith("vpn.")));
+                Collection #1: 3,Infostealer records linked to host (high); Work accounts found in breaches (high),,,,new,P2,
+                old.example.com,example.com,Check failed,,out,,,,,,2026-11-17T20:00:00Z,,,,,,new,P4,
+                new.example.com,example.com,Not checked yet,,out,,,,,,,,,,,,new,P4,
+                """, ResultsExport.csv(rows, h -> h.startsWith("vpn."), AT));
+    }
+
+    @Test
+    void csvEndsWithTypeTriageStartHereAndLoginKind() {
+        HostResult remote = leaky.withLogin(new LoginPage(LoginPage.Kind.KNOWN_PATH, "FortiGate SSL VPN", "/remote/login"))
+                .withTriage(new pro.hirdman.radar.model.Triage(pro.hirdman.radar.model.Triage.Status.REPORTED, "=note")).withPriority(3);
+        String[] head = ResultsExport.csv(List.of(remote), h -> false, AT).lines().findFirst().orElseThrow().split(",");
+        assertEquals(List.of("type", "triage", "start_here", "login_kind"), List.of(head).subList(head.length - 4, head.length));
+        String line = ResultsExport.csv(List.of(remote), h -> false, AT).lines().toList().get(1);
+        assertTrue(line.endsWith(",3,reported,P1,fortigate_vpn"), line);
+        assertFalse(line.contains("=note"), line);
+        // A breach inside the last 12 months before the export makes 3 (Infostealer) + 1 = 4 points, P2.
+        HostResult recent = new HostResult("b.example.com", "example.com", HostStatus.CHECKED, 1, 0, 0, 0, List.of(), AT,
+                List.of(new BreachSource("Stealer Logs", "2026-05", 1)));
+        assertTrue(ResultsExport.csv(List.of(recent), h -> false, AT).strip().endsWith(",,,new,P2,"));
     }
 
     @Test
     void csvQuotesCellsAndDefusesFormulas() {
         HostResult odd = new HostResult("a.example.com", "example.com", HostStatus.CHECKED, 1, 0, 0, 0,
                 List.of(f("=HYPERLINK(\"http://x\",\"y\")", "low")), AT);
-        String line = ResultsExport.csv(List.of(odd), h -> false).lines().toList().get(1);
-        assertTrue(line.endsWith(",\"'=HYPERLINK(\"\"http://x\"\",\"\"y\"\") (low)\",,"), line);
+        String line = ResultsExport.csv(List.of(odd), h -> false, AT).lines().toList().get(1);
+        assertTrue(line.endsWith(",\"'=HYPERLINK(\"\"http://x\"\",\"\"y\"\") (low)\",,,,new,P3,"), line);
         assertEquals("", ResultsExport.cell(""));
         assertEquals("'+1", ResultsExport.cell("+1"));
         assertEquals("'-1", ResultsExport.cell("-1"));
@@ -149,11 +164,11 @@ class ResultsExportTest {
     void theChangeSinceThePreviousCheckIsExported() {
         HostResult again = leaky.withPrevious(new HostResult.Previous(2, 3, 1, 41, AT.minusSeconds(3600)));
         HostResult first = leaky.withPrevious(HostResult.Previous.FIRST);
-        String csv = ResultsExport.csv(List.of(again, first, unknown), h -> true);
+        String csv = ResultsExport.csv(List.of(again, first, unknown), h -> true, AT);
         List<String> lines = csv.lines().toList();
-        assertTrue(lines.get(1).endsWith(",\"Infostealer +10, DB records -1\""), lines.get(1));
-        assertTrue(lines.get(2).endsWith(",new"), lines.get(2));
-        assertTrue(lines.get(3).endsWith(","), lines.get(3));
+        assertTrue(lines.get(1).contains(",\"Infostealer +10, DB records -1\","), lines.get(1));
+        assertTrue(lines.get(2).contains(",new,,new,"), lines.get(2));
+        assertTrue(lines.get(3).contains(",,,,,new,P4,"), lines.get(3));
 
         JsonArray hosts = JsonParser.parseString(ResultsExport.json("example.com", List.of(again, first, unknown), h -> true, null,
                 "0.1.0", AT)).getAsJsonObject().getAsJsonArray("hosts");

@@ -7,6 +7,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Predicate;
@@ -18,6 +19,7 @@ import pro.hirdman.radar.api.Json;
 import pro.hirdman.radar.api.ServerEvent.BreachSource;
 import pro.hirdman.radar.api.ServerEvent.Finding;
 import pro.hirdman.radar.issues.IssuePlanner;
+import pro.hirdman.radar.model.AttackOrder;
 import pro.hirdman.radar.model.DomainCard;
 import pro.hirdman.radar.model.HostResult;
 import pro.hirdman.radar.model.Risk;
@@ -29,7 +31,8 @@ public final class ResultsExport {
     /** The JSON layout: 2 writes codes for status, risk and login page; a file without it is from 0.2, which wrote labels. */
     static final int SCHEMA = 2;
     static final String HEADER = "host,domain,status,risk,scope,stealer,work_accounts,personal_accounts,db_records,latest_breach,"
-            + "checked_at,breach_sources,findings,login_page,change";
+            + "checked_at,breach_sources,findings,login_page,change,"
+            + "type,triage,start_here,login_kind";
     private static final Gson PRETTY = new GsonBuilder().setPrettyPrinting().serializeNulls().disableHtmlEscaping().create();
 
     private static final Gson LINES = new GsonBuilder().serializeNulls().disableHtmlEscaping().create();
@@ -176,7 +179,13 @@ public final class ResultsExport {
         return b.toString();
     }
 
-    public static String csv(List<HostResult> rows, Predicate<String> inScope) {
+    /**
+     * The columns of 0.2.0 first, then type (the server's priority 0 to 3), triage (the status code), start_here (P1 to P4,
+     * worked out as in the table, a breach is recent within {@link AttackOrder#RECENT_MONTHS} months of {@code now}, by UTC
+     * day) and login_kind (the login page's code); an absent value is an empty cell.
+     */
+    public static String csv(List<HostResult> rows, Predicate<String> inScope, Instant now) {
+        long cutoff = AttackOrder.cutoffDay(now.atZone(ZoneOffset.UTC).toLocalDate(), AttackOrder.RECENT_MONTHS);
         StringBuilder b = new StringBuilder(HEADER).append('\n');
         for (HostResult r : rows) {
             boolean counted = r.checked();
@@ -187,7 +196,10 @@ public final class ResultsExport {
                     counted ? String.valueOf(r.stealer()) : "", counted ? String.valueOf(r.work()) : "",
                     counted ? String.valueOf(r.personal()) : "", counted ? String.valueOf(r.dbRecords()) : "",
                     Objects.toString(r.latestBreach(), ""), r.checkedAt() == null ? "" : r.checkedAt().toString(),
-                    sources(r), findings, r.login() == null ? "" : r.login().label() + " at " + r.login().path(), r.changeText())
+                    sources(r), findings, r.login() == null ? "" : r.login().label() + " at " + r.login().path(), r.changeText(),
+                    r.priority() == null ? "" : String.valueOf(r.priority()), r.triage().status().code(),
+                    AttackOrder.band(AttackOrder.points(r, AttackOrder.recent(AttackOrder.breachDay(r.latestBreach()), cutoff))),
+                    r.login() == null ? "" : r.login().code())
                     .map(ResultsExport::cell).collect(Collectors.joining(","))).append('\n');
         }
         return b.toString();

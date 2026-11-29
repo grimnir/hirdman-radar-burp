@@ -95,6 +95,6 @@ final class FormatSample {
     }
 
     static String csv() {
-        return ResultsExport.csv(rows(), FormatSample::inScope);
+        return ResultsExport.csv(rows(), FormatSample::inScope, NOW);
     }
 }

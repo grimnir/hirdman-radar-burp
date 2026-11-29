@@ -181,7 +181,7 @@ final class ExportActions {
             String text = switch (ext) {
                 case "json" -> ResultsExport.json(domain, rows, inScope, site, Version.current(), Instant.now(), card);
                 case "jsonl" -> ResultsExport.jsonLines(rows, inScope, Version.current(), Instant.now());
-                default -> ResultsExport.csv(rows, inScope);
+                default -> ResultsExport.csv(rows, inScope, Instant.now());
             };
             replace(path, text);
             log.info("Hirdman Radar: exported " + StatusText.count(rows.size(), "host") + " to " + path);
