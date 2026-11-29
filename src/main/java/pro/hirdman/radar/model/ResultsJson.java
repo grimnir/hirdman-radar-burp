@@ -167,10 +167,24 @@ public final class ResultsJson {
 
     /** Adds the saved rows to {@code store}, up to {@link #MAX_ROWS} in the store. Never throws; problems go to {@code errors}. */
     public static void readInto(ResultStore store, @Nullable String json, Consumer<String> errors) {
-        readInto(store, json, errors, MAX_CHARS, MAX_ROWS);
+        readInto(store, json, errors, null, MAX_CHARS, MAX_ROWS);
+    }
+
+    /**
+     * {@link #readInto(ResultStore, String, Consumer)} for the block saved under {@code domain}: a header that names another
+     * domain gives no card and no history, so it cannot overwrite that domain's own. Null takes any header, as for a block
+     * of an older version that holds no header.
+     */
+    public static void readInto(ResultStore store, @Nullable String json, Consumer<String> errors, @Nullable String domain) {
+        readInto(store, json, errors, domain, MAX_CHARS, MAX_ROWS);
     }
 
     static void readInto(ResultStore store, @Nullable String json, Consumer<String> errors, int maxChars, int maxRows) {
+        readInto(store, json, errors, null, maxChars, maxRows);
+    }
+
+    private static void readInto(ResultStore store, @Nullable String json, Consumer<String> errors, @Nullable String domain,
+            int maxChars, int maxRows) {
         if (json == null || json.isBlank()) {
             return;
         }
@@ -194,7 +208,7 @@ public final class ResultsJson {
             return;
         }
         block.rows.forEach(store::put);
-        block.header.ifPresent(h -> {
+        block.header.filter(h -> domain == null || domain.equals(h.domain())).ifPresent(h -> {
             DomainCard card = h.card();
             if (card != null) {
                 store.restoreCards(Map.of(h.domain(), card));

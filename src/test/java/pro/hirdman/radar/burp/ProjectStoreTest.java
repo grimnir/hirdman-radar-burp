@@ -183,6 +183,24 @@ class ProjectStoreTest {
     }
 
     @Test
+    void aBlockWhoseHeaderNamesAnotherDomainGivesNoCardAndNoHistory() {
+        ResultStore s = project.load();
+        check(s, "example.com", "a.example.com");
+        s.card("example.com", new pro.hirdman.radar.model.DomainCard(120L, 45L, "high", 612, 400));
+        s.recordCheck("example.com", java.time.Instant.parse("2026-11-01T10:00:00Z"));
+        project.tick();
+        strings.put(OTHER, strings.remove(EXAMPLE));
+        ProjectStore again = new ProjectStore(data, errors::add, this::error, TestJobs.timer());
+        ResultStore loaded = again.load();
+        assertTrue(loaded.host("a.example.com").isPresent(), "the rows still load");
+        assertTrue(loaded.card("example.com").isEmpty());
+        assertTrue(loaded.history("example.com").isEmpty());
+        assertTrue(loaded.card("other.org").isEmpty());
+        assertTrue(loaded.history("other.org").isEmpty());
+        again.close();
+    }
+
+    @Test
     void theHistoryOfADomainIsSavedInItsHeaderAndComesBack() {
         ResultStore s = project.load();
         check(s, "example.com", "a.example.com");

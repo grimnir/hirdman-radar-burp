@@ -271,7 +271,7 @@ public final class ProjectStore {
             if (key.startsWith(DOMAIN_PREFIX)) {
                 String domain = key.substring(DOMAIN_PREFIX.length());
                 String saved = data.getString(key);
-                if (!readClean(store, saved)) {
+                if (!readClean(store, saved, domain)) {
                     if (saved.length() > MAX_UNREADABLE_COPY) {
                         errors.accept("Hirdman Radar: the unreadable saved results of " + domain
                                 + " are too large to keep a copy, they are replaced on the next save of that domain");
@@ -303,18 +303,21 @@ public final class ProjectStore {
             return;
         }
         // The old key goes away after the move, so a copy of any size does not grow the project.
-        if (readClean(store, saved) || keepAside(asideKey, saved)) {
+        if (readClean(store, saved, null) || keepAside(asideKey, saved)) {
             moved.put(key, domain);
         }
     }
 
-    /** Reads one saved block into the store; false when some of it could not be read, as {@code errors} heard. */
-    private boolean readClean(ResultStore store, String saved) {
+    /**
+     * Reads one saved block into the store; false when some of it could not be read, as {@code errors} heard. The header is
+     * taken only when it names {@code domain}, the domain of the block's key; null for an old key.
+     */
+    private boolean readClean(ResultStore store, String saved, @Nullable String domain) {
         AtomicBoolean unclean = new AtomicBoolean();
         ResultsJson.readInto(store, saved, e -> {
             unclean.set(true);
             errors.accept(e);
-        });
+        }, domain);
         return !unclean.get();
     }
 
