@@ -94,10 +94,11 @@ All notable changes to this project are documented here. The format follows
   palette (Ctrl+K): *Hirdman Radar: Check selected hosts for leaks*
   (Ctrl+Alt+Shift+R), *Hirdman Radar: Show in Hirdman Radar tab*
   (Ctrl+Alt+Shift+T) and *Hirdman Radar: Find and check domain of selected
-  host* (Ctrl+Alt+Shift+D, the domain of the first selected host). They ask
+  host* (Ctrl+Alt+Shift+Y, the domain of the first selected host). They ask
   the same question before more than 50 hosts and send nothing in a Private
-  project. Burp notes a combination taken by something else in the
-  extension's Errors tab, and the command stays in the palette; Burp 2026.9
+  project. A combination Burp cannot register is logged once in the
+  extension's Output tab, and the command stays in the context menu and the
+  palette; Burp 2026.9
   and later can change it in Settings > User interface > Hotkeys.
 - More login pages are known from Burp's traffic: GitLab (/users/sign_in), Jira
   (/login.jsp), Confluence (/login.action), SonicWall SSL VPN (/cgi-bin/welcome),
@@ -395,6 +396,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The hotkey of *Find and check domain of selected host* is now
+  Ctrl+Alt+Shift+Y: Ctrl+Alt+Shift+D is already assigned in Burp. A hotkey Burp
+  cannot register is logged once, not once per context.
 - Import JSON opens every finding of an export written by 0.1.0. That version
   wrote no finding kind, and the findings of a host were merged into one.
 - Cancelling a job while its server job is being created no longer leaves

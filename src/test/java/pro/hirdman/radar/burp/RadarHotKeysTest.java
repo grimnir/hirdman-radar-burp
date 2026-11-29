@@ -141,25 +141,64 @@ class RadarHotKeysTest {
         assertEquals(RadarMenu.MAX_HOSTS, queue.jobs().get(0).hosts().size());
     }
 
-    @Test
-    void aHotkeyBurpRefusesIsLoggedAndTheOthersStillCount() {
-        List<String> registered = new ArrayList<>();
+    private static Registration registration(boolean registered, List<String> gone, String name) {
+        return fake(Registration.class, (m, a) -> {
+            if (m.equals("deregister")) {
+                gone.add(name);
+                return Fakes.DEFAULT;
+            }
+            return registered;
+        });
+    }
+
+    private List<Registration> registerRefusing(String refused, boolean throwing, List<String> registered, List<String> gone,
+            List<String> logged) {
         UserInterface ui = fake(UserInterface.class, (m, a) -> {
             HotKey hotKey = (HotKey) a[1];
-            if (hotKey.name().equals(RadarHotKeys.SHOW)) {
+            boolean refuse = hotKey.name().equals(refused);
+            if (refuse && throwing) {
                 throw new IllegalArgumentException("taken");
             }
-            registered.add(hotKey.name());
-            return fake(Registration.class, Map.of());
+            String name = a[0] + " " + hotKey.name();
+            if (!refuse) {
+                registered.add(name);
+            }
+            return registration(!refuse, gone, name);
         });
-        List<String> errors = new ArrayList<>();
-        List<Registration> registrations = keys.register(ui, (name, k) -> fake(HotKey.class, Map.of("name", name, "hotkey", k)),
-                (m, e) -> errors.add(m + ": " + e.getMessage()));
+        return keys.register(ui, (name, k) -> fake(HotKey.class, Map.of("name", name, "hotkey", k)), logged::add);
+    }
+
+    @Test
+    void aHotkeyBurpRefusesWithAnExceptionIsLoggedOnceAndTheOthersStillRegister() {
+        List<String> registered = new ArrayList<>();
+        List<String> gone = new ArrayList<>();
+        List<String> logged = new ArrayList<>();
+        List<Registration> registrations = registerRefusing(RadarHotKeys.SHOW, true, registered, gone, logged);
         assertEquals(10, registrations.size());
         assertEquals(10, registered.size());
-        assertEquals(5, errors.size());
-        assertEquals("Hirdman Radar: Burp did not take the hotkey Ctrl+Alt+Shift+T of \"Hirdman Radar: Show in Hirdman Radar tab\""
-                + ": taken", errors.get(0));
+        assertEquals(List.of("Hirdman Radar: Burp did not take the hotkey Ctrl+Alt+Shift+T of \"" + RadarHotKeys.SHOW
+                + "\"; it is still in the context menu and the command palette."), logged);
+        registrations.forEach(Registration::deregister);
+        assertEquals(registered.size(), gone.size());
+    }
+
+    @Test
+    void aHotkeyBurpAcceptsButDoesNotRegisterIsLoggedOnceToo() {
+        List<String> registered = new ArrayList<>();
+        List<String> gone = new ArrayList<>();
+        List<String> logged = new ArrayList<>();
+        List<Registration> registrations = registerRefusing(RadarHotKeys.FIND, false, registered, gone, logged);
+        assertEquals(10, registrations.size());
+        assertEquals(1, logged.size());
+        assertTrue(logged.get(0).contains(RadarHotKeys.KEYS.get(RadarHotKeys.FIND)), logged.get(0));
+        assertTrue(logged.get(0).contains("command palette"), logged.get(0));
+        registrations.forEach(Registration::deregister);
+        assertEquals(registered.size(), gone.size());
+    }
+
+    @Test
+    void findUsesTheCombinationOfTheDocs() {
+        assertEquals("Ctrl+Alt+Shift+Y", RadarHotKeys.KEYS.get(RadarHotKeys.FIND));
     }
 
     @Test
@@ -174,20 +213,15 @@ class RadarHotKeysTest {
             String name = ((HotKeyContext) a[0]) + " " + hotKey.name() + " " + hotKey.hotkey();
             registered.add(name);
             handlers.put(hotKey.name(), (HotKeyHandler) a[2]);
-            return fake(Registration.class, (rm, ra) -> {
-                if (rm.equals("deregister")) {
-                    gone.add(name);
-                }
-                return Fakes.DEFAULT;
-            });
+            return registration(true, gone, name);
         });
         List<Registration> registrations = keys.register(ui, (name, k) -> fake(HotKey.class, Map.of("name", name, "hotkey", k)),
-                (m, e) -> told.add(m));
+                told::add);
         assertEquals(15, registered.size());
         for (HotKeyContext c : HotKeyContext.values()) {
             assertTrue(registered.contains(c + " Hirdman Radar: Check selected hosts for leaks Ctrl+Alt+Shift+R"), registered.toString());
             assertTrue(registered.contains(c + " Hirdman Radar: Show in Hirdman Radar tab Ctrl+Alt+Shift+T"), registered.toString());
-            assertTrue(registered.contains(c + " Hirdman Radar: Find and check domain of selected host Ctrl+Alt+Shift+D"),
+            assertTrue(registered.contains(c + " Hirdman Radar: Find and check domain of selected host Ctrl+Alt+Shift+Y"),
                     registered.toString());
         }
         handlers.get(RadarHotKeys.CHECK).handle(event("a.example.com"));

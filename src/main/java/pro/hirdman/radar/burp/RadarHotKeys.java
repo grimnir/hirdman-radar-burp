@@ -11,7 +11,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Executor;
-import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -30,7 +29,7 @@ public final class RadarHotKeys {
     static final String SHOW = "Hirdman Radar: Show in Hirdman Radar tab";
     static final String FIND = "Hirdman Radar: Find and check domain of selected host";
     /** Rare combinations in the format of Burp's settings; a taken one is reported by Burp and stays in the palette. */
-    static final Map<String, String> KEYS = Map.of(CHECK, "Ctrl+Alt+Shift+R", SHOW, "Ctrl+Alt+Shift+T", FIND, "Ctrl+Alt+Shift+D");
+    static final Map<String, String> KEYS = Map.of(CHECK, "Ctrl+Alt+Shift+R", SHOW, "Ctrl+Alt+Shift+T", FIND, "Ctrl+Alt+Shift+Y");
     static final String PRIVATE = "Private project: nothing is sent to the radar server.";
 
     private final RadarMenu menu;
@@ -46,27 +45,36 @@ public final class RadarHotKeys {
 
     /**
      * Registers the three commands in every table and editor that has selected requests; unload deregisters them. A
-     * combination Burp refuses is logged and the rest still work.
+     * combination Burp refuses, by an exception or by not registering it, is logged once and the rest still work.
      */
     public static List<Registration> register(UserInterface ui, RadarMenu menu, Supplier<Component> dialogParent,
-            BiConsumer<String, Throwable> error) {
+            Consumer<String> log) {
         RadarHotKeys keys = new RadarHotKeys(menu, text -> JOptionPane.showMessageDialog(dialogParent.get(), text,
                 "Hirdman Radar", JOptionPane.INFORMATION_MESSAGE), RadarHotKeys::onEdt);
-        return keys.register(ui, HotKey::hotKey, error);
+        return keys.register(ui, HotKey::hotKey, log);
     }
 
-    List<Registration> register(UserInterface ui, BiFunction<String, String, HotKey> hotKey,
-            BiConsumer<String, Throwable> error) {
+    List<Registration> register(UserInterface ui, BiFunction<String, String, HotKey> hotKey, Consumer<String> log) {
         List<Registration> out = new ArrayList<>();
         for (String command : List.of(CHECK, SHOW, FIND)) {
             String keys = KEYS.get(command);
             HotKey key = hotKey.apply(command, keys);
+            boolean refused = false;
             for (HotKeyContext context : HotKeyContext.values()) {
                 try {
-                    out.add(ui.registerHotKeyHandler(context, key, handler(command)));
+                    Registration r = ui.registerHotKeyHandler(context, key, handler(command));
+                    if (r.isRegistered()) {
+                        out.add(r);
+                    } else {
+                        refused = true;
+                    }
                 } catch (RuntimeException e) {
-                    error.accept("Hirdman Radar: Burp did not take the hotkey " + keys + " of \"" + command + "\"", e);
+                    refused = true;
                 }
+            }
+            if (refused) {
+                log.accept("Hirdman Radar: Burp did not take the hotkey " + keys + " of \"" + command
+                        + "\"; it is still in the context menu and the command palette.");
             }
         }
         return out;

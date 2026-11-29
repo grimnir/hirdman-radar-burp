@@ -219,7 +219,7 @@ public final class HirdmanRadar implements BurpExtension {
                 tab::sendToOrganizer);
         api.userInterface().registerContextMenuItemsProvider(radarMenu);
         // The same actions on a hotkey or from Burp's command palette.
-        List<Registration> hotKeys = RadarHotKeys.register(api.userInterface(), radarMenu, suiteFrame, log::logToError);
+        List<Registration> hotKeys = RadarHotKeys.register(api.userInterface(), radarMenu, suiteFrame, log::logToOutput);
         // Both editions: the main actions and the Private project switch, from any tool.
         Registration menuBar = Edt.call(() -> RadarMenuBar.register(api.userInterface(), new RadarMenuBar.Actions(
                 () -> RadarMenu.showTab(tab), tab::checkInScopeHosts, tab::importJson, api.userInterface()::openSettingsWindow),
