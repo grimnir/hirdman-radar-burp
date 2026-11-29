@@ -10,7 +10,7 @@ class VersionTest {
 
     @Test
     void currentIsBuildVersion() {
-        assertEquals("0.2.0", Version.current());
+        assertEquals("0.3.0", Version.current());
     }
 
     @Test
