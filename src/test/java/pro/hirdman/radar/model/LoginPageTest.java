@@ -120,6 +120,19 @@ class LoginPageTest {
     }
 
     @Test
+    void theRemoteAccessGroupHoldsOnlyRealKnownPathLabels() {
+        Set<String> remote = Set.of("AD FS sign-in", "Outlook on the web", "Exchange admin center", "FortiGate SSL VPN",
+                "Cisco AnyConnect VPN", "Ivanti Connect Secure VPN", "Palo Alto GlobalProtect VPN", "Citrix Gateway",
+                "F5 BIG-IP APM", "Keycloak sign-in", "Remote Desktop Web Access", "CAS sign-in", "SonicWall SSL VPN", "Sophos",
+                "Check Point", "VMware Horizon");
+        assertEquals(remote, LoginPage.remoteLabels());
+        assertTrue(LoginPage.labels().containsAll(LoginPage.remoteLabels()));
+        assertTrue(new LoginPage(Kind.KNOWN_PATH, "Citrix Gateway", "/vpn/index.html").remoteAccess());
+        assertFalse(new LoginPage(Kind.KNOWN_PATH, "WordPress login", "/wp-login.php").remoteAccess());
+        assertFalse(new LoginPage(Kind.HTTP_AUTH, "NTLM sign-in", "/").remoteAccess(), "only a known path is in the group");
+    }
+
+    @Test
     void theCodeTableCoversEveryLabelThePluginCanProduce() {
         assertEquals(LoginPage.labels(), LoginPage.codes().keySet());
         assertTrue(LoginPage.knownType("owa", false) && !LoginPage.knownType("owa", true));

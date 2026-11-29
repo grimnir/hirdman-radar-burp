@@ -5,7 +5,6 @@ import java.time.LocalDate;
 import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -20,11 +19,6 @@ public final class AttackOrder {
     public static final int RECENT_MONTHS = 12;
     static final int P1 = 7;
     static final int P2 = 4;
-    /** Labels of VPN, single sign-on and remote access pages; any other known product is worth less. */
-    private static final Set<String> REMOTE = Set.of("AD FS sign-in", "Outlook on the web", "Exchange admin center",
-            "FortiGate SSL VPN", "Cisco AnyConnect VPN", "Ivanti Connect Secure VPN", "Palo Alto GlobalProtect VPN",
-            "Citrix Gateway", "F5 BIG-IP APM", "Keycloak sign-in", "Remote Desktop Web Access", "CAS sign-in",
-            "SonicWall SSL VPN", "Sophos", "Check Point", "VMware Horizon");
     private static final List<String> BANDS = List.of("P1", "P2", "P3", "P4");
 
     private AttackOrder() {
@@ -40,7 +34,8 @@ public final class AttackOrder {
         if (login != null) {
             p += switch (login.kind()) {
                 case FEDERATED -> 3;
-                case KNOWN_PATH -> REMOTE.contains(login.label()) ? 3 : 2;
+                // Any other known product is worth less.
+                case KNOWN_PATH -> login.remoteAccess() ? 3 : 2;
                 case HTTP_AUTH -> 2;
                 case PASSWORD_FORM -> 1;
             };

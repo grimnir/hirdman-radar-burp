@@ -39,6 +39,8 @@ public record LoginPage(Kind kind, String label, String path) {
     private static final Map<String, String> PATHS = new LinkedHashMap<>();
     private static final Map<String, String> SCHEMES = Map.of("basic", "HTTP Basic sign-in", "ntlm", "NTLM sign-in",
             "negotiate", "Windows sign-in (Negotiate)", "digest", "HTTP Digest sign-in");
+    /** Labels of VPN, single sign-on and remote access pages, which a pentest tries first. */
+    private static final Set<String> REMOTE = new HashSet<>();
     private static final Set<String> LABELS = new HashSet<>();
     /** The stable name of each label in the JSON export, so a label can be reworded without breaking files. */
     private static final Map<String, String> CODES = Map.ofEntries(Map.entry(PASSWORD_FORM, "password_form"),
@@ -57,34 +59,55 @@ public record LoginPage(Kind kind, String label, String path) {
     private static final Map<String, String> BY_CODE = new HashMap<>();
 
     static {
-        PATHS.put("/adfs/ls/", "AD FS sign-in");
-        PATHS.put("/owa/", "Outlook on the web");
-        PATHS.put("/ecp/", "Exchange admin center");
-        PATHS.put("/remote/login", "FortiGate SSL VPN");
-        PATHS.put("/+cscoe+/", "Cisco AnyConnect VPN");
-        PATHS.put("/dana-na/", "Ivanti Connect Secure VPN");
-        PATHS.put("/global-protect/", "Palo Alto GlobalProtect VPN");
-        PATHS.put("/logon/logonpoint/", "Citrix Gateway");
-        PATHS.put("/vpn/index.html", "Citrix Gateway");
-        PATHS.put("/my.policy", "F5 BIG-IP APM");
-        PATHS.put("/auth/realms/", "Keycloak sign-in");
-        PATHS.put("/rdweb/", "Remote Desktop Web Access");
-        PATHS.put("/wp-login.php", "WordPress login");
-        PATHS.put("/cas/login", "CAS sign-in");
-        PATHS.put("/users/sign_in", "GitLab");
-        PATHS.put("/login.jsp", "Jira");
-        PATHS.put("/login.action", "Confluence");
-        PATHS.put("/cgi-bin/welcome", "SonicWall SSL VPN");
-        PATHS.put("/userportal/", "Sophos");
-        PATHS.put("/sslvpn/login/", "Check Point");
-        PATHS.put("/portal/webclient/", "VMware Horizon");
-        PATHS.put("/zimbra/", "Zimbra");
+        remote("/adfs/ls/", "AD FS sign-in");
+        remote("/owa/", "Outlook on the web");
+        remote("/ecp/", "Exchange admin center");
+        remote("/remote/login", "FortiGate SSL VPN");
+        remote("/+cscoe+/", "Cisco AnyConnect VPN");
+        remote("/dana-na/", "Ivanti Connect Secure VPN");
+        remote("/global-protect/", "Palo Alto GlobalProtect VPN");
+        remote("/logon/logonpoint/", "Citrix Gateway");
+        remote("/vpn/index.html", "Citrix Gateway");
+        remote("/my.policy", "F5 BIG-IP APM");
+        remote("/auth/realms/", "Keycloak sign-in");
+        remote("/rdweb/", "Remote Desktop Web Access");
+        other("/wp-login.php", "WordPress login");
+        remote("/cas/login", "CAS sign-in");
+        other("/users/sign_in", "GitLab");
+        other("/login.jsp", "Jira");
+        other("/login.action", "Confluence");
+        remote("/cgi-bin/welcome", "SonicWall SSL VPN");
+        remote("/userportal/", "Sophos");
+        remote("/sslvpn/login/", "Check Point");
+        remote("/portal/webclient/", "VMware Horizon");
+        other("/zimbra/", "Zimbra");
         LABELS.addAll(PATHS.values());
         LABELS.add(JENKINS);
         LABELS.addAll(FEDERATED);
         LABELS.addAll(SCHEMES.values());
         LABELS.add(PASSWORD_FORM);
         CODES.forEach((label, code) -> BY_CODE.put(code, label));
+    }
+
+    /** A known path of a VPN, single sign-on or remote access page. */
+    private static void remote(String prefix, String label) {
+        PATHS.put(prefix, label);
+        REMOTE.add(label);
+    }
+
+    /** A known path of another product. */
+    private static void other(String prefix, String label) {
+        PATHS.put(prefix, label);
+    }
+
+    /** The labels of {@link #remoteAccess} pages. */
+    static Set<String> remoteLabels() {
+        return Set.copyOf(REMOTE);
+    }
+
+    /** A known path of a VPN, single sign-on or remote access page. */
+    public boolean remoteAccess() {
+        return kind == Kind.KNOWN_PATH && REMOTE.contains(label);
     }
 
     /** Label to code, for every label the plugin can write. */
