@@ -121,6 +121,9 @@ public final class ResultsExport {
             }
             h.add("findings", findings);
             h.add("previous", previous(r.previous()));
+            // The reviewer's own status and note; they stay in the project and this file, never go to the server.
+            h.addProperty("triage", r.triage().status().code());
+            h.addProperty("note", r.triage().note().isEmpty() ? null : r.triage().note());
             hosts.add(h);
         }
         root.add("hosts", hosts);

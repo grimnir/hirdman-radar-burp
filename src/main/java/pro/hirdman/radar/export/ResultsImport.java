@@ -31,6 +31,7 @@ import pro.hirdman.radar.model.HostResult.Previous;
 import pro.hirdman.radar.model.HostStatus;
 import pro.hirdman.radar.model.LoginPage;
 import pro.hirdman.radar.model.Risk;
+import pro.hirdman.radar.model.Triage;
 
 /**
  * Reads a JSON file of {@link ResultsExport} back into rows. The file can come from anyone, so it is all or nothing: any
@@ -57,7 +58,7 @@ public final class ResultsImport {
     private static final Set<String> TOP = Set.of("tool", "schema", "version", "exported_at", "domain", "report_url", "note", "domain_card", "hosts");
     private static final Set<String> HOST = Set.of("host", "domain", "status", "risk", "in_scope", "stealer", "work_accounts",
             "personal_accounts", "db_records", "db_whole_domain", "priority", "latest_breach", "login_page", "breach_sources", "checked_at", "findings",
-            "previous");
+            "previous", "triage", "note");
     private static final Set<String> COUNTS = Set.of("stealer", "work_accounts", "personal_accounts", "db_records");
     private static final Set<String> FINDING = Set.of("name", "severity", "confidence", "kind");
     private static final Set<String> SOURCE = Set.of("name", "date", "count");
@@ -226,6 +227,12 @@ public final class ResultsImport {
             return skipRow(at + "risk is not a risk");
         }
         known(o, HOST, at);
+        // The reviewer's triage is read for its shape only: a project keeps its own, and an import never replaces it.
+        String triage = text(o, "triage", at);
+        if (triage != null && java.util.Arrays.stream(Triage.Status.values()).noneMatch(t -> t.code().equals(triage))) {
+            throw new Refused(at + "triage is not a status");
+        }
+        text(o, "note", at);
         if (present(o, "in_scope") && !(o.get("in_scope") instanceof JsonPrimitive p && p.isBoolean())) {
             throw new Refused(at + "in_scope is not true or false");
         }

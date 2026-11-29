@@ -68,12 +68,14 @@ public final class ResultsJson {
      * One host. New fields are optional: rows saved without them must still load. {@code replayed} is written only when true;
      * rows saved before it load as false. {@code previous} is left out when unknown; rows saved before it load without it.
      * {@code wholeDomain} (DB records count the whole domain) is written only when true; rows without it count the host alone.
-     * {@code priority} (0 to 3, the server's word on the subdomain) is left out when the server sent none.
+     * {@code priority} (0 to 3, the server's word on the subdomain) is left out when the server sent none. {@code triage} (the
+     * status name) and {@code note} are written only when the row is not New without a note; a value of any other kind loads as
+     * the default, so a damaged field does not lose the row.
      */
     private record Row(String host, String domain, String status, int stealer, int work, int personal, long dbRecords,
             List<SavedFinding> findings, @Nullable String checkedAt, List<SavedSource> sources, @Nullable SavedLogin login,
             @Nullable Boolean replayed, @Nullable SavedPrevious previous, @Nullable JsonElement wholeDomain,
-            @Nullable JsonElement priority) {
+            @Nullable JsonElement priority, @Nullable JsonElement triage, @Nullable JsonElement note) {
     }
 
     /** The domain card of the last scan; every part is optional. */
@@ -112,7 +114,9 @@ public final class ResultsJson {
                     r.sources().stream().map(s -> new SavedSource(s.name(), s.date(), s.count())).toList(),
                     r.login() == null ? null : new SavedLogin(r.login().kind().name(), r.login().label(), r.login().path()),
                     r.replayed() ? Boolean.TRUE : null, saved(r.previous()), r.wholeDomain() ? new JsonPrimitive(true) : null,
-                    r.priority() == null ? null : new JsonPrimitive(r.priority())));
+                    r.priority() == null ? null : new JsonPrimitive(r.priority()),
+                    r.triage().status() == Triage.Status.NEW ? null : new JsonPrimitive(r.triage().status().name()),
+                    r.triage().note().isEmpty() ? null : new JsonPrimitive(r.triage().note())));
         }
         Header header = card == null || card.isEmpty() || hosts.isEmpty() ? new Header(null, null)
                 : new Header(rows.iterator().next().domain(),
@@ -467,7 +471,7 @@ public final class ResultsJson {
         // Rows without a successful check carry no numbers, whatever the file says.
         if (status.get() == HostStatus.FOUND || status.get() == HostStatus.NOT_CHECKED) {
             return Optional.of(HostResult.withoutCounts(host.get(), domain.get(), status.get(), instant(r.checkedAt()))
-                    .withLogin(login).withPrevious(previous).withPriority(priority(r.priority())));
+                    .withLogin(login).withPrevious(previous).withPriority(priority(r.priority())).withTriage(triage(r)));
         }
         List<Finding> findings = r.findings() == null ? List.of() : r.findings().stream().filter(Objects::nonNull)
                 .map(f -> new Finding(f.kind(), f.severity(), f.confidence(), f.name(), f.detail(),
@@ -476,7 +480,16 @@ public final class ResultsJson {
         return Optional.of(new HostResult(host.get(), domain.get(), status.get(), Math.max(0, r.stealer()),
                 Math.max(0, r.work()), Math.max(0, r.personal()), Math.max(0, r.dbRecords()), findings, instant(r.checkedAt()),
                 restored(r.sources()), login, Boolean.TRUE.equals(r.replayed()), previous, truth(r.wholeDomain()),
-                priority(r.priority())));
+                priority(r.priority()), triage(r)));
+    }
+
+    /** The saved status and note; a field that is not a string is the default. */
+    private static Triage triage(Row r) {
+        return new Triage(Triage.Status.parse(string(r.triage())), Objects.toString(string(r.note()), ""));
+    }
+
+    private static @Nullable String string(@Nullable JsonElement e) {
+        return e instanceof JsonPrimitive p && p.isString() ? p.getAsString() : null;
     }
 
     /** A saved flag: true only for a JSON true; anything else, from a later plugin or a damaged file, is false. */

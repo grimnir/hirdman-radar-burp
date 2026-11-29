@@ -20,6 +20,7 @@ import pro.hirdman.radar.export.ResultsImport;
 import pro.hirdman.radar.model.HostResult;
 import pro.hirdman.radar.model.ResultStore;
 import pro.hirdman.radar.model.ResultsJson;
+import pro.hirdman.radar.model.Triage;
 
 /**
  * The golden files pin the exact bytes of the project block and the exports, so a renamed field or a changed column shows as
@@ -92,12 +93,13 @@ class FormatGoldenTest {
         ResultsImport.Imported in = ResultsImport.parse(Goldens.read("export-0.3.json"), FormatSample.NOW);
         assertEquals(List.of(), in.notes());
         assertEquals(0, in.skipped());
-        // The export carries counts and finding names, not the texts of the issues or whether a result was replayed.
+        // The export carries counts and finding names, not the texts of the issues or whether a result was replayed. It
+        // writes the triage, but an import does not take it in: the project's own triage is the reviewer's.
         Function<HostResult, HostResult> asExported = r -> new HostResult(r.host(), r.domain(), r.status(), r.stealer(),
                 r.work(), r.personal(), r.dbRecords(),
                 r.findings().stream().map(f -> new Finding(f.kind(), f.severity(), f.confidence(), f.name(), null, null, null))
                         .toList(),
-                r.checkedAt(), r.sources(), r.login(), false, r.previous(), r.wholeDomain(), r.priority());
+                r.checkedAt(), r.sources(), r.login(), false, r.previous(), r.wholeDomain(), r.priority(), Triage.NONE);
         assertEquals(FormatSample.rows().stream().map(asExported).toList(), in.rows());
     }
 

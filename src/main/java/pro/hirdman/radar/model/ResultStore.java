@@ -14,6 +14,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
+import java.util.function.UnaryOperator;
 import org.jspecify.annotations.Nullable;
 import pro.hirdman.radar.api.ServerEvent.Check;
 import pro.hirdman.radar.menu.ParentDomains;
@@ -239,7 +240,9 @@ public final class ResultStore {
             if (old != null && old.priority() != null) {
                 fresh = fresh.withPriority(old.priority());
             }
-            row = old == null || old.login() == null ? fresh : fresh.withLogin(old.login());
+            HostResult made = old == null || old.login() == null ? fresh : fresh.withLogin(old.login());
+            // The reviewer's status and note outlive a check.
+            row = old == null ? made : made.withTriage(old.triage());
             store(row);
         }
         fire(Set.of(row.domain()));
@@ -317,6 +320,7 @@ public final class ResultStore {
                     if (old.login() != null && old.login().betterThan(row.login())) {
                         row = row.withLogin(old.login());
                     }
+                    row = row.withTriage(old.triage());
                     updated++;
                     domains.add(old.domain());
                 }
@@ -362,6 +366,32 @@ public final class ResultStore {
 
     private static boolean newer(HostResult row, HostResult old) {
         return row.checkedAt() != null && (old.checkedAt() == null || row.checkedAt().isAfter(old.checkedAt()));
+    }
+
+    /**
+     * Changes the triage of the hosts that have a row, each from its own: {@code change} gets the row's triage and returns the
+     * new one. Returns how many rows changed; change listeners hear once, and only when some did.
+     */
+    public int triage(Collection<String> hosts, UnaryOperator<Triage> change) {
+        int changed = 0;
+        Set<String> domains = new LinkedHashSet<>();
+        synchronized (this) {
+            for (String raw : hosts) {
+                HostResult row = HostNames.normalize(raw).map(rows::get).orElse(null);
+                if (row != null) {
+                    Triage now = change.apply(row.triage());
+                    if (!now.equals(row.triage())) {
+                        store(row.withTriage(now));
+                        domains.add(row.domain());
+                        changed++;
+                    }
+                }
+            }
+        }
+        if (changed > 0) {
+            fire(Set.copyOf(domains));
+        }
+        return changed;
     }
 
     public void remove(Collection<String> hosts) {

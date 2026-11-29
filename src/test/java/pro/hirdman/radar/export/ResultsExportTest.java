@@ -32,6 +32,21 @@ class ResultsExportTest {
     final List<HostResult> rows = List.of(leaky, unknown, found);
 
     @Test
+    void jsonCarriesTheTriageStatusAndNoteAndTheCsvDoesNot() {
+        HostResult marked = leaky.withTriage(new pro.hirdman.radar.model.Triage(pro.hirdman.radar.model.Triage.Status.REPORTED,
+                "Sent in the weekly report."));
+        String json = ResultsExport.json("example.com", List.of(marked, unknown), h -> true, null, "0.3.0", AT);
+        JsonArray hosts = JsonParser.parseString(json).getAsJsonObject().getAsJsonArray("hosts");
+        assertEquals("reported", hosts.get(0).getAsJsonObject().get("triage").getAsString());
+        assertEquals("Sent in the weekly report.", hosts.get(0).getAsJsonObject().get("note").getAsString());
+        assertEquals("new", hosts.get(1).getAsJsonObject().get("triage").getAsString());
+        assertTrue(hosts.get(1).getAsJsonObject().get("note").isJsonNull());
+        assertFalse(ResultsExport.csv(List.of(marked), h -> true).contains("Sent in the weekly report."));
+        assertEquals(ResultsExport.csv(List.of(leaky), h -> true).lines().findFirst().orElseThrow(),
+                ResultsExport.csv(List.of(marked), h -> true).lines().findFirst().orElseThrow());
+    }
+
+    @Test
     void jsonHasCountsAndFindingNamesOnly() {
         String json = ResultsExport.json("example.com", rows, h -> h.startsWith("vpn."), "https://scan.hirdman.pro", "0.1.0",
                 Instant.parse("2026-11-17T21:00:00Z"));

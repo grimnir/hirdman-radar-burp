@@ -11,6 +11,7 @@ import pro.hirdman.radar.model.HostResult.Previous;
 import pro.hirdman.radar.model.HostStatus;
 import pro.hirdman.radar.model.LoginPage;
 import pro.hirdman.radar.model.ResultsJson;
+import pro.hirdman.radar.model.Triage;
 
 /**
  * The one synthetic sample every golden file is made from: every status, a login page, a domain root, previous counts, findings that share
@@ -43,14 +44,16 @@ final class FormatSample {
                 CHECKED, List.of(new BreachSource("Stealer Logs", "2024-03", 12), new BreachSource("Collection One", null, 3),
                         new BreachSource("Forum Dump", "2019", 1)),
                 new LoginPage(LoginPage.Kind.KNOWN_PATH, "FortiGate SSL VPN", "/remote/login"), true,
-                new Previous(10, 3, 2, 35, EARLIER)).withPriority(3);
+                new Previous(10, 3, 2, 35, EARLIER)).withPriority(3)
+                .withTriage(new Triage(Triage.Status.IN_PROGRESS, "Asked the client for the VPN logs.\nSecond line."));
         HostResult clean = new HostResult("www.example.com", DOMAIN, HostStatus.CLEAN, 0, 0, 0, 0, List.of(), CHECKED,
                 List.of(), new LoginPage(LoginPage.Kind.PASSWORD_FORM, "Password form", "/login"), false,
                 new Previous(0, 0, 0, 0, EARLIER)).withPriority(0);
         HostResult first = new HostResult("mail.example.com", DOMAIN, HostStatus.CHECKED, 0, 0, 4, 9,
                 List.of(finding("host", "Credentials for host found in breaches", "medium", "<p>Found <b>4</b> logins.</p>")),
                 CHECKED, List.of(new BreachSource("Stealer Logs", "2023-11-02", 4)),
-                new LoginPage(LoginPage.Kind.FEDERATED, "Okta sign-in", "/portal/"), false, Previous.FIRST).withPriority(3);
+                new LoginPage(LoginPage.Kind.FEDERATED, "Okta sign-in", "/portal/"), false, Previous.FIRST).withPriority(3)
+                .withTriage(new Triage(Triage.Status.IGNORED, ""));
         HostResult failed = new HostResult("old.example.com", DOMAIN, HostStatus.NOT_CHECKED, 0, 0, 0, 0, List.of(), CHECKED,
                 List.of(), null, false, new Previous(1, 0, 0, 2, EARLIER));
         HostResult found = new HostResult("new.example.com", DOMAIN, HostStatus.FOUND, 0, 0, 0, 0, List.of(), null)
@@ -64,7 +67,7 @@ final class FormatSample {
 
     /** The rows 0.2 could hold: what project-0.2.json has, without what only 0.3 saves. */
     static List<HostResult> rowsOf02() {
-        return rows().stream().filter(r -> !r.host().equals(DOMAIN)).map(r -> r.withPriority(null))
+        return rows().stream().filter(r -> !r.host().equals(DOMAIN)).map(r -> r.withPriority(null).withTriage(Triage.NONE))
                 // A federated sign-in is new in 0.3; the 0.2 file knows no such row.
                 .map(r -> r.login() != null && r.login().kind() == LoginPage.Kind.FEDERATED ? r.withLogin(null) : r).toList();
     }

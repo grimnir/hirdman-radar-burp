@@ -18,12 +18,12 @@ import pro.hirdman.radar.api.ServerEvent.Finding;
  * {@code previous}: the counts of the counted check before, or null when not known (rows saved by older versions);
  * {@code wholeDomain}: dbRecords count the domain and all its subdomains (the root of a domain scan), not the host alone;
  * {@code priority}: how important the server finds the subdomain, 3 (mail, remote access) to 0 (the rest), or null when it did
- * not say.
+ * not say; {@code triage}: the reviewer's status and note, kept across checks and never sent anywhere.
  */
 public record HostResult(String host, String domain, HostStatus status, int stealer, int work, int personal,
         long dbRecords, List<Finding> findings, @Nullable Instant checkedAt, List<BreachSource> sources,
         @Nullable LoginPage login, boolean replayed, @Nullable Previous previous, boolean wholeDomain,
-        @Nullable Integer priority) {
+        @Nullable Integer priority, Triage triage) {
 
     /** Counts of an earlier check. A null {@code checkedAt} means there was none: every count is then 0. */
     public record Previous(int stealer, int work, int personal, long dbRecords, @Nullable Instant checkedAt,
@@ -68,10 +68,18 @@ public record HostResult(String host, String domain, HostStatus status, int stea
 
     public HostResult {
         priority = priority != null && priority >= 0 && priority <= MAX_PRIORITY ? priority : null;
+        triage = triage == null ? Triage.NONE : triage;
         // One finding per kind, so a server that repeats a kind cannot multiply the texts of a row.
         findings = Finding.onePerKind(findings).stream().limit(MAX_FINDINGS).toList();
         sources = sources == null ? List.of() : sources.stream()
                 .filter(s -> s != null && s.name() != null && !s.name().isEmpty()).limit(MAX_SOURCES).toList();
+    }
+
+    public HostResult(String host, String domain, HostStatus status, int stealer, int work, int personal, long dbRecords,
+            List<Finding> findings, @Nullable Instant checkedAt, List<BreachSource> sources, @Nullable LoginPage login,
+            boolean replayed, @Nullable Previous previous, boolean wholeDomain, @Nullable Integer priority) {
+        this(host, domain, status, stealer, work, personal, dbRecords, findings, checkedAt, sources, login, replayed, previous,
+                wholeDomain, priority, Triage.NONE);
     }
 
     public HostResult(String host, String domain, HostStatus status, int stealer, int work, int personal, long dbRecords,
@@ -111,17 +119,22 @@ public record HostResult(String host, String domain, HostStatus status, int stea
 
     public HostResult withLogin(@Nullable LoginPage page) {
         return new HostResult(host, domain, status, stealer, work, personal, dbRecords, findings, checkedAt, sources, page, replayed,
-                previous, wholeDomain, priority);
+                previous, wholeDomain, priority, triage);
     }
 
     public HostResult withPrevious(@Nullable Previous p) {
         return new HostResult(host, domain, status, stealer, work, personal, dbRecords, findings, checkedAt, sources, login, replayed,
-                p, wholeDomain, priority);
+                p, wholeDomain, priority, triage);
     }
 
     public HostResult withPriority(@Nullable Integer p) {
         return new HostResult(host, domain, status, stealer, work, personal, dbRecords, findings, checkedAt, sources, login, replayed,
-                previous, wholeDomain, p);
+                previous, wholeDomain, p, triage);
+    }
+
+    public HostResult withTriage(Triage t) {
+        return new HostResult(host, domain, status, stealer, work, personal, dbRecords, findings, checkedAt, sources, login, replayed,
+                previous, wholeDomain, priority, t);
     }
 
     /** What the Type column says: "Remote access", "Business", "API/dev" or "Other"; empty when the server sent no priority. */

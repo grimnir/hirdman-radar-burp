@@ -68,7 +68,9 @@
         "personal_accounts": 2,
         "db_records": 35,
         "checked_at": "2026-11-10T08:00:00Z"
-      }
+      },
+      "triage": "in_progress",
+      "note": "Asked the client for the VPN logs.\nSecond line."
     },
     {
       "host": "www.example.com",
@@ -95,7 +97,9 @@
         "personal_accounts": 0,
         "db_records": 0,
         "checked_at": "2026-11-10T08:00:00Z"
-      }
+      },
+      "triage": "new",
+      "note": null
     },
     {
       "host": "mail.example.com",
@@ -135,7 +139,9 @@
         "personal_accounts": 0,
         "db_records": 0,
         "checked_at": null
-      }
+      },
+      "triage": "ignored",
+      "note": null
     },
     {
       "host": "old.example.com",
@@ -158,7 +164,9 @@
         "personal_accounts": 0,
         "db_records": 2,
         "checked_at": "2026-11-10T08:00:00Z"
-      }
+      },
+      "triage": "new",
+      "note": null
     },
     {
       "host": "new.example.com",
@@ -176,7 +184,9 @@
       "breach_sources": null,
       "checked_at": null,
       "findings": [],
-      "previous": null
+      "previous": null,
+      "triage": "new",
+      "note": null
     },
     {
       "host": "example.com",
@@ -208,7 +218,9 @@
         "db_records": 11000,
         "db_whole_domain": true,
         "checked_at": "2026-11-10T08:00:00Z"
-      }
+      },
+      "triage": "new",
+      "note": null
     }
   ]
 }

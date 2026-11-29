@@ -128,6 +128,20 @@ class ResultsImportTest {
     }
 
     @Test
+    void theTriageOfAnExportIsCheckedButNeverTakenIn() throws Exception {
+        String json = edited(root -> {
+            host(root, 0).addProperty("triage", "done");
+            host(root, 0).addProperty("note", "Looked at it.");
+        });
+        List<HostResult> back = ResultsImport.parse(json, NOW).rows();
+        assertEquals(pro.hirdman.radar.model.Triage.NONE, back.get(0).triage());
+        assertEquals("host 1 (vpn.example.com): triage is not a status",
+                refusal(edited(root -> host(root, 0).addProperty("triage", "postponed"))));
+        assertEquals("host 1 (vpn.example.com): note is not text",
+                refusal(edited(root -> host(root, 0).addProperty("note", 5))));
+    }
+
+    @Test
     void unknownFieldsAreRefusedWithTheirPlace() {
         assertEquals("unknown field \"extra\"", refusal(edited(root -> root.addProperty("extra", 1))));
         assertEquals("host 2 (dev.example.com): unknown field \"script\"",

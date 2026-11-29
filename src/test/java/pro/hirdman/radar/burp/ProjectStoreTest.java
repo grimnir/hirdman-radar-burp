@@ -115,6 +115,25 @@ class ProjectStoreTest {
         nanos.addAndGet(java.time.Duration.ofMinutes(m).toNanos());
     }
 
+    @Test
+    void triageIsSavedWithTheRowAndComesBackAfterAReloadAndAnOlderRowLoadsAsNew() {
+        ResultStore live = project.load();
+        live.found("example.com", List.of("a.example.com", "b.example.com"));
+        live.triage(List.of("a.example.com"), t -> new pro.hirdman.radar.model.Triage(
+                pro.hirdman.radar.model.Triage.Status.DONE, "Checked by hand."));
+        project.saveNow();
+        assertTrue(strings.get(EXAMPLE).contains("\"triage\":\"DONE\""), strings.get(EXAMPLE));
+        ResultStore again = new ProjectStore(data, errors::add, this::error, nanos::get, TestJobs.timer()).load();
+        assertEquals(new pro.hirdman.radar.model.Triage(pro.hirdman.radar.model.Triage.Status.DONE, "Checked by hand."),
+                again.host("a.example.com").orElseThrow().triage());
+        assertEquals(pro.hirdman.radar.model.Triage.NONE, again.host("b.example.com").orElseThrow().triage());
+        // A block written before triage existed.
+        strings.put(EXAMPLE, strings.get(EXAMPLE).replaceAll(",\"triage\":\"DONE\"|,\"note\":\"Checked by hand.\"", ""));
+        ResultStore older = new ProjectStore(data, errors::add, this::error, nanos::get, TestJobs.timer()).load();
+        assertEquals(pro.hirdman.radar.model.Triage.NONE, older.host("a.example.com").orElseThrow().triage());
+        assertEquals(List.of(), errors);
+    }
+
     @AfterEach
     void tearDown() {
         project.close();
