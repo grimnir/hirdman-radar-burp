@@ -43,7 +43,8 @@ public final class ResultsTableModel extends AbstractTableModel {
     static final int LOGIN = 11;
     static final int BURP = 12;
     static final int TRAFFIC = 13;
-    static final int STATUS = 14;
+    static final int TRIAGE = 14;
+    static final int STATUS = 15;
     /** The columns of the copied CSV: those of earlier versions, without the ones that are worked out here or come from Burp. */
     private static final List<Integer> COPIED = List.of(HOST, RISK, SCOPE, TYPE, STEALER, WORK, PERSONAL, DB, CHANGE, LATEST, LOGIN,
             STATUS);
@@ -51,7 +52,7 @@ public final class ResultsTableModel extends AbstractTableModel {
             + " mean an old leak.";
     private static final DateTimeFormatter AT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneOffset.UTC);
     private static final List<String> COLUMNS = List.of("Host", "Start here", "Risk", "Scope", "Type", "Infostealer", "Work", "Host logins", "DB records",
-            "Change", "Latest breach", "Login page", "Burp issues", "Traffic", "Status");
+            "Change", "Latest breach", "Login page", "Burp issues", "Traffic", "Triage", "Status");
     /** Hosts in scope first, then the start here band (P1 first), the highest risk and the host name. */
     private static final Comparator<Row> ORDER = (a, b) -> {
         int c = Boolean.compare(b.inScope(), a.inScope());
@@ -407,7 +408,7 @@ public final class ResultsTableModel extends AbstractTableModel {
     public Class<?> getColumnClass(int column) {
         return switch (column) {
             case RISK -> Risk.class;
-            case HOST, START, SCOPE, TYPE, CHANGE, LATEST, LOGIN, STATUS, TRAFFIC -> String.class;
+            case HOST, START, SCOPE, TYPE, CHANGE, LATEST, LOGIN, STATUS, TRAFFIC, TRIAGE -> String.class;
             default -> Object.class;
         };
     }
@@ -434,6 +435,7 @@ public final class ResultsTableModel extends AbstractTableModel {
             case STATUS -> r.seen() ? h.status().label() + " (seen in responses)" : h.status().label();
             case BURP -> r.burpIssues() < 0 ? "" : r.burpIssues();
             case TRAFFIC -> r.traffic() == null ? "" : r.traffic() ? "yes" : "no";
+            case TRIAGE -> h.triage().status().label();
             default -> throw new IndexOutOfBoundsException(column);
         };
     }
@@ -521,6 +523,12 @@ public final class ResultsTableModel extends AbstractTableModel {
         return sources.isEmpty() ? null : "Breach sources: " + sources.stream()
                 .map(s -> s.name() + " " + s.count() + " (" + Objects.requireNonNullElse(s.date(), "no date") + ")")
                 .collect(Collectors.joining("; ")) + ". Newer leaks may exist: not every record is dated.";
+    }
+
+    /** The Triage cell's tooltip: the row's note, or null without one. Never starts with "<html>". */
+    public @Nullable String triageText(int row) {
+        String note = rows.get(row).result().triage().note();
+        return note.isEmpty() ? null : "Note: " + note;
     }
 
     /** Burp's scope changed: the next refresh asks Burp again. The rows keep their old values until the answer arrives. */

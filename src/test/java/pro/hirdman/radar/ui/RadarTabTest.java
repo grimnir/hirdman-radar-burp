@@ -230,6 +230,46 @@ class RadarTabTest {
     }
 
     @Test
+    void theRowMenuHasTheTriageItemsAndTheFilterIsListed() {
+        checked("a.example.com", "high");
+        checked("b.example.com", "high");
+        selectAll();
+        List<String> items = menuItems();
+        assertTrue(items.contains("Triage status of 2 hosts..."), items.toString());
+        assertTrue(items.contains("Set triage status"), items.toString());
+        assertTrue(filterNames().contains("Not triaged"));
+        tab().table.clearSelection();
+        assertFalse(menuItem("Triage and note...").isEnabled());
+    }
+
+    @Test
+    void theTriageMenuSetsTheStatusAndTheTableShowsIt() {
+        checked("a.example.com", "high");
+        checked("b.example.com", "high");
+        selectAll();
+        tab().prepareRowMenu();
+        javax.swing.JMenu menu = (javax.swing.JMenu) menuItem("Set triage status");
+        ((JMenuItem) menu.getMenuComponent(2)).doClick(0);
+        assertEquals(pro.hirdman.radar.model.Triage.Status.DONE, store.host("a.example.com").orElseThrow().triage().status());
+        assertEquals(pro.hirdman.radar.model.Triage.Status.DONE, store.host("b.example.com").orElseThrow().triage().status());
+        tab().flush();
+        assertEquals("Done", tab().table.getValueAt(0, tab().table.convertColumnIndexToView(ResultsTableModel.TRIAGE)));
+    }
+
+    @Test
+    void removingARowDropsItsTriageWithIt() {
+        checked("a.example.com", "high");
+        store.triage(List.of("a.example.com"), t -> new pro.hirdman.radar.model.Triage(
+                pro.hirdman.radar.model.Triage.Status.REPORTED, "note"));
+        selectAll();
+        tab().confirmRemove = q -> true;
+        menuItem("Remove from results").doClick(0);
+        assertTrue(store.host("a.example.com").isEmpty());
+        checked("a.example.com", "high");
+        assertEquals(pro.hirdman.radar.model.Triage.NONE, store.host("a.example.com").orElseThrow().triage());
+    }
+
+    @Test
     void closeStopsTheBackgroundThreadsAndAWalkCutShortAsksNothing() throws Exception {
         Set<Thread> before = Set.copyOf(Thread.getAllStackTraces().keySet());
         java.util.concurrent.CountDownLatch walking = new java.util.concurrent.CountDownLatch(1);
@@ -387,7 +427,7 @@ class RadarTabTest {
         selectAll();
         assertEquals(List.of("Check selected hosts", "Check the most important", "Check again", "Re-check failed", "Add selected to scope", "Add selected to site map",
                 "Send login page to Organizer", "Send login page to Repeater", "Create issues for selected hosts", "Copy hosts", "Copy as CSV",
-                "Remove from results"), menuItems());
+                "Triage and note...", "Set triage status", "Remove from results"), menuItems());
         options.set(new Options(Options.DEFAULT_SERVER, false, false, Risk.LOW, true, false, true, 5, false));
         assertTrue(menuItems().contains("Create issues for selected hosts"));
     }
@@ -1533,7 +1573,7 @@ class RadarTabTest {
     @Test
     void professionalShowsTheBurpIssuesColumnAndFilter() {
         tab().setHostMarks(new ResultsTableModelTest.Marks());
-        assertEquals(15, tab().table.getColumnCount());
+        assertEquals(16, tab().table.getColumnCount());
         assertTrue(filterNames().contains("Leaks + Burp findings"));
         assertTrue(filterNames().contains("Leaks, no traffic yet"));
     }
@@ -1541,7 +1581,7 @@ class RadarTabTest {
     @Test
     void communityHidesTheBurpIssuesColumnAndFilterButKeepsTraffic() {
         tab().setHostMarks(HostMarks.NONE);
-        assertEquals(14, tab().table.getColumnCount());
+        assertEquals(15, tab().table.getColumnCount());
         assertFalse(filterNames().contains("Leaks + Burp findings"));
         assertTrue(filterNames().contains("Leaks, no traffic yet"));
     }

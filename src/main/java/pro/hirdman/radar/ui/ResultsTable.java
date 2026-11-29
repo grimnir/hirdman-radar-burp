@@ -26,6 +26,7 @@ import javax.swing.table.TableRowSorter;
 import org.jspecify.annotations.Nullable;
 import pro.hirdman.radar.model.HostResult;
 import pro.hirdman.radar.model.Risk;
+import pro.hirdman.radar.model.Triage;
 
 /** The results table: sortable columns, risk colours, selection kept by host across refreshes. */
 public final class ResultsTable extends JTable {
@@ -39,6 +40,8 @@ public final class ResultsTable extends JTable {
     private static final List<Integer> STRING_COLUMNS = List.of(ResultsTableModel.HOST, ResultsTableModel.START, ResultsTableModel.SCOPE,
             ResultsTableModel.CHANGE, ResultsTableModel.LATEST, ResultsTableModel.LOGIN, ResultsTableModel.STATUS,
             ResultsTableModel.TRAFFIC);
+    /** The triage statuses in the order of the work, for sorting the Triage column. */
+    private static final List<String> TRIAGE_ORDER = Arrays.stream(Triage.Status.values()).map(Triage.Status::label).toList();
     /** Model columns that hold counts. */
     private static final Set<Integer> COUNT_COLUMNS = Set.of(ResultsTableModel.STEALER, ResultsTableModel.WORK,
             ResultsTableModel.PERSONAL, ResultsTableModel.DB, ResultsTableModel.BURP);
@@ -67,10 +70,13 @@ public final class ResultsTable extends JTable {
                     + " when the domain is shown, then kept up to date from the scanner. Not saved.",
             "Whether Burp has traffic for the host: yes after a request passed Burp or the site map holds a response, no when"
                     + " it holds none, blank until Burp was asked. Worked out here, not saved.",
+            "Your own status for the host, as in Burp's Organizer: New, In progress, Done, Ignored or Reported. Press F2 on the"
+                    + " cell or use the right-click menu to change it and to add a note; hover a cell to read the note. Saved"
+                    + " in the project and in the JSON export, never sent to the server.",
             "Hover a cell for the time of the last check.");
     /** The widest usual value of each model column; Host is measured on its rows. */
     private static final List<String> SAMPLES = List.of("", "P1", "Medium", "out", "Remote access", "000,000", "000,000",
-            "000,000", "0,000,000", "Infostealer +000", "2024-03-21", "FortiGate SSL VPN", "000", "no", "Checked (nothing found)");
+            "000,000", "0,000,000", "Infostealer +000", "2024-03-21", "FortiGate SSL VPN", "000", "no", "In progress", "Checked (nothing found)");
 
     /** Room for the sort arrow and the cell insets. */
     private static final int MARGIN = 24;
@@ -91,6 +97,7 @@ public final class ResultsTable extends JTable {
             sorter.setComparator(c, COUNTS);
         }
         sorter.setComparator(ResultsTableModel.TYPE, IMPORTANCE);
+        sorter.setComparator(ResultsTableModel.TRIAGE, Comparator.comparingInt(v -> TRIAGE_ORDER.indexOf(String.valueOf(v))));
         // Host names are lower-case ASCII and dates ISO, so code point order is the order; the Collator is far slower.
         for (int c : STRING_COLUMNS) {
             sorter.setComparator(c, TEXT);
@@ -218,6 +225,7 @@ public final class ResultsTable extends JTable {
             case ResultsTableModel.CHANGE -> model.previousText(modelRow);
             case ResultsTableModel.LATEST -> model.latestText(modelRow);
             case ResultsTableModel.STATUS -> model.statusText(modelRow);
+            case ResultsTableModel.TRIAGE -> model.triageText(modelRow);
             default -> null;
         };
     }

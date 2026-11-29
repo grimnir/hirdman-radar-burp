@@ -218,6 +218,7 @@ public final class RadarTab extends JPanel {
     private final JMenuItem copyHostsItem = new JMenuItem("Copy hosts");
     private final JMenuItem copyCsvItem = new JMenuItem("Copy as CSV");
     private final JMenuItem removeItem = new JMenuItem("Remove from results");
+    private final TriageActions triage;
     /** How often the estimate was computed; tests read it. */
     int estimates;
     /** The domain the estimate is for, and whether stored rows of it changed since; the store calls from any thread. */
@@ -310,6 +311,7 @@ public final class RadarTab extends JPanel {
         // The table asks it on the background tasks only, and after unload no more.
         this.model = new ResultsTableModel(store, h -> !background.closed() && inScope.test(h));
         this.table = new ResultsTable(model);
+        this.triage = new TriageActions(table, store, dialogParent, api.userInterface()::applyThemeToComponent);
         model.scopeInBackground(background, SwingUtilities::invokeLater, table::refreshKeepingSelection);
         this.jobsPanel = new JobsPanel(queue, shortcuts.openSettings());
         this.jobsScroll = new JobsScroll(jobsPanel);
@@ -359,6 +361,7 @@ public final class RadarTab extends JPanel {
         flush();
         api.userInterface().applyThemeToComponent(this);
         api.userInterface().applyThemeToComponent(rowMenu);
+        api.userInterface().applyThemeToComponent(triage.statusMenu.getPopupMenu());
         api.userInterface().applyThemeToComponent(export.menu);
     }
 
@@ -788,6 +791,9 @@ public final class RadarTab extends JPanel {
         rowMenu.add(copyHostsItem);
         rowMenu.add(copyCsvItem);
         rowMenu.addSeparator();
+        rowMenu.add(triage.editItem);
+        rowMenu.add(triage.statusMenu);
+        rowMenu.addSeparator();
         rowMenu.add(removeItem);
         rowMenu.addPopupMenuListener(new PopupMenuListener() {
             @Override
@@ -823,6 +829,7 @@ public final class RadarTab extends JPanel {
             i.setEnabled(any);
         }
         recheckItem.setEnabled(!model.failed().isEmpty());
+        triage.prepare();
         prepareImportantItem();
         boolean anyLogin = table.selected().stream().anyMatch(r -> r.login() != null);
         organizerItem.setEnabled(anyLogin);

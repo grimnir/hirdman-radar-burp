@@ -4,6 +4,7 @@ import org.jspecify.annotations.Nullable;
 import pro.hirdman.radar.model.AttackOrder;
 import pro.hirdman.radar.model.HostResult;
 import pro.hirdman.radar.model.HostStatus;
+import pro.hirdman.radar.model.Triage;
 
 /** The "Show" chooser above the results table. */
 public enum ResultsFilter {
@@ -19,7 +20,8 @@ public enum ResultsFilter {
     BREACH_6("Breach in last 6 months", 6),
     BREACH_12("Breach in last 12 months", 12),
     BREACH_24("Breach in last 24 months", 24),
-    STALE("Checked more than 7 days ago");
+    STALE("Checked more than 7 days ago"),
+    NOT_TRIAGED("Not triaged");
 
     private final String label;
     private final int months;
@@ -57,6 +59,7 @@ public enum ResultsFilter {
             case NO_TRAFFIC -> r.hasLeaks() && Boolean.FALSE.equals(traffic);
             case BREACH_6, BREACH_12, BREACH_24 -> AttackOrder.recent(breachDay, cutoff);
             case STALE -> stale;
+            case NOT_TRIAGED -> r.triage().status() == Triage.Status.NEW;
         };
     }
 

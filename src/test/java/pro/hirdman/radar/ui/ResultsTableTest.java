@@ -20,6 +20,7 @@ import pro.hirdman.radar.api.ServerEvent.Check;
 import pro.hirdman.radar.api.ServerEvent.Finding;
 import pro.hirdman.radar.model.HostResult;
 import pro.hirdman.radar.model.ResultStore;
+import pro.hirdman.radar.model.Triage;
 import pro.hirdman.radar.model.Risk;
 
 class ResultsTableTest {
@@ -342,6 +343,9 @@ class ResultsTableTest {
                         + " when the domain is shown, then kept up to date from the scanner. Not saved.",
                 "Whether Burp has traffic for the host: yes after a request passed Burp or the site map holds a response, no when"
                         + " it holds none, blank until Burp was asked. Worked out here, not saved.",
+                "Your own status for the host, as in Burp's Organizer: New, In progress, Done, Ignored or Reported. Press F2 on the"
+                        + " cell or use the right-click menu to change it and to add a note; hover a cell to read the note. Saved"
+                        + " in the project and in the JSON export, never sent to the server.",
                 "Hover a cell for the time of the last check."), tips);
     }
 
@@ -375,17 +379,41 @@ class ResultsTableTest {
     }
 
     @Test
+    void triageSortsInTheOrderOfTheWorkflowNotByLetters() {
+        checked("a.example.com", 0, 0, 0, 0, null);
+        checked("b.example.com", 0, 0, 0, 0, null);
+        checked("c.example.com", 0, 0, 0, 0, null);
+        store.triage(List.of("a.example.com"), t -> new Triage(Triage.Status.REPORTED, ""));
+        store.triage(List.of("b.example.com"), t -> new Triage(Triage.Status.DONE, ""));
+        show();
+        table.getRowSorter().setSortKeys(List.of(new RowSorter.SortKey(ResultsTableModel.TRIAGE, SortOrder.ASCENDING)));
+        assertEquals(List.of("c.example.com", "b.example.com", "a.example.com"), viewHosts());
+    }
+
+    @Test
+    void theTriageTooltipIsTheNote() {
+        checked("a.example.com", 0, 0, 0, 0, null);
+        store.triage(List.of("a.example.com"), t -> new Triage(Triage.Status.DONE, "Checked by hand."));
+        show();
+        int col = table.convertColumnIndexToView(ResultsTableModel.TRIAGE);
+        java.awt.Rectangle r = table.getCellRect(0, col, true);
+        java.awt.event.MouseEvent e = new java.awt.event.MouseEvent(table, java.awt.event.MouseEvent.MOUSE_MOVED, 0, 0,
+                r.x + 1, r.y + 1, 0, false);
+        assertEquals("Note: Checked by hand.", table.getToolTipText(e));
+    }
+
+    @Test
     void communityHidesTheBurpIssuesColumnOnly() {
-        assertEquals(15, table.getColumnCount());
+        assertEquals(16, table.getColumnCount());
         table.hideBurpIssues();
-        assertEquals(14, table.getColumnCount());
+        assertEquals(15, table.getColumnCount());
         List<String> names = new ArrayList<>();
         for (int c = 0; c < table.getColumnCount(); c++) {
             names.add(table.getColumnName(c));
         }
         assertTrue(names.contains("Traffic") && !names.contains("Burp issues"), names.toString());
         assertEquals("Status", names.get(names.size() - 1));
-        assertEquals(15, model.getColumnCount());
+        assertEquals(16, model.getColumnCount());
         checked("a.example.com", 0, 0, 0, 0, null);
         show();
         assertEquals("a.example.com", table.getValueAt(0, ResultsTableModel.HOST));

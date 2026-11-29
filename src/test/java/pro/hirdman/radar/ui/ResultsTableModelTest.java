@@ -1,6 +1,8 @@
 package pro.hirdman.radar.ui;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Instant;
@@ -16,6 +18,7 @@ import pro.hirdman.radar.api.ServerEvent.Finding;
 import pro.hirdman.radar.model.LoginPage;
 import pro.hirdman.radar.model.ResultStore;
 import pro.hirdman.radar.model.Risk;
+import pro.hirdman.radar.model.Triage;
 
 class ResultsTableModelTest {
 
@@ -68,7 +71,7 @@ class ResultsTableModelTest {
             names.add(m.getColumnName(i));
         }
         assertEquals(List.of("Host", "Start here", "Risk", "Scope", "Type", "Infostealer", "Work", "Host logins", "DB records", "Change", "Latest breach", "Login page",
-                "Burp issues", "Traffic", "Status"), names);
+                "Burp issues", "Traffic", "Triage", "Status"), names);
     }
 
     @Test
@@ -148,7 +151,7 @@ class ResultsTableModelTest {
     void filterLabelsAreTheSpecOnes() {
         assertEquals(List.of("All", "With leaks", "Login page + leaks", "New since last check", "Not checked yet", "Check failed",
                 "In scope", "Leaks + Burp findings", "Leaks, no traffic yet", "Breach in last 6 months",
-                "Breach in last 12 months", "Breach in last 24 months", "Checked more than 7 days ago"),
+                "Breach in last 12 months", "Breach in last 24 months", "Checked more than 7 days ago", "Not triaged"),
                 List.of(ResultsFilter.values()).stream().map(ResultsFilter::toString).toList());
     }
 
@@ -247,6 +250,46 @@ class ResultsTableModelTest {
         m.refresh();
         assertEquals(4, asked[0]);
         assertEquals("in", m.getValueAt(hosts(m).indexOf("a.example.com"), ResultsTableModel.SCOPE));
+    }
+
+    @Test
+    void theTriageColumnShowsTheStatusAndTheNoteIsItsTooltip() {
+        checked("a.example.com", 1, 0, 0, 0, 0, finding("high"));
+        checked("b.example.com", 0, 0, 0, 0, 0);
+        store.triage(List.of("a.example.com"), t -> new Triage(Triage.Status.IN_PROGRESS, "Call the owner.\nTwice."));
+        ResultsTableModel m = model(h -> true);
+        int a = hosts(m).indexOf("a.example.com");
+        int b = hosts(m).indexOf("b.example.com");
+        assertEquals("In progress", m.getValueAt(a, ResultsTableModel.TRIAGE));
+        assertEquals("New", m.getValueAt(b, ResultsTableModel.TRIAGE));
+        assertEquals("Note: Call the owner.\nTwice.", m.triageText(a));
+        assertNull(m.triageText(b));
+        assertEquals(ResultsTableModel.TRIAGE + 1, ResultsTableModel.STATUS);
+        assertEquals(m.getColumnCount() - 1, ResultsTableModel.STATUS);
+        assertFalse(m.csv(new int[] {a}).contains("Call the owner"), "the CSV columns are not changed here");
+        assertFalse(m.csv(new int[] {a}).contains("Triage"));
+    }
+
+    @Test
+    void aNoteThatLooksLikeHtmlIsNeverATooltipStart() {
+        checked("a.example.com", 0, 0, 0, 0, 0);
+        store.triage(List.of("a.example.com"), t -> new Triage(Triage.Status.DONE, "<html><b>x</b>"));
+        assertFalse(model(h -> true).triageText(0).startsWith("<html>"));
+    }
+
+    @Test
+    void theNotTriagedFilterKeepsTheHostsThatAreStillNew() {
+        checked("a.example.com", 0, 0, 0, 0, 0);
+        checked("b.example.com", 0, 0, 0, 0, 0);
+        checked("c.example.com", 0, 0, 0, 0, 0);
+        store.triage(List.of("a.example.com"), t -> new Triage(Triage.Status.IGNORED, ""));
+        store.triage(List.of("b.example.com"), t -> new Triage(Triage.Status.NEW, "only a note"));
+        ResultsTableModel m = model(h -> true);
+        m.setFilter(ResultsFilter.NOT_TRIAGED);
+        assertEquals(List.of("b.example.com", "c.example.com"), hosts(m));
+        store.triage(List.of("c.example.com"), t -> new Triage(Triage.Status.DONE, ""));
+        m.refresh();
+        assertEquals(List.of("b.example.com"), hosts(m));
     }
 
     @Test
