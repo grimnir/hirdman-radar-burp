@@ -2,12 +2,16 @@ package pro.hirdman.radar;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import burp.api.montoya.MontoyaApi;
 import burp.api.montoya.core.BurpSuiteEdition;
 import burp.api.montoya.core.Registration;
+import burp.api.montoya.core.ToolSource;
+import burp.api.montoya.core.ToolType;
 import burp.api.montoya.extension.ExtensionUnloadingHandler;
 import burp.api.montoya.internal.MontoyaObjectFactory;
 import burp.api.montoya.internal.ObjectFactoryLocator;
@@ -15,9 +19,13 @@ import burp.api.montoya.scanner.scancheck.ScanCheckType;
 import burp.api.montoya.ui.settings.SettingsPanelBuilder;
 import burp.api.montoya.ui.settings.SettingsPanelSetting;
 import burp.api.montoya.ui.settings.SettingsPanelWithData;
+import burp.api.montoya.http.HttpService;
 import burp.api.montoya.http.handler.HttpHandler;
 import burp.api.montoya.http.handler.HttpRequestToBeSent;
 import burp.api.montoya.http.handler.HttpResponseReceived;
+import burp.api.montoya.http.handler.RequestAction;
+import burp.api.montoya.http.handler.RequestToBeSentAction;
+import burp.api.montoya.http.message.HttpHeader;
 import burp.api.montoya.http.message.HttpRequestResponse;
 import burp.api.montoya.ui.contextmenu.ContextMenuEvent;
 import burp.api.montoya.ui.contextmenu.ContextMenuItemsProvider;
@@ -161,6 +169,9 @@ class HirdmanRadarWiringTest {
                         // A description comes first: (description, name, default).
                         settings.add((String) a[a.length == (m.getName().equals("listSetting") ? 4 : 3) ? 1 : 0]);
                         return Fakes.fake(SettingsPanelSetting.class, Map.of());
+                    }
+                    if (m.getName().equals("requestResult") && a.length == 4 && a[0] == RequestAction.DROP) {
+                        return dropped;
                     }
                     // Requests, request options, hotkeys: plain fakes.
                     return burp(m.getReturnType());
@@ -487,11 +498,29 @@ class HirdmanRadarWiringTest {
             handler.handleHttpResponseReceived(burp(HttpResponseReceived.class));
             assertFalse(calls.contains("HttpResponseReceived.initiatingRequest"), "no login page check: " + calls);
             assertFalse(calls.contains("HttpResponseReceived.toByteArray"), "no harvest of subdomains");
-            handler.handleHttpRequestToBeSent(burp(HttpRequestToBeSent.class));
-            assertTrue(calls.contains("HttpRequestToBeSent.toolSource"), "the plugin's own calls are still looked at");
+            assertSame(dropped, handler.handleHttpRequestToBeSent(radarCall("Authorization")),
+                    "a radar call that Burp gave credentials is dropped");
+            assertNotSame(dropped, handler.handleHttpRequestToBeSent(radarCall()), "one without them goes on");
         } finally {
             System.clearProperty(CLAIM);
         }
+    }
+
+    /** What {@code RequestToBeSentAction.drop()} gives through the fake factory. */
+    final RequestToBeSentAction dropped = Fakes.fake(RequestToBeSentAction.class, Map.of());
+
+    /** The plugin's own call to the Server URL of the fake settings, with these headers. */
+    static HttpRequestToBeSent radarCall(String... headerNames) {
+        ToolSource source = Fakes.fake(ToolSource.class, (m, a) -> switch (m) {
+            case "toolType" -> ToolType.EXTENSIONS;
+            case "isFromTool" -> List.of((ToolType[]) a[0]).contains(ToolType.EXTENSIONS);
+            default -> Fakes.DEFAULT;
+        });
+        HttpService service = Fakes.fake(HttpService.class, Map.of("host", "radar.example.com", "port", 443, "secure", true));
+        List<HttpHeader> headers = List.of(headerNames).stream()
+                .map(n -> Fakes.fake(HttpHeader.class, Map.of("name", n, "value", "v"))).toList();
+        return Fakes.fake(HttpRequestToBeSent.class, Map.of("toolSource", source, "httpService", service, "path", "/api/v1/jobs",
+                "headers", headers, "isInScope", false));
     }
 
     @Test
