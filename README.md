@@ -33,10 +33,12 @@ account or API key. In Burp's extension list it is called
    the most important ones against the leak database.
 3. The table fills in as the check runs. Hosts with findings get Burp issues,
    and login pages are marked from the traffic Burp has already seen.
-4. The line under a finished check offers up to three next steps as links:
-   show the hosts with a login page and leaks, check the most important hosts
-   not checked yet, and find again with the sources that did not answer. No
-   pop-ups open.
+4. The line under a finished check offers up to three next steps as links, with
+   no pop-ups. "Show" turns on the *Login page + leaks* filter. "Check the N most
+   important" queues the check, with the usual question when there are more
+   than 50 hosts. "Find again with Rescan" only shows the domain and ticks
+   *Rescan*; it sends nothing, and you start the search with the usual button. A
+   Private project still blocks sending.
 
 If the domain was scanned in the last 7 days, *Show saved scan (free)* next to
 *Find and check* shows the server's last saved scan in seconds. Nothing is
@@ -106,7 +108,7 @@ as text, never as HTML. A *Login page* tab shows the request and response that
 Burp already stores for the host's login page, in Burp's own read-only editors,
 with *password* searched in the response. It works in Professional and
 Community, sends nothing to any host and looks the page up in the background 300
-ms after you stop on a row.
+ms after you stop on a row and only while that tab is open. Answers, including "not found", are kept for 200 hosts, and *Look again* asks Burp once more.
 
 *All domains*, the first entry of the domain list, opens a table with one row per
 domain: hosts, hosts with leaks, hosts at High risk, Infostealer records, hosts
@@ -118,7 +120,7 @@ domain of the project and is never saved.
 
 | Where | What it does |
 |---|---|
-| *Hirdman Radar* tab | A field for the domain (a URL works too) and the *Find subdomains*, *Find and check* and *Show saved scan (free)* buttons. Jobs run in the background; checks you start yourself go ahead of checks of new hosts seen in traffic, and finding subdomains does not wait behind a long check |
+| *Hirdman Radar* tab | A field for the domain (a URL works too) and the *Find subdomains*, *Find and check* and *Show saved scan (free)* buttons. Jobs run in the background; checks you start yourself go ahead of checks of new hosts seen in traffic, and finding subdomains does not wait behind a long check. A waiting job says which job it waits for. While Burp's task execution is paused on the Dashboard, automatic checks of hosts seen in traffic wait and the tab says so; checks you start yourself are not affected. Text columns sort by plain character order, so upper case sorts before lower case |
 | *Show* filters | *With leaks*, *Login page + leaks*, *New since last check*, *Not checked yet*, *Check failed*, *In scope*, *Leaks, no traffic yet*, *Leaks + Burp findings* (Professional), *Not triaged*, *Breach in last 6 / 12 / 24 months* and *Checked more than 7 days ago*. *Check again* beside the last one sends those hosts for a fresh check, with the same question as the other large checks |
 | Search | The *Search* field above the table (Ctrl+F, Cmd+F on macOS, on this tab only) narrows the rows together with *Show*. Plain text matches part of the host name; words separated by spaces must all match: `host:vpn`, `stealer>0`, `work>=10` (also `>`, `<`, `<=`, `=`), `scope:in`, `scope:out`, `login:any`, `status:failed`, `type:remote`, `breach>=2025`. Case does not matter. A text that does not parse turns the field red, the tooltip says why, and no rows are narrowed |
 | Checks | *Check the N most important* next to *Check them* (and in the row menu) sends the subdomains not checked yet in the server's order, VPN, single sign-on and mail before blog and CDN hosts, as many as your address can check this hour |
@@ -133,11 +135,14 @@ domain of the project and is never saved.
 | Login pages | A form with a password field, HTTP authentication and known paths (FortiGate, Cisco, Ivanti and GlobalProtect VPN gateways, Citrix Gateway, SonicWall, Check Point, plus Outlook on the web, AD FS, Keycloak, GitLab, Jira, Confluence, Jenkins, Sophos, VMware Horizon and Zimbra) and redirects to Microsoft Entra ID, Okta or Google sign-in are marked from responses Burp has already received. The plugin itself never contacts the hosts. Responses of Burp AI are not searched |
 | *Send login page to Organizer* | Sends the item Burp stored for a login page to Organizer with a note of the host's counts. It looks into Organizer first and skips a page that is already there with the radar's note; the event log says how many were there and their status |
 | *Send login page to Repeater* | In the row menu. Opens the stored request of a login page in a Repeater tab named "Radar: <host>" (up to 10 tabs at a time). When Burp has none, Repeater gets a new GET request for the host and the login path. Nothing is sent until you click Send in Repeater, and it also works in a Private project |
-| Export | *Export*: JSON and CSV (four columns, `type`, `triage`, `start_here` and `login_kind`, are added at the end of the CSV; the old columns and their order are unchanged), a Markdown summary for your report with the dates of the checks and how many hosts were last checked more than 7 days ago, and *Copy diagnostics*. *Targets...* writes `hosts.txt`, `urls.txt` and `login-pages.txt` from the rows shown, for your own tools such as nuclei or httpx; *Copy as URLs* in the row menu copies the same URLs. *JSON Lines...* writes one flat object per host for a log store, counts only. *Burp report (HTML)...* (Professional only) writes Burp's own report of the "Hirdman Radar: ..." issues of the domain on screen. *Copy for report* in the row menu copies one Markdown block per host: the counts, risk, findings, breach sources with dates, the login page seen, the check date in UTC and the line "Counts only, records not verified". Text from the server is escaped there, and the triage note and status are never part of the block. The plugin contacts none of these hosts. These items are off while *All domains* is shown |
+| Export, tables | *Export*: JSON and CSV. Four columns, `type`, `triage`, `start_here` and `login_kind`, are added at the end of the CSV; the old columns and their order are unchanged. *Copy as CSV* in the row menu keeps its own columns. The Markdown summary for your report names the dates of the checks and how many hosts were last checked more than 7 days ago |
+| Export, target lists | *Targets...* writes `hosts.txt`, `urls.txt` and `login-pages.txt` from the rows shown, for your own tools such as nuclei or httpx. *Copy as URLs* in the row menu copies the same URLs. *JSON Lines...* writes one flat object per host for a log store, counts only. The plugin contacts none of these hosts |
+| Export, reports | *Burp report (HTML)...* (Professional only) writes Burp's own report of the "Hirdman Radar: ..." issues of the domain on screen. *Copy for report* in the row menu copies one Markdown block per host: the counts, risk, findings, breach sources with dates, the login page seen, the check date in UTC and the line "Counts only, records not verified". Text from the server is escaped there, and the triage note and status are never part of the block. *Copy diagnostics* is described below |
+| Export, *All domains* | Targets, JSON Lines, the row exports and the filter are off while *All domains* is shown |
 | Triage | The status and the note are saved in the project with the host's row, are in the JSON export and survive a new check; *Remove from results* removes them with the row. They are never sent to the server or put in issues, Organizer, Repeater or the Proxy note. *Set triage status* sets one status on every selected row, and a note is edited for one row at a time. An import does not take the triage of a file in |
 | Diagnostics | *Open settings* opens Burp's settings window on the Hirdman Radar panel. *Copy diagnostics* (Export menu, or right-click the version in the footer) copies a block for problem reports: versions, the Burp edition, where the plugin came from, the on/off state of the settings and the numbers of rows and jobs. It holds no domains, hosts, Server URL, file paths or keys, and nothing is sent |
 | Two copies | When a second copy of the plugin is loaded in the project, for example a jar from GitHub next to the BApp Store version, the copy loaded second says so at the top of its tab and in the event log. It runs no traffic checks and creates no automatic issues, so the hourly limit is not spent twice. Unloading one is up to you |
-| Burp project | Results (numbers only, and your own triage status and note) are saved in the project and stay visible after a restart, offline too. A large project opens in the background while the tab says "Loading saved results..." |
+| Burp project | Results (numbers only, and your own triage status and note) are saved in the project and stay visible after a restart, offline too. A large project opens in the background while the tab says "Loading saved results..."; checks asked for meanwhile wait in the Jobs list. If the saved results cannot be loaded, the tab says so and they stay in the project untouched. While a check runs, a domain is saved at most every 5 minutes or after 200 changes to it, so if Burp crashes during a long check, up to the last 5 minutes of its results can be lost. A finished check and unloading the extension save everything at once. When Burp does not accept a save (a read-only project, a full disk), the tab says "Results are not being saved to the project" next to the server line until saving works again |
 
 ## What leaves Burp
 
@@ -230,7 +235,7 @@ itself while Burp is open.
 
 1. Download `hirdman-radar-<version>.jar` from the
    [releases page](https://github.com/grimnir/hirdman-radar-burp/releases/latest)
-   or build it yourself (below). Each release lists the jar's SHA-256.
+   or build it yourself (below). Each release lists the jar's SHA-256 and carries a signed software bill of materials (CycloneDX JSON) next to the jar.
 2. In Burp: *Extensions > Installed > Add*, type *Java*, select the jar.
 
 Requires Burp Suite 2026.7 or later (Montoya API). Hotkeys can be changed in
@@ -245,8 +250,8 @@ from the BApp Store, it sends you to *Extensions > BApp Store* to update.
 
 - Results move once. The first time a project opens with this version, the
   plugin reads the results saved by 0.2.0 (and 0.1.0) into the new format and
-  removes the old copies once the new block of each domain is written. Data it
-  cannot read in full stays in the project untouched, under a key of its own.
+  removes the old copies once the new block of each domain is written. A copy of
+  data it cannot read in full is kept in the project under a key of its own.
 - There is no way back to 0.2.0. This version saves results under new keys and
   removes the old ones, so 0.2.0 finds no results in such a project. Going back
   to 0.2.0 is not supported.
