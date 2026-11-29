@@ -1648,7 +1648,10 @@ class RadarTabTest {
         assertFalse(tab().staleButton.isVisible());
         tab().filterBox.setSelectedItem(ResultsFilter.STALE);
         assertTrue(tab().staleButton.isVisible());
-        assertEquals("Check again", tab().staleButton.getText());
+        assertEquals("Check again (2)", tab().staleButton.getText());
+        tab().searchField.setText("o1");
+        assertEquals("Check again (1)", tab().staleButton.getText());
+        tab().searchField.setText("");
         tab().filterBox.setSelectedItem(ResultsFilter.ALL);
         assertFalse(tab().staleButton.isVisible());
     }

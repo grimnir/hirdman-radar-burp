@@ -24,7 +24,7 @@ class AttackOrderTest {
     @Test
     void eachSignalAddsItsPoints() {
         assertEquals(0, AttackOrder.points(host(0, 0, 0, null, null), false));
-        assertEquals(3, AttackOrder.points(host(0, 0, 0, page(Kind.KNOWN_PATH), null), false));
+        assertEquals(3, AttackOrder.points(host(0, 0, 0, new LoginPage(Kind.KNOWN_PATH, "FortiGate SSL VPN", "/"), null), false));
         assertEquals(3, AttackOrder.points(host(0, 0, 0, page(Kind.FEDERATED), null), false));
         assertEquals(2, AttackOrder.points(host(0, 0, 0, page(Kind.HTTP_AUTH), null), false));
         assertEquals(1, AttackOrder.points(host(0, 0, 0, page(Kind.PASSWORD_FORM), null), false));
@@ -32,6 +32,24 @@ class AttackOrderTest {
         assertEquals(2, AttackOrder.points(host(0, 1, 0, null, null), false));
         assertEquals(1, AttackOrder.points(host(0, 0, 1, null, null), false));
         assertEquals(1, AttackOrder.points(host(0, 0, 0, null, null), true));
+    }
+
+    @Test
+    void remoteAccessAndSignOnProductsScoreThreeAndOtherProductsTwo() {
+        for (String label : new String[] {"AD FS sign-in", "Outlook on the web", "Exchange admin center", "FortiGate SSL VPN",
+                "Cisco AnyConnect VPN", "Ivanti Connect Secure VPN", "Palo Alto GlobalProtect VPN", "Citrix Gateway",
+                "F5 BIG-IP APM", "Keycloak sign-in", "Remote Desktop Web Access", "CAS sign-in", "SonicWall SSL VPN", "Sophos",
+                "Check Point", "VMware Horizon"}) {
+            assertEquals(3, AttackOrder.points(host(0, 0, 0, new LoginPage(Kind.KNOWN_PATH, label, "/"), null), false), label);
+        }
+        for (String label : new String[] {"WordPress login", "GitLab", "Jira", "Confluence", "Jenkins", "Zimbra"}) {
+            assertEquals(2, AttackOrder.points(host(0, 0, 0, new LoginPage(Kind.KNOWN_PATH, label, "/"), null), false), label);
+        }
+        // A label the table does not know is an other product.
+        assertEquals(2, AttackOrder.points(host(0, 0, 0, page(Kind.KNOWN_PATH), null), false));
+        for (String label : new String[] {"Microsoft Entra ID sign-in", "Okta sign-in", "Google sign-in"}) {
+            assertEquals(3, AttackOrder.points(host(0, 0, 0, new LoginPage(Kind.FEDERATED, label, "/"), null), false), label);
+        }
     }
 
     @Test
@@ -43,7 +61,7 @@ class AttackOrderTest {
 
     @Test
     void theBestPossibleHostScoresTwelve() {
-        assertEquals(12, AttackOrder.points(host(5, 5, 5, page(Kind.KNOWN_PATH), 3), true));
+        assertEquals(12, AttackOrder.points(host(5, 5, 5, new LoginPage(Kind.KNOWN_PATH, "FortiGate SSL VPN", "/"), 3), true));
     }
 
     @Test

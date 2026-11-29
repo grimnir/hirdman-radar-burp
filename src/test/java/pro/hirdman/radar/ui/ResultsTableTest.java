@@ -320,9 +320,10 @@ class ResultsTableTest {
                     r.x + r.width / 2, r.y + 2, 0, false)));
         }
         assertEquals(java.util.Arrays.asList(null,
-                "Where to start, P1 first: a score from the login page seen in Burp, Infostealer, Work and Host logins counts, a"
-                        + " breach in the last 12 months and the server's importance of the host. Worked out here, not saved or"
-                        + " sent. Hover a cell for the reasons. The table starts in this order, hosts in scope first.",
+                "Where to start, P1 first: a score from the login page seen in Burp (VPN, sign-on or remote access 3, other known"
+                        + " product or HTTP auth 2, password form 1), Infostealer 3, Work 2 and Host logins 1, a breach in the last 12"
+                        + " months 1 and the server's top importance 2. Worked out here, not saved or sent. Hover a cell for the"
+                        + " reasons. The table starts in this order, hosts in scope first.",
                 "Highest severity among the host's findings.",
                 "In or out of Burp's target scope.",
                 "How important the server finds the subdomain: remote access and mail first, then business systems, APIs and"

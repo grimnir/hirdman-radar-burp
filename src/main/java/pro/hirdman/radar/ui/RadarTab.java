@@ -166,9 +166,9 @@ public final class RadarTab extends JPanel {
     final JButton importantButton = new JButton(RestCheck.importantText(0));
     final JComboBox<ResultsFilter> filterBox = new JComboBox<>(ResultsFilter.values());
     final JLabel showLabel = new JLabel("Show");
-    /** Checks again the hosts the "Checked more than 7 days ago" filter shows; visible only then. */
     final JLabel searchLabel = new JLabel("Search");
     final JTextField searchField = new JTextField(14);
+    /** Checks again the hosts the "Checked more than 7 days ago" filter shows; visible only then. */
     final JButton staleButton = new JButton("Check again");
     final ResultsTableModel model;
     final ResultsTable table;
@@ -630,7 +630,9 @@ public final class RadarTab extends JPanel {
     }
 
     private void showStale() {
-        staleButton.setVisible(model.filter() == ResultsFilter.STALE && model.getRowCount() > 0);
+        int n = model.getRowCount();
+        staleButton.setVisible(model.filter() == ResultsFilter.STALE && n > 0);
+        staleButton.setText(n > 0 ? "Check again (" + n + ")" : "Check again");
     }
 
     /** The hosts the stale filter shows go at once when there are a few; more wait for a question with this hour's allowance. */

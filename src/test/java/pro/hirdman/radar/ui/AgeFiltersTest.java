@@ -1,6 +1,7 @@
 package pro.hirdman.radar.ui;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Clock;
@@ -9,6 +10,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import pro.hirdman.radar.api.ServerEvent.BreachSource;
 import pro.hirdman.radar.api.ServerEvent.Check;
@@ -21,7 +23,24 @@ class AgeFiltersTest {
     static final Instant NOW = Instant.parse("2026-11-28T10:00:00Z");
 
     final ResultStore store = new ResultStore();
-    final ResultsTableModel model = new ResultsTableModel(store, h -> true, Clock.fixed(NOW, ZoneOffset.UTC));
+    final java.util.concurrent.atomic.AtomicReference<Instant> mutable = new java.util.concurrent.atomic.AtomicReference<>(NOW);
+    final Clock moving = new Clock() {
+        @Override
+        public ZoneOffset getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(java.time.ZoneId zone) {
+            return this;
+        }
+
+        @Override
+        public Instant instant() {
+            return mutable.get();
+        }
+    };
+    final ResultsTableModel model = new ResultsTableModel(store, h -> true, moving);
 
     void checked(String host, String breach, Instant at) {
         store.apply(D, new Check(false, host, 0, 1, 0, 0, 0, true,
@@ -134,5 +153,36 @@ class AgeFiltersTest {
         assertEquals("Breach in last 24 months", ResultsFilter.BREACH_24.toString());
         assertEquals("Checked more than 7 days ago", ResultsFilter.STALE.toString());
         assertTrue(model.hosts().isEmpty());
+    }
+
+    @Test
+    void theAccentIsRedrawnWhenOnlyItsPeriodChanges() {
+        // The same row shows under 12 and 24 months, so the rows do not change but the accent does.
+        checked("a.example.com", "2026-06-15", NOW);
+        model.setDomain(D);
+        model.setFilter(ResultsFilter.BREACH_12);
+        AtomicInteger fired = new AtomicInteger();
+        model.addTableModelListener(e -> fired.incrementAndGet());
+        model.setFilter(ResultsFilter.BREACH_24);
+        assertEquals(1, fired.get());
+        model.refresh();
+        assertEquals(1, fired.get(), "nothing changed since");
+    }
+
+    @Test
+    void theAccentIsRedrawnWhenTheDayMovesItsCutoff() {
+        checked("a.example.com", "2025-11-30", NOW);
+        model.setDomain(D);
+        assertTrue(model.freshBreach(0));
+        clockAt(NOW.plus(Duration.ofDays(5)));
+        AtomicInteger fired = new AtomicInteger();
+        model.addTableModelListener(e -> fired.incrementAndGet());
+        model.refresh();
+        assertEquals(1, fired.get());
+        assertFalse(model.freshBreach(0));
+    }
+
+    private void clockAt(Instant at) {
+        mutable.set(at);
     }
 }

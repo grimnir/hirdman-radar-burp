@@ -182,6 +182,7 @@ public final class ResultsTableModel extends AbstractTableModel {
 
     public void refresh() {
         LocalDate today = LocalDate.now(clock);
+        long accentBefore = accentCutoff;
         String d = domain;
         List<HostResult> all = d == null ? List.of() : store.domain(d);
         if (d != null && all.size() != shownHosts) {
@@ -201,6 +202,7 @@ public final class ResultsTableModel extends AbstractTableModel {
         cardLine = d == null ? "" : store.card(d).map(c -> c.line(d)).orElse("");
         // Rows that are all the same objects as before, under the same filter, give the same table.
         if (filter == filterShown && query == queryShown && sameRows(scoped, built)) {
+            repaintIfAccentMoved(accentBefore);
             return;
         }
         built = scoped;
@@ -225,6 +227,15 @@ public final class ResultsTableModel extends AbstractTableModel {
         if (!next.equals(rows)) {
             rows = next;
             fireTableDataChanged();
+        } else {
+            repaintIfAccentMoved(accentBefore);
+        }
+    }
+
+    /** The accent period or the day moved: the same rows are drawn again, keeping selection and sort. */
+    private void repaintIfAccentMoved(long before) {
+        if (before != accentCutoff && !rows.isEmpty()) {
+            fireTableRowsUpdated(0, rows.size() - 1);
         }
     }
 

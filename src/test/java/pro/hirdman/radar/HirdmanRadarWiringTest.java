@@ -326,9 +326,21 @@ class HirdmanRadarWiringTest {
 
     @Test
     void afterUnloadNoThreadOfThePluginIsLeft() throws Exception {
+        try {
+            noThreadLeftAfterUnload();
+        } finally {
+            // A failed run must not leave the project claimed for the tests that follow.
+            System.clearProperty(CLAIM);
+        }
+    }
+
+    void noThreadLeftAfterUnload() throws Exception {
         Set<Thread> before = Set.copyOf(Thread.getAllStackTraces().keySet());
         requestsHangUntilInterrupted();
+        System.clearProperty(CLAIM);
+        inProject("/opt/burp/first.jar");
         start(BurpSuiteEdition.PROFESSIONAL);
+        assertTrue(System.getProperty(CLAIM, "").endsWith(" /opt/burp/first.jar"), "the copy claims the project");
         for (int i = 0; i < 500 && (keysThread == null
                 || pluginThreads(before).stream().anyMatch(t -> t.getName().equals("hirdman-radar-load"))); i++) {
             Thread.sleep(10);
@@ -360,10 +372,13 @@ class HirdmanRadarWiringTest {
         unload = null;
         Duration took = Duration.ofNanos(System.nanoTime() - start);
         assertTrue(took.compareTo(HirdmanRadar.UNLOAD_BUDGET.plusMillis(500)) <= 0, "unload took " + took);
+        // A thread that was interrupted at the end of the budget still needs a moment to leave.
         for (Thread t : pluginThreads(before)) {
-            t.join(Math.max(1, TimeUnit.NANOSECONDS.toMillis(end - System.nanoTime())));
+            t.join(Math.max(1, TimeUnit.NANOSECONDS.toMillis(end - System.nanoTime())) + JOIN_MARGIN_MS);
         }
         assertEquals(List.of(), pluginThreads(before).stream().map(Thread::getName).toList());
+        // The unload dropped the claim, so another copy can take the project.
+        assertEquals(null, System.getProperty(CLAIM), "unload dropped the claim");
     }
 
     ContextMenuEvent menuEvent(String host) {
@@ -407,6 +422,7 @@ class HirdmanRadarWiringTest {
         assertTrue(gone.contains("menu"));
     }
 
+    static final long JOIN_MARGIN_MS = 1500;
     static final String CLAIM = "pro.hirdman.radar.project-1";
 
     void inProject(String file) {

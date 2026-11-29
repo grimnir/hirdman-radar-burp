@@ -5,6 +5,7 @@ import java.time.LocalDate;
 import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -19,13 +20,18 @@ public final class AttackOrder {
     public static final int RECENT_MONTHS = 12;
     static final int P1 = 7;
     static final int P2 = 4;
+    /** Labels of VPN, single sign-on and remote access pages; any other known product is worth less. */
+    private static final Set<String> REMOTE = Set.of("AD FS sign-in", "Outlook on the web", "Exchange admin center",
+            "FortiGate SSL VPN", "Cisco AnyConnect VPN", "Ivanti Connect Secure VPN", "Palo Alto GlobalProtect VPN",
+            "Citrix Gateway", "F5 BIG-IP APM", "Keycloak sign-in", "Remote Desktop Web Access", "CAS sign-in",
+            "SonicWall SSL VPN", "Sophos", "Check Point", "VMware Horizon");
     private static final List<String> BANDS = List.of("P1", "P2", "P3", "P4");
 
     private AttackOrder() {
     }
 
     /**
-     * Login page 3 (known product or single sign-on), 2 (HTTP auth) or 1 (password form); Infostealer 3; Work 2; Host
+     * Login page 3 (VPN, sign-on, remote access or federated sign-in), 2 (other known product or HTTP auth) or 1 (password form); Infostealer 3; Work 2; Host
      * logins 1; a recent breach 1; the server's top priority 2.
      */
     public static int points(HostResult r, boolean recentBreach) {
@@ -33,7 +39,8 @@ public final class AttackOrder {
         LoginPage login = r.login();
         if (login != null) {
             p += switch (login.kind()) {
-                case KNOWN_PATH, FEDERATED -> 3;
+                case FEDERATED -> 3;
+                case KNOWN_PATH -> REMOTE.contains(login.label()) ? 3 : 2;
                 case HTTP_AUTH -> 2;
                 case PASSWORD_FORM -> 1;
             };
