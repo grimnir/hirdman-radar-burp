@@ -42,6 +42,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import javax.swing.AbstractButton;
 import javax.swing.JCheckBox;
@@ -264,14 +265,23 @@ class HirdmanRadarWiringTest {
     @Test
     void savedResultsLoadOnTheirOwnThreadWhichEndsByUnload() throws Exception {
         start(BurpSuiteEdition.PROFESSIONAL);
-        for (int i = 0; i < 500 && keysThread == null; i++) {
-            Thread.sleep(10);
-        }
+        waitFor(() -> keysThread != null);
         assertEquals("hirdman-radar-load", keysThread, "initialize does not wait for the saved results");
         unload.extensionUnloaded();
         unload = null;
         assertFalse(Thread.getAllStackTraces().keySet().stream().anyMatch(t -> t.getName().equals("hirdman-radar-load")));
         assertEquals(List.of(), errors);
+    }
+
+    /** How long a precondition may take on a slow runner; a met one costs nothing. */
+    static final Duration PRECONDITION_WAIT = Duration.ofSeconds(30);
+
+    /** Waits until {@code condition} holds or {@link #PRECONDITION_WAIT} is over; the asserts that follow tell which. */
+    static void waitFor(BooleanSupplier condition) throws InterruptedException {
+        long end = System.nanoTime() + PRECONDITION_WAIT.toNanos();
+        while (!condition.getAsBoolean() && System.nanoTime() - end < 0) {
+            Thread.sleep(10);
+        }
     }
 
     /** Live threads started since {@code before}, by name. */
@@ -285,9 +295,7 @@ class HirdmanRadarWiringTest {
         Set<Thread> before = Set.copyOf(Thread.getAllStackTraces().keySet());
         start(BurpSuiteEdition.PROFESSIONAL);
         // The traffic check starts once the saved results are in.
-        for (int i = 0; i < 500 && (keysThread == null || startedSince(before).contains("hirdman-radar-load")); i++) {
-            Thread.sleep(10);
-        }
+        waitFor(() -> keysThread != null && !startedSince(before).contains("hirdman-radar-load"));
         List<String> started = startedSince(before);
         assertTrue(started.contains("hirdman-radar-scheduler"), started.toString());
         for (String gone : List.of("hirdman-radar-traffic", "hirdman-radar-save", "hirdman-radar-timer")) {
@@ -360,16 +368,10 @@ class HirdmanRadarWiringTest {
         inProject("/opt/burp/first.jar");
         start(BurpSuiteEdition.PROFESSIONAL);
         assertTrue(System.getProperty(CLAIM, "").endsWith(" /opt/burp/first.jar"), "the copy claims the project");
-        for (int i = 0; i < 500 && (keysThread == null
-                || pluginThreads(before).stream().anyMatch(t -> t.getName().equals("hirdman-radar-load"))); i++) {
-            Thread.sleep(10);
-        }
-        // Work on every lane: a host check and a subdomain search from the context menu, a server check from the tab.
-        ContextMenuItemsProvider menu = (ContextMenuItemsProvider) registered("UserInterface.registerContextMenuItemsProvider");
-        JMenu items = (JMenu) menu.provideMenuItems(menuEvent("a.example.com")).get(0);
-        find(items, JMenuItem.class, "Check a.example.com for leaks").doClick(0);
-        JMenu domains = find(items, JMenu.class, "Find subdomains of");
-        find(domains, JMenuItem.class, "example.com").doClick(0);
+        waitFor(() -> keysThread != null
+                && pluginThreads(before).stream().noneMatch(t -> t.getName().equals("hirdman-radar-load")));
+        // Work on every lane: a server check from the tab, a host check and a subdomain search from the context menu.
+        // The tab's check comes first: a job that reads the Private box while it is ticked stops, as it should.
         Component tab = (Component) ((Object[]) registrations.stream()
                 .filter(r -> r[0].equals("UserInterface.registerSuiteTab")).findFirst().orElseThrow()[1])[1];
         JCheckBox privateBox = find(tab, JCheckBox.class, "Private project: send nothing to the radar server");
@@ -377,11 +379,14 @@ class HirdmanRadarWiringTest {
             privateBox.doClick(0);
             privateBox.doClick(0);
         });
+        waitFor(() -> requests.contains("hirdman-radar-ui"));
+        ContextMenuItemsProvider menu = (ContextMenuItemsProvider) registered("UserInterface.registerContextMenuItemsProvider");
+        JMenu items = (JMenu) menu.provideMenuItems(menuEvent("a.example.com")).get(0);
+        find(items, JMenuItem.class, "Check a.example.com for leaks").doClick(0);
+        JMenu domains = find(items, JMenu.class, "Find subdomains of");
+        find(domains, JMenuItem.class, "example.com").doClick(0);
         // A job may ask for the limits first, so the requests are told apart by their threads.
-        for (int i = 0; i < 500 && !(requests.contains("hirdman-radar-ui")
-                && requests.stream().filter("hirdman-radar-http"::equals).count() >= 2); i++) {
-            Thread.sleep(10);
-        }
+        waitFor(() -> requests.stream().filter("hirdman-radar-http"::equals).count() >= 2);
         assertTrue(requests.contains("hirdman-radar-ui"), requests.toString());
         assertTrue(requests.stream().filter("hirdman-radar-http"::equals).count() >= 2, requests.toString());
 
