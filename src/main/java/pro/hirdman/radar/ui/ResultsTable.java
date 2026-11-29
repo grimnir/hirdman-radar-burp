@@ -87,11 +87,21 @@ public final class ResultsTable extends JTable {
     private int statusWidth;
     /** The host set Host's width was fitted to. */
     private long fittedHosts = -1;
+    /** The domain Host's width was fitted for; a drag lasts until it changes. */
+    private @Nullable String fittedDomain;
+    private final NameColumn hostFit;
 
     public ResultsTable(ResultsTableModel model) {
         super(model);
         this.model = model;
         this.renderer = new Renderer(model);
+        this.hostFit = new NameColumn(this, ResultsTableModel.HOST, () -> {
+            List<String> hosts = new java.util.ArrayList<>(model.getRowCount());
+            for (int i = 0; i < model.getRowCount(); i++) {
+                hosts.add(model.rowAt(i).host());
+            }
+            return hosts;
+        });
         TableRowSorter<ResultsTableModel> sorter = new TableRowSorter<>(model);
         for (int c : COUNT_COLUMNS) {
             sorter.setComparator(c, COUNTS);
@@ -116,7 +126,12 @@ public final class ResultsTable extends JTable {
         setToolTipText("");
         getTableHeader().addPropertyChangeListener("font", e -> fitColumns());
         model.addTableModelListener(e -> {
-            if (model.hostsVersion() != fittedHosts) {
+            String domain = model.domain();
+            if (!java.util.Objects.equals(domain, fittedDomain)) {
+                fittedDomain = domain;
+                hostFit.reset();
+                fitHost();
+            } else if (model.hostsVersion() != fittedHosts) {
                 fitHost();
             }
         });
@@ -160,21 +175,19 @@ public final class ResultsTable extends JTable {
         return header == null || header.getFont() == null ? cells : header.getFontMetrics(header.getFont());
     }
 
-    /** Host is capped at its longest name, so the counts sit next to the names. */
+    /** Host is as wide as its longest name, so the counts sit next to the names; a drag widens it until the domain changes. */
     private void fitHost() {
         fittedHosts = model.hostsVersion();
-        FontMetrics cells = getFontMetrics(getFont());
-        int width = headerMetrics(cells).stringWidth(model.getColumnName(ResultsTableModel.HOST));
-        for (int i = 0; i < model.getRowCount(); i++) {
-            width = Math.max(width, cells.stringWidth(model.rowAt(i).host()));
-        }
-        width += MARGIN;
-        for (int c = 0; c < getColumnCount(); c++) {
-            TableColumn col = getColumnModel().getColumn(c);
-            if (col.getModelIndex() == ResultsTableModel.HOST && col.getMaxWidth() != width) {
-                col.setMaxWidth(width);
-                col.setPreferredWidth(width);
-            }
+        hostFit.refit();
+    }
+
+    /** Columns made again, by a structure change or by the model, start at 75 px: they are fitted again. */
+    @Override
+    public void createDefaultColumnsFromModel() {
+        super.createDefaultColumnsFromModel();
+        if (hostFit != null) {
+            hostFit.reset();
+            fitColumns();
         }
     }
 

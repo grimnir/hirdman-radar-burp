@@ -395,6 +395,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The Host column of the results table and the Domain column of the All domains
+  table start as wide as their longest name and are fitted again when rows
+  arrive, the domain changes or the columns are rebuilt. A width you drag is
+  kept until the domain changes.
 - The hotkey of *Find and check domain of selected host* is now
   Ctrl+Alt+Shift+Y: Ctrl+Alt+Shift+D is already assigned in Burp. A hotkey Burp
   cannot register is logged once. Each hotkey is registered once, as Burp keeps

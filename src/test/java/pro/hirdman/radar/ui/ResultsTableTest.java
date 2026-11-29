@@ -267,7 +267,7 @@ class ResultsTableTest {
         }
         assertTrue(cols.getColumn(2).getPreferredWidth() < cols.getColumn(ResultsTableModel.STATUS).getPreferredWidth());
         assertEquals(Integer.MAX_VALUE, cols.getColumn(ResultsTableModel.STATUS).getMaxWidth());
-        for (int c = 0; c < cols.getColumnCount() - 1; c++) {
+        for (int c = 1; c < cols.getColumnCount() - 1; c++) {
             assertTrue(cols.getColumn(c).getMaxWidth() < Integer.MAX_VALUE, t.getColumnName(c));
         }
     }
@@ -282,7 +282,7 @@ class ResultsTableTest {
         javax.swing.table.TableColumn host = cols.getColumn(ResultsTableModel.HOST);
         int longest = fm.stringWidth("a-rather-long-subdomain-name.example.com");
         assertTrue(host.getPreferredWidth() >= longest && host.getPreferredWidth() <= longest + 32, host.getPreferredWidth() + "");
-        assertEquals(host.getPreferredWidth(), host.getMaxWidth());
+        assertTrue(host.getMaxWidth() > host.getPreferredWidth(), "a drag may widen Host");
         table.setSize(2000, 400);
         table.doLayout();
         assertEquals(host.getPreferredWidth(), host.getWidth());
@@ -295,7 +295,7 @@ class ResultsTableTest {
         // The widest name grows the column on the next refresh.
         checked("an-even-longer-subdomain-name-than-the-other-one.example.com", 0, 0, 0, 0, null);
         model.refresh();
-        assertTrue(host.getMaxWidth() >= fm.stringWidth("an-even-longer-subdomain-name-than-the-other-one.example.com"));
+        assertTrue(host.getPreferredWidth() >= fm.stringWidth("an-even-longer-subdomain-name-than-the-other-one.example.com"));
     }
 
     @Test
@@ -457,5 +457,86 @@ class ResultsTableTest {
         checked("longer-name.example.com", 1, 0, 0, 0, "high");
         model.refresh();
         assertTrue(model.hostsVersion() != first);
+    }
+
+    int hostWidth() {
+        return table.getColumnModel().getColumn(table.convertColumnIndexToView(ResultsTableModel.HOST)).getPreferredWidth();
+    }
+
+    @Test
+    void hostIsFittedAgainAfterTheColumnsAreRebuilt() {
+        checked("a-rather-long-subdomain-name.example.com", 0, 0, 0, 0, null);
+        show();
+        int fitted = hostWidth();
+        table.createDefaultColumnsFromModel();
+        assertEquals(fitted, hostWidth());
+        assertTrue(fitted > 75);
+        model.fireTableStructureChanged();
+        assertEquals(fitted, hostWidth());
+        for (int c = 0; c < table.getColumnCount(); c++) {
+            assertNotEquals(75, table.getColumnModel().getColumn(c).getPreferredWidth(), table.getColumnName(c));
+        }
+    }
+
+    @Test
+    void rowsArrivingAfterAnEmptyStartRefitHost() {
+        show();
+        int empty = hostWidth();
+        checked("a-rather-long-subdomain-name.example.com", 0, 0, 0, 0, null);
+        model.refresh();
+        assertTrue(hostWidth() > empty);
+    }
+
+    @Test
+    void aDragSurvivesRowUpdatesAndEndsWithTheDomain() {
+        checked("a.example.com", 0, 0, 0, 0, null);
+        show();
+        int fitted = hostWidth();
+        javax.swing.table.TableColumn host = table.getColumnModel().getColumn(ResultsTableModel.HOST);
+        table.getTableHeader().setResizingColumn(host);
+        host.setWidth(fitted + 200);
+        table.getTableHeader().setResizingColumn(null);
+        checked("b.example.com", 0, 0, 0, 0, null);
+        model.refresh();
+        assertEquals(fitted + 200, hostWidth());
+        store.apply("other.org", new Check(false, "x.other.org", 0, 0, 0, 0, 0, true, List.of()), Instant.EPOCH);
+        model.setDomain("other.org");
+        assertTrue(hostWidth() < fitted + 200);
+    }
+
+    @Test
+    void hostFitsTheFontTheRendererUses() {
+        checked("a-rather-long-subdomain-name.example.com", 0, 0, 0, 0, null);
+        show();
+        java.awt.Font bold = table.getFont().deriveFont(java.awt.Font.BOLD, table.getFont().getSize2D() + 6);
+        table.setFont(bold);
+        int need = table.getFontMetrics(bold).stringWidth("a-rather-long-subdomain-name.example.com");
+        assertTrue(hostWidth() >= need + 16, hostWidth() + " < " + need);
+    }
+
+    @Test
+    void anExtremeNameIsCappedAtHalfTheTable() {
+        checked("x".repeat(400) + ".example.com", 0, 0, 0, 0, null);
+        show();
+        table.setSize(1000, 300);
+        table.doLayout();
+        assertTrue(hostWidth() <= 500, hostWidth() + "");
+    }
+
+    @Test
+    void overviewFitsItsDomainColumn() {
+        store.apply("a-rather-long-domain-name-for-the-overview.example.com",
+                new Check(false, "x.a-rather-long-domain-name-for-the-overview.example.com", 0, 0, 0, 0, 0, true, List.of()),
+                Instant.EPOCH);
+        OverviewPane pane = new OverviewPane(store, d -> { });
+        pane.refresh();
+        java.awt.FontMetrics fm = pane.table.getFontMetrics(pane.table.getFont());
+        int w = pane.table.getColumnModel().getColumn(DomainsOverviewModel.DOMAIN).getPreferredWidth();
+        assertTrue(w >= fm.stringWidth("a-rather-long-domain-name-for-the-overview.example.com"), w + "");
+        pane.table.createDefaultColumnsFromModel();
+        assertEquals(w, pane.table.getColumnModel().getColumn(DomainsOverviewModel.DOMAIN).getPreferredWidth());
+        for (int c = 0; c < pane.table.getColumnCount(); c++) {
+            assertNotEquals(75, pane.table.getColumnModel().getColumn(c).getPreferredWidth());
+        }
     }
 }
