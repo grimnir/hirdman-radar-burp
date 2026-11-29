@@ -395,6 +395,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Import JSON opens every finding of an export written by 0.1.0. That version
+  wrote no finding kind, and the findings of a host were merged into one.
 - Cancelling a job while its server job is being created no longer leaves
   that server job running: the plugin waits for its id in the background and
   deletes it, so it does not keep checking hosts of the hourly limit or hold

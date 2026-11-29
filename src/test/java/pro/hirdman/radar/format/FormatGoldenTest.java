@@ -145,7 +145,7 @@ class FormatGoldenTest {
 
     /**
      * What an export carries of a row: counts and finding names, not the texts of the issues or a replay. 0.1.0 wrote no
-     * finding kind ({@code withKind} false); findings without a kind count as one kind, so the row keeps the first of them.
+     * finding kind ({@code withKind} false); findings without a kind are all kept unless identical.
      */
     static HostResult asExported(HostResult r, boolean withKind) {
         return new HostResult(r.host(), r.domain(), r.status(), r.stealer(), r.work(), r.personal(), r.dbRecords(),
@@ -180,6 +180,12 @@ class FormatGoldenTest {
         assertEquals(List.of(), in.notes());
         assertEquals(0, in.skipped());
         assertEquals(sorted(writtenRows(false).stream().map(r -> asExported(r, false)).toList()), sorted(in.rows()));
+        // 0.1.0 wrote no kind: every finding of every host arrives, not only the first.
+        for (HostResult row : in.rows()) {
+            HostResult written = writtenRows(false).stream().filter(r -> r.host().equals(row.host())).findFirst().orElseThrow();
+            assertEquals(written.findings().stream().map(Finding::name).toList(), row.findings().stream().map(Finding::name).toList(),
+                    row.host());
+        }
     }
 
     @Test

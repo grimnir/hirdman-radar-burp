@@ -217,6 +217,16 @@ class ServerEventTest {
     }
 
     @Test
+    void findingsWithoutAKindAreKeptUnlessIdentical() {
+        ServerEvent.Finding a = new ServerEvent.Finding(null, "high", "c", "A", null, null, null);
+        ServerEvent.Finding b = new ServerEvent.Finding(null, "low", "c", "B", null, null, null);
+        ServerEvent.Finding withKind = new ServerEvent.Finding("work", "low", "c", "C", "d", "b", "r");
+        ServerEvent.Finding sameKind = new ServerEvent.Finding("work", "low", "c", "D", "d", "b", "r");
+        ServerEvent.Finding aCopy = new ServerEvent.Finding(null, "high", "c", "A", null, null, null);
+        assertEquals(List.of(a, b, withKind), ServerEvent.Finding.onePerKind(java.util.Arrays.asList(a, b, aCopy, withKind, sameKind)));
+    }
+
+    @Test
     void aCheckCountsTheTextsItWillKeep() {
         ServerEvent.Finding a = new ServerEvent.Finding("k1", "high", "c", "n", "dd", "bbb", "r");
         ServerEvent.Finding again = new ServerEvent.Finding("k1", "high", "c", "n", "d".repeat(500), "b", "r");

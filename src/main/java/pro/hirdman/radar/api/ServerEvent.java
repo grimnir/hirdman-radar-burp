@@ -158,13 +158,19 @@ public sealed interface ServerEvent {
             this(kind, severity, confidence, name, detail, background, remediation, null);
         }
 
-        /** One finding per kind, the first one of each; a repeated kind is dropped. Nulls are dropped too. */
+        /**
+         * One finding per kind, the first one of each; a repeated kind is dropped. Findings without a kind (written by
+         * 0.1.0) are all kept, except a copy identical to an earlier one. Nulls are dropped too.
+         */
         public static List<Finding> onePerKind(@Nullable List<Finding> findings) {
             if (findings == null) {
                 return List.of();
             }
-            Set<@Nullable String> kinds = new HashSet<>();
-            return findings.stream().filter(f -> f != null && kinds.add(f.kind())).toList();
+            Set<String> kinds = new HashSet<>();
+            Set<Finding> kindless = new HashSet<>();
+            return findings.stream()
+                    .filter(f -> f != null && (f.kind() != null ? kinds.add(f.kind()) : kindless.add(f)))
+                    .toList();
         }
 
         /** Characters this finding holds, for the budget of a job. */

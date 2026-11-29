@@ -190,7 +190,7 @@ those answers.
    *Export > Import JSON...* in the Hirdman Radar tab.
 3. Tick *Private project* on that machine.
 
-The import sends nothing. It opens exports of 0.2.0 and of this version. A file
+The import sends nothing. It opens exports of 0.1.0, 0.2.0 and of this version. A file
 from a newer version opens too: fields and rows this version does not know are
 skipped and listed in the import message. A file that lists a host twice, or has
 a check time more than 5 minutes ahead of the clock, is refused. The triage of a
