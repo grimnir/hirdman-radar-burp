@@ -6,7 +6,6 @@ import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.util.Optional;
 import java.util.function.Consumer;
-import javax.swing.BorderFactory;
 import javax.swing.JComboBox;
 import javax.swing.JLabel;
 import javax.swing.JOptionPane;
@@ -74,7 +73,6 @@ final class TriageDialog {
             scroll.setPreferredSize(new Dimension(420, 110));
             note.add(scroll, BorderLayout.CENTER);
             note.add(counter, BorderLayout.SOUTH);
-            note.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 0));
             add(note, BorderLayout.CENTER);
             showCount();
             doc.addDocumentListener(new SimpleDocumentListener(this::showCount));

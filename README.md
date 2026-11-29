@@ -74,20 +74,21 @@ The search runs on the HIRDMAN server, and Burp gets the finished list.
 | *Login page* | A login page seen in Burp's traffic |
 | *Burp issues* | Burp Professional only: issues of Medium severity or higher that Burp holds for the host, not counting this plugin's own. Worked out in memory, never saved or exported |
 | *Traffic* | *yes* when Burp has traffic for the host, *no* when its site map holds none, blank until Burp was asked. Worked out in memory, never saved or exported |
+| *Triage* | Your own status for the host, as in Burp's Organizer: *New*, *In progress*, *Done*, *Ignored* or *Reported*, with a note of up to 500 characters (the tooltip). Press F2 on the cell or use the row menu. Saved in the project and in the JSON export, never sent anywhere |
 | *Status* | The state of the check; the tooltip shows when it last ran |
 
 ## What the plugin adds to Burp
 
 | Where | What it does |
 |---|---|
-| *Hirdman Radar* tab | A field for the domain (a URL works too) and the *Find subdomains* and *Find and check* buttons. Jobs run in the background. Filters *With leaks*, *Login page + leaks*, *New since last check*, *Not checked yet*, *Check failed*, *In scope*, *Leaks + Burp findings* (Professional) and *Leaks, no traffic yet*. Export to JSON or CSV, import of a JSON export, and a Markdown summary for your report |
+| *Hirdman Radar* tab | A field for the domain (a URL works too) and the *Find subdomains* and *Find and check* buttons. Jobs run in the background. Filters *With leaks*, *Login page + leaks*, *New since last check*, *Not checked yet*, *Check failed*, *In scope*, *Leaks + Burp findings* (Professional), *Leaks, no traffic yet* and *Not triaged*. *All domains* in the domain list shows one row per domain. A panel under the table shows the selected host's details and the login page Burp stores for it, in Burp's read-only editors. Export to JSON or CSV, import of a JSON export, and a Markdown summary for your report |
 | Context menu | In Target, Proxy, Repeater and Logger: find the subdomains of the selected host's parent domains, or check the selected hosts |
 | Issues | Hosts with leaks get issues at `https://<host>/`, one per kind of finding, with *Tentative* confidence, because no analyst has verified the numbers |
 | Message editor | Requests to a host from the plugin's table get a read-only *Hirdman Radar* tab with that host's counts |
 | *Check in-scope hosts* | Sends the in-scope hosts from the site map for a check, after you confirm |
 | Site map | Discovered subdomains that are in scope appear there as unrequested items (you can turn this off in the settings), and you can add any selected rows by hand |
 | Login pages | A form with a password field, HTTP authentication and known paths (FortiGate, Cisco, Ivanti and GlobalProtect VPN gateways, Citrix Gateway, SonicWall, Check Point, plus Outlook on the web, AD FS, Keycloak, GitLab, Jira, Confluence, Jenkins, Sophos, VMware Horizon and Zimbra) and redirects to Microsoft Entra ID, Okta or Google sign-in are marked from responses Burp has already received. The plugin itself never contacts the hosts. *Send login page to Organizer* sends the item Burp stored for such a page to Organizer with a note of the host's counts |
-| Burp project | Results (numbers only) are saved in the project and stay visible after a restart, offline too |
+| Burp project | Results (numbers only, and your own triage status and note) are saved in the project and stay visible after a restart, offline too |
 
 ## What leaves Burp
 

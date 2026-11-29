@@ -144,6 +144,38 @@ All notable changes to this project are documented here. The format follows
   site map one at a time, with a pause between them, and then marks a host when
   a request for it passes Burp. Nothing is sent to any host, and the flag is
   neither saved nor exported.
+- A *Triage* column gives each host a status as in Burp's Organizer (*New*,
+  *In progress*, *Done*, *Ignored*, *Reported*) and a note of up to 500
+  characters. Press F2 on the Triage cell, or use *Triage and note...* in the
+  row menu, to change both. *Set triage status* in the row menu sets one status
+  on every selected row and keeps their notes; a note is edited for one row at
+  a time. The *Not triaged* filter keeps the hosts that are still *New*. The
+  status and the note are saved in the project with the host's row, are in the
+  JSON export, and survive a new check of the host; *Remove from results*
+  removes them with the row. They are never sent to the server and never put in
+  issues, Organizer, Repeater or the Proxy note. An import does not take the
+  triage of a file in.
+- *All domains*, the first entry of the domain list, opens a table with one row
+  per domain: hosts, hosts with leaks, hosts at High risk, Infostealer records,
+  hosts not checked, the date of the last check and the domain risk from the
+  scan card. Domains with the most High hosts come first. A double click or
+  Enter opens the domain. The filter, search and the row exports are off in
+  this view, and *Copy summary* joins the summaries of all domains under one
+  title. The entry is not a domain of the project and is never saved.
+- A panel under the results table (a split you can drag or fold away; its place
+  is remembered) shows the selected host in a *Details* tab as plain text you
+  can copy: the lines of the message editor tab, the breach sources with their
+  dates, the previous check, the server's detail and remediation of each
+  finding, the triage note and the review line. The server's texts are shown as
+  text, never as HTML, so Community Edition users can read them too. Enter in
+  the table moves the keyboard to the panel and Escape brings it back.
+- A *Login page* tab in the same panel shows the request and response that
+  Burp already stores for the selected host's login page, in Burp's own
+  read-only editors, with *password* searched in the response. The lookup is
+  the one *Send login page to Organizer* uses, runs in the background 300 ms
+  after you stop on a row, and only while that tab is open. Answers, including
+  "not found", are kept for 200 hosts, and *Look again* asks Burp once more.
+  Nothing is sent to any host. It works in Professional and Community.
 
 ### Changed
 
