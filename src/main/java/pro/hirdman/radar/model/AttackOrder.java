@@ -83,7 +83,8 @@ public final class AttackOrder {
         return String.join(", ", out);
     }
 
-    private static boolean topPriority(HostResult r) {
+    /** The server's top priority: a remote access host. */
+    public static boolean topPriority(HostResult r) {
         Integer priority = r.priority();
         return priority != null && priority == HostResult.MAX_PRIORITY;
     }

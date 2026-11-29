@@ -246,11 +246,12 @@ public final class ResultsTableModel extends AbstractTableModel {
             boolean seen = store.seenInResponses(host);
             int burp = marks.burpIssues(host);
             Boolean traffic = marks.traffic(host);
+            boolean stale = r.checkedBefore(staleCutoff);
             Row old = i < built.size() ? built.get(i) : null;
             out.add(old != null && old.result() == r && old.inScope() == in && old.seen() == seen && old.burpIssues() == burp
                     && Objects.equals(old.traffic(), traffic) && old.recent() == AttackOrder.recent(old.breachDay(), cutoff)
-                    && old.stale() == r.checkedBefore(staleCutoff) ? old
-                    : Row.of(r, in, seen, burp, traffic, cutoff, r.checkedBefore(staleCutoff)));
+                    && old.stale() == stale ? old
+                    : Row.of(r, in, seen, burp, traffic, cutoff, stale));
         }
         return out;
     }

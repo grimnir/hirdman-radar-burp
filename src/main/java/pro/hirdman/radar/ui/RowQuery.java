@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Locale;
 import org.jspecify.annotations.Nullable;
 import pro.hirdman.radar.api.ServerEvent.BreachSource;
+import pro.hirdman.radar.model.AttackOrder;
 import pro.hirdman.radar.model.HostResult;
 import pro.hirdman.radar.model.HostStatus;
 
@@ -145,7 +146,7 @@ public final class RowQuery {
                 };
                 case "login" -> value.equals("any") ? (r, in) -> r.login() != null : null;
                 case "status" -> value.equals("failed") ? (r, in) -> r.status() == HostStatus.NOT_CHECKED : null;
-                case "type" -> value.equals("remote") ? (r, in) -> isRemote(r) : null;
+                case "type" -> value.equals("remote") ? (r, in) -> AttackOrder.topPriority(r) : null;
                 default -> null;
             };
             if (t == null) {
@@ -201,11 +202,6 @@ public final class RowQuery {
 
     private static Term host(String part) {
         return (r, in) -> r.host().contains(part);
-    }
-
-    private static boolean isRemote(HostResult r) {
-        Integer p = r.priority();
-        return p != null && p == HostResult.MAX_PRIORITY;
     }
 
     /** The year of the newest dated breach source, or -1; reads the list in place, so a row costs no allocation. */
