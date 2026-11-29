@@ -1382,6 +1382,30 @@ class RadarTabTest {
     }
 
     @Test
+    void revealClearsASearchThatHidesTheHostAndKeepsTheFilter() {
+        checked("vpn.example.com", "high");
+        checked("mail.example.com", "high");
+        tab().flush();
+        tab().filterBox.setSelectedItem(ResultsFilter.WITH_LEAKS);
+        tab().searchField.setText("vpn");
+        tab().reveal(List.of("mail.example.com"));
+        assertEquals("", tab().searchField.getText());
+        assertEquals(ResultsFilter.WITH_LEAKS, tab().filterBox.getSelectedItem());
+        assertEquals(List.of("mail.example.com"), tab().table.selectedHosts());
+    }
+
+    @Test
+    void revealKeepsASearchThatShowsTheHost() {
+        checked("vpn.example.com", "high");
+        checked("mail.example.com", null);
+        tab().flush();
+        tab().searchField.setText("vpn");
+        tab().reveal(List.of("vpn.example.com"));
+        assertEquals("vpn", tab().searchField.getText());
+        assertEquals(List.of("vpn.example.com"), tab().table.selectedHosts());
+    }
+
+    @Test
     void theServerLineKeepsTryAgainInView() {
         java.awt.Container line = tab().server.label.getParent();
         java.awt.BorderLayout layout = (java.awt.BorderLayout) line.getLayout();
@@ -1865,6 +1889,18 @@ class RadarTabTest {
         assertEquals(ResultsFilter.LOGIN_WITH_LEAKS, tab().filterBox.getSelectedItem());
         assertEquals(ResultsFilter.LOGIN_WITH_LEAKS, tab().model.filter());
         assertEquals("example.com", tab().model.domain());
+    }
+
+    @Test
+    void theDoneLineLoginLinkClearsAStaleSearch() {
+        checked("a.example.com", "high");
+        store.noteLogin("a.example.com", new pro.hirdman.radar.model.LoginPage(pro.hirdman.radar.model.LoginPage.Kind.PASSWORD_FORM,
+                "Password form", "/login"));
+        tab().flush();
+        tab().searchField.setText("vpn");
+        tab().doneLine.onShowLogins.accept("example.com");
+        assertEquals("", tab().searchField.getText());
+        assertEquals(List.of("a.example.com"), shownHosts());
     }
 
     @Test

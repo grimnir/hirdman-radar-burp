@@ -35,7 +35,9 @@ All notable changes to this project are documented here. The format follows
   `stealer>0`, `work>=10` (also `>`, `<`, `<=`, `=`), `scope:in`, `scope:out`,
   `login:any`, `status:failed`, `type:remote`, `breach>=2025` (the year of the
   latest breach). Case does not matter. A text that does not parse turns the
-  field red, says why in its tooltip and narrows nothing.
+  field red, says why in its tooltip and narrows nothing. *Show in Hirdman
+  Radar tab* clears a search that hides the hosts it shows, and the "N with
+  login pages: show" link clears the search before it sets its filter.
 - The Markdown summary names the dates of the checks it covers and how many
   hosts were last checked more than 7 days ago.
 - *Show saved scan (free)* next to *Find and check* shows the server's last

@@ -921,7 +921,10 @@ public final class RadarTab extends JPanel {
         importantItem.setEnabled(offer);
     }
 
-    /** Shows the domain of the first host with a row, every row if the filter hides one, and selects its hosts. */
+    /**
+     * Shows the domain of the first host with a row and selects its hosts. A search that hides one is cleared, then
+     * the filter.
+     */
     public void reveal(List<String> hosts) {
         List<HostResult> rows = hosts.stream().map(store::host).flatMap(Optional::stream).toList();
         if (rows.isEmpty()) {
@@ -931,6 +934,9 @@ public final class RadarTab extends JPanel {
         Set<String> wanted = rows.stream().filter(r -> r.domain().equals(domain)).map(HostResult::host)
                 .collect(Collectors.toSet());
         showDomain(domain);
+        if (!table.hosts().containsAll(wanted)) {
+            searchField.setText("");
+        }
         if (!table.hosts().containsAll(wanted)) {
             filterBox.setSelectedItem(ResultsFilter.ALL);
         }
@@ -972,6 +978,8 @@ public final class RadarTab extends JPanel {
     /** The domain's hosts with leaks and a login page seen, from the done line. */
     private void showLoginsWithLeaks(String domain) {
         showDomain(domain);
+        // A search left from before would hide the rows the link counted.
+        searchField.setText("");
         filterBox.setSelectedItem(ResultsFilter.LOGIN_WITH_LEAKS);
     }
 
