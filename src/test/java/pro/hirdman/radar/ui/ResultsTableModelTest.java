@@ -147,7 +147,8 @@ class ResultsTableModelTest {
     @Test
     void filterLabelsAreTheSpecOnes() {
         assertEquals(List.of("All", "With leaks", "Login page + leaks", "New since last check", "Not checked yet", "Check failed",
-                "In scope", "Leaks + Burp findings", "Leaks, no traffic yet"),
+                "In scope", "Leaks + Burp findings", "Leaks, no traffic yet", "Breach in last 6 months",
+                "Breach in last 12 months", "Breach in last 24 months", "Checked more than 7 days ago"),
                 List.of(ResultsFilter.values()).stream().map(ResultsFilter::toString).toList());
     }
 

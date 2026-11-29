@@ -75,7 +75,7 @@ public final class ResultsTable extends JTable {
     private static final int MARGIN = 24;
 
     private final ResultsTableModel model;
-    private final Renderer renderer = new Renderer();
+    private final Renderer renderer;
     /** Status's own fitted width, the least it gets when the rest is shared out. */
     private int statusWidth;
     /** The host set Host's width was fitted to. */
@@ -84,6 +84,7 @@ public final class ResultsTable extends JTable {
     public ResultsTable(ResultsTableModel model) {
         super(model);
         this.model = model;
+        this.renderer = new Renderer(model);
         TableRowSorter<ResultsTableModel> sorter = new TableRowSorter<>(model);
         for (int c : COUNT_COLUMNS) {
             sorter.setComparator(c, COUNTS);
@@ -214,7 +215,7 @@ public final class ResultsTable extends JTable {
             case ResultsTableModel.START -> model.startText(modelRow);
             case ResultsTableModel.DB -> model.dbText(modelRow);
             case ResultsTableModel.CHANGE -> model.previousText(modelRow);
-            case ResultsTableModel.LATEST -> model.sourcesText(modelRow);
+            case ResultsTableModel.LATEST -> model.latestText(modelRow);
             case ResultsTableModel.STATUS -> model.statusText(modelRow);
             default -> null;
         };
@@ -295,13 +296,19 @@ public final class ResultsTable extends JTable {
         }
     }
 
-    /** Colour marks only the Risk word and non-zero Infostealer, Work (High) and Host logins (Medium); zero stays neutral. */
+    /**
+     * Colour marks only the Risk word and non-zero Infostealer, Work (High) and Host logins (Medium); zero stays neutral. A
+     * recent Latest breach gets a soft background.
+     */
     private static final class Renderer extends DefaultTableCellRenderer {
+
+        private final ResultsTableModel model;
 
         /** "10,016", as in the issue text. */
         private final NumberFormat counts = NumberFormat.getIntegerInstance(Locale.US);
 
-        Renderer() {
+        Renderer(ResultsTableModel model) {
+            this.model = model;
             putClientProperty("html.disable", Boolean.TRUE);
         }
 
@@ -314,11 +321,17 @@ public final class ResultsTable extends JTable {
                 case Number n -> counts.format(n);
                 case null, default -> value;
             };
+            // setBackground is remembered as the unselected colour: forget the last cell's wash.
+            setBackground(null);
             super.getTableCellRendererComponent(table, shown, selected, focus, row, column);
             setHorizontalAlignment(COUNT_COLUMNS.contains(modelColumn) ? RIGHT : LEADING);
             if (selected) {
                 setForeground(table.getSelectionForeground());
             } else {
+                // A breach within the chosen period gets a soft wash; the text colour is picked against it.
+                if (modelColumn == ResultsTableModel.LATEST && model.freshBreach(table.convertRowIndexToModel(row))) {
+                    setBackground(RiskColors.wash(getBackground(), Risk.MEDIUM));
+                }
                 // The cell's own background: striped rows differ from the table's.
                 Color bg = getBackground();
                 Color c = RiskColors.text(colorRisk(value, modelColumn), RiskColors.dark(bg));

@@ -8,6 +8,7 @@ import pro.hirdman.radar.model.Risk;
 public final class RiskColors {
 
     static final double MIN_CONTRAST = 4.5;
+    private static final float WASH = 0.18f;
 
     private static final Color HIGH_LIGHT = new Color(0xC62828);
     private static final Color HIGH_DARK = new Color(0xFF7B7B);
@@ -24,6 +25,20 @@ public final class RiskColors {
             case MEDIUM -> dark ? MEDIUM_DARK : MEDIUM_LIGHT;
             default -> null;
         };
+    }
+
+    /** The background with a soft wash of the risk's text colour; the background itself for Low and none. */
+    public static Color wash(Color background, Risk r) {
+        Color c = text(r, dark(background));
+        if (c == null) {
+            return background;
+        }
+        return new Color(mix(background.getRed(), c.getRed()), mix(background.getGreen(), c.getGreen()),
+                mix(background.getBlue(), c.getBlue()));
+    }
+
+    private static int mix(int base, int wash) {
+        return Math.round(base * (1 - WASH) + wash * WASH);
     }
 
     /** A background darker than half brightness means the dark theme. */

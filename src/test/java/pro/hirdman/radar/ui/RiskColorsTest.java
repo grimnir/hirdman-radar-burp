@@ -2,6 +2,7 @@ package pro.hirdman.radar.ui;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -65,5 +66,18 @@ class RiskColorsTest {
         assertEquals(fallback, RiskColors.readable(new Color(0x999999), fallback, Color.WHITE));
         assertEquals(fallback, RiskColors.readable(null, fallback, Color.WHITE));
         assertEquals(fallback, RiskColors.readable(new Color(0x999999), fallback, null));
+    }
+
+    @Test
+    void aWashKeepsTextReadableOnBothThemes() {
+        Color light = Color.WHITE;
+        Color dark = new Color(0x2B2B2B);
+        Color washedLight = RiskColors.wash(light, Risk.MEDIUM);
+        Color washedDark = RiskColors.wash(dark, Risk.MEDIUM);
+        assertNotEquals(light, washedLight);
+        assertNotEquals(dark, washedDark);
+        assertTrue(RiskColors.contrast(Color.BLACK, washedLight) >= RiskColors.MIN_CONTRAST);
+        assertTrue(RiskColors.contrast(new Color(0xBBBBBB), washedDark) >= RiskColors.MIN_CONTRAST);
+        assertEquals(light, RiskColors.wash(light, Risk.LOW));
     }
 }

@@ -1,9 +1,11 @@
 package pro.hirdman.radar.ui;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.Color;
 import java.awt.Component;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -211,6 +213,28 @@ class ResultsTableTest {
     }
 
     @Test
+    void aRecentBreachCellGetsASoftBackgroundThatStaysReadable() {
+        long year = java.time.LocalDate.now(java.time.ZoneOffset.UTC).getYear();
+        store.apply(D, new Check(false, "new.example.com", 1, 0, 0, 0, 0, true,
+                List.of(new Finding("k", "high", "tentative", "Leak", "", "", "")),
+                List.of(new pro.hirdman.radar.api.ServerEvent.BreachSource("S", String.valueOf(year), 4))), Instant.EPOCH);
+        checked("old.example.com", 1, 0, 0, 0, "high");
+        show();
+        // One renderer serves every cell: read each colour before asking for the next cell.
+        int fresh = viewHosts().indexOf("new.example.com");
+        int stale = viewHosts().indexOf("old.example.com");
+        JLabel recent = cell(fresh, ResultsTableModel.LATEST);
+        Color washed = recent.getBackground();
+        Color text = recent.getForeground();
+        Color plain = cell(fresh, ResultsTableModel.HOST).getBackground();
+        Color oldLatest = cell(stale, ResultsTableModel.LATEST).getBackground();
+        Color oldHost = cell(stale, ResultsTableModel.HOST).getBackground();
+        assertNotEquals(plain, washed);
+        assertEquals(oldHost, oldLatest);
+        assertTrue(RiskColors.contrast(text, washed) >= RiskColors.MIN_CONTRAST);
+    }
+
+    @Test
     void theLatestBreachCellTipListsTheSources() {
         store.apply(D, new Check(false, "a.example.com", 1, 0, 0, 0, 0, true,
                 List.of(new Finding("k", "high", "tentative", "Leak", "", "", "")),
@@ -219,7 +243,9 @@ class ResultsTableTest {
         java.awt.Rectangle latest = table.getCellRect(0, ResultsTableModel.LATEST, true);
         java.awt.Rectangle host = table.getCellRect(0, ResultsTableModel.HOST, true);
         java.awt.Rectangle status = table.getCellRect(0, ResultsTableModel.STATUS, true);
-        assertEquals("Breach sources: Stealer Logs 4 (2024-03). Newer leaks may exist: not every record is dated.", table.getToolTipText(move(latest)));
+        assertEquals("Breach sources: Stealer Logs 4 (2024-03). Newer leaks may exist: not every record is dated."
+                + " Infostealer records and some sources carry no date, so an empty date does not mean an old leak.",
+                table.getToolTipText(move(latest)));
         assertEquals(null, table.getToolTipText(move(host)));
         assertEquals("Checked 1970-01-01 00:00 UTC", table.getToolTipText(move(status)));
     }

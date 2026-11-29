@@ -1,6 +1,7 @@
 package pro.hirdman.radar.ui;
 
 import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
@@ -46,6 +47,8 @@ public final class ResultsTableModel extends AbstractTableModel {
     /** The columns of the copied CSV: those of earlier versions, without the ones that are worked out here or come from Burp. */
     private static final List<Integer> COPIED = List.of(HOST, RISK, SCOPE, TYPE, STEALER, WORK, PERSONAL, DB, CHANGE, LATEST, LOGIN,
             STATUS);
+    private static final String NO_DATE_NOTE = "Infostealer records and some sources carry no date, so an empty date does not"
+            + " mean an old leak.";
     private static final DateTimeFormatter AT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneOffset.UTC);
     private static final List<String> COLUMNS = List.of("Host", "Start here", "Risk", "Scope", "Type", "Infostealer", "Work", "Host logins", "DB records",
             "Change", "Latest breach", "Login page", "Burp issues", "Traffic", "Status");
@@ -66,14 +69,15 @@ public final class ResultsTableModel extends AbstractTableModel {
      * score also depends on the day, so a row is made again when the breach turns old.
      */
     private record Row(HostResult result, boolean inScope, boolean seen, int burpIssues, @Nullable Boolean traffic, Risk risk,
-            String change, String latest, long breachDay, int points, boolean recent) {
+            String change, String latest, long breachDay, int points, boolean recent, boolean stale) {
 
-        static Row of(HostResult h, boolean inScope, boolean seen, int burpIssues, @Nullable Boolean traffic, long cutoff) {
+        static Row of(HostResult h, boolean inScope, boolean seen, int burpIssues, @Nullable Boolean traffic, long cutoff,
+                boolean stale) {
             String latest = Objects.toString(h.latestBreach(), "");
             long day = AttackOrder.breachDay(latest);
             boolean recent = AttackOrder.recent(day, cutoff);
             return new Row(h, inScope, seen, burpIssues, traffic, h.risk(), h.changeText(), latest, day,
-                    AttackOrder.points(h, recent), recent);
+                    AttackOrder.points(h, recent), recent, stale);
         }
     }
 
@@ -109,6 +113,8 @@ public final class ResultsTableModel extends AbstractTableModel {
     private @Nullable ResultsFilter filterShown;
     /** Counts the answers swapped in. */
     private long scopeAnswers;
+    /** The oldest epoch day whose breach gets the accent: the chosen breach period, 12 months without one. */
+    private long accentCutoff;
 
     /** {@code inScope} takes a host name. */
     public ResultsTableModel(ResultStore store, Predicate<String> inScope) {
@@ -163,6 +169,7 @@ public final class ResultsTableModel extends AbstractTableModel {
     }
 
     public void refresh() {
+        LocalDate today = LocalDate.now(clock);
         String d = domain;
         List<HostResult> all = d == null ? List.of() : store.domain(d);
         if (d != null && all.size() != shownHosts) {
@@ -170,13 +177,13 @@ public final class ResultsTableModel extends AbstractTableModel {
             marks.shown(d);
         }
         List<String> unknown = new ArrayList<>();
-        List<Row> scoped = rowsOf(all, unknown);
+        List<Row> scoped = rowsOf(all, unknown, today);
         if (scopeWork != null && (scopeStale || !unknown.isEmpty())) {
             long before = scopeAnswers;
             askScope(all, unknown);
             // A task that ran in place has answered: the rows are made again, with its answer.
             if (scopeAnswers != before) {
-                scoped = rowsOf(all, new ArrayList<>());
+                scoped = rowsOf(all, new ArrayList<>(), today);
             }
         }
         cardLine = d == null ? "" : store.card(d).map(c -> c.line(d)).orElse("");
@@ -186,8 +193,9 @@ public final class ResultsTableModel extends AbstractTableModel {
         }
         built = scoped;
         filterShown = filter;
-        List<Row> next = scoped.stream().filter(r -> filter.keeps(r.result(), r.inScope(), r.burpIssues(), r.traffic()))
-                .sorted(ORDER).toList();
+        long breachCutoff = AttackOrder.cutoffDay(today, filter.months());
+        List<Row> next = scoped.stream().filter(r -> filter.keeps(r.result(), r.inScope(), r.burpIssues(), r.traffic(),
+                r.breachDay(), breachCutoff, r.stale())).sorted(ORDER).toList();
         leaksOutOfScope = scoped.stream().filter(r -> !r.inScope() && r.result().hasLeaks()).count();
         summary = summary(all);
         rest = RestCheck.of(d, all, this::inScope);
@@ -208,9 +216,11 @@ public final class ResultsTableModel extends AbstractTableModel {
 
     /** A row per host; a row whose values are the same as in the last build is that very object. */
     @SuppressWarnings("ReferenceEquality") // A store row is replaced, never changed: the same object is the same values.
-    private List<Row> rowsOf(List<HostResult> all, List<String> unknown) {
+    private List<Row> rowsOf(List<HostResult> all, List<String> unknown, LocalDate today) {
         List<Row> out = new ArrayList<>(all.size());
-        long cutoff = AttackOrder.cutoffDay(LocalDate.now(clock), AttackOrder.RECENT_MONTHS);
+        long cutoff = AttackOrder.cutoffDay(today, AttackOrder.RECENT_MONTHS);
+        Instant staleCutoff = clock.instant().minus(HostResult.STALE_AFTER);
+        accentCutoff = AttackOrder.cutoffDay(today, filter.months() > 0 ? filter.months() : AttackOrder.RECENT_MONTHS);
         for (int i = 0; i < all.size(); i++) {
             HostResult r = all.get(i);
             String host = r.host();
@@ -224,8 +234,9 @@ public final class ResultsTableModel extends AbstractTableModel {
             Boolean traffic = marks.traffic(host);
             Row old = i < built.size() ? built.get(i) : null;
             out.add(old != null && old.result() == r && old.inScope() == in && old.seen() == seen && old.burpIssues() == burp
-                    && Objects.equals(old.traffic(), traffic) && old.recent() == AttackOrder.recent(old.breachDay(), cutoff) ? old
-                    : Row.of(r, in, seen, burp, traffic, cutoff));
+                    && Objects.equals(old.traffic(), traffic) && old.recent() == AttackOrder.recent(old.breachDay(), cutoff)
+                    && old.stale() == r.checkedBefore(staleCutoff) ? old
+                    : Row.of(r, in, seen, burp, traffic, cutoff, r.checkedBefore(staleCutoff)));
         }
         return out;
     }
@@ -417,6 +428,22 @@ public final class ResultsTableModel extends AbstractTableModel {
             b.append('\n');
         }
         return b.toString();
+    }
+
+    /** The row's latest breach is within the period the breach filter chose, 12 months without that filter: it gets the accent. */
+    public boolean freshBreach(int row) {
+        return AttackOrder.recent(rows.get(row).breachDay(), accentCutoff);
+    }
+
+    /** The Latest breach cell's tooltip: the sources, if any, and why an empty date is no sign of an old leak. */
+    public String latestText(int row) {
+        String sources = sourcesText(row);
+        return sources == null ? NO_DATE_NOTE : sources + " " + NO_DATE_NOTE;
+    }
+
+    /** Hosts of the rows the filters show, in table order. */
+    public List<String> hosts() {
+        return rows.stream().map(r -> r.result().host()).toList();
     }
 
     /** "P1: login page seen: FortiGate SSL VPN, 12 infostealer records" for the Start here cell's tooltip. */

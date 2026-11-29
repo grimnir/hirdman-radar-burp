@@ -63,6 +63,8 @@ public record HostResult(String host, String domain, HostStatus status, int stea
     public static final int MAX_REVIEW = 200;
     /** A successful check this recent is not sent again unless asked. */
     public static final Duration FRESH_FOR = Duration.ofHours(24);
+    /** A successful check older than this is stale: the numbers may have moved. */
+    public static final Duration STALE_AFTER = Duration.ofDays(7);
 
     public HostResult {
         priority = priority != null && priority >= 0 && priority <= MAX_PRIORITY ? priority : null;
@@ -212,6 +214,11 @@ public record HostResult(String host, String domain, HostStatus status, int stea
     /** DB records of a domain scan's root (whole domain) and of a host check (host alone) are not compared with each other. */
     private boolean comparableDb() {
         return previous != null && (previous.first() || previous.wholeDomain() == wholeDomain);
+    }
+
+    /** Checked successfully, and before {@code cutoff} ({@code now} minus {@link #STALE_AFTER}); a failed check is never stale. */
+    public boolean checkedBefore(Instant cutoff) {
+        return checked() && checkedAt != null && checkedAt.isBefore(cutoff);
     }
 
     /** Checked successfully within {@link #FRESH_FOR}; a failed or never-run check is never fresh. */

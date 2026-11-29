@@ -16,6 +16,15 @@ All notable changes to this project are documented here. The format follows
   P2 4 to 6, P3 1 to 3. The table starts in this order, hosts in scope first,
   then by risk and name. Hover a cell for the reasons. The score is worked out
   in the table only: it is not saved, exported or sent.
+- Three *Show* filters, *Breach in last 6 / 12 / 24 months*, keep the hosts
+  whose latest breach is not older than that. The Latest breach cell gets a
+  soft background when its date is within the chosen period (12 months when no
+  such filter is chosen). A year or month date counts up to its last day. Its
+  tooltip says that Infostealer records and some sources carry no date, so an
+  empty date does not mean an old leak.
+- A *Show* filter, *Checked more than 7 days ago*, keeps the hosts whose last
+  successful check is older than a week, so the numbers of a long project can
+  be seen at a glance.
 - *Show saved scan (free)* next to *Find and check* shows the server's last
   saved scan of the domain, up to 7 days old, in seconds. Nothing is checked
   and no hosts of the hourly limit are used. The line above the Jobs strip
