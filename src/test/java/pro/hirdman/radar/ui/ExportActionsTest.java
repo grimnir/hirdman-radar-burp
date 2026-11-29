@@ -2,6 +2,7 @@ package pro.hirdman.radar.ui;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
@@ -55,7 +56,7 @@ class ExportActionsTest {
     }
 
     @Test
-    void theMenuOffersJsonCsvAndTheSummary() {
+    void theMenuOffersTheExportsTheSummaryAndTheImport() {
         assertEquals("Export \u25BE", actions.button.getText());
         assertEquals(java.awt.event.KeyEvent.VK_E, actions.button.getMnemonic());
         List<String> items = new ArrayList<>();
@@ -64,7 +65,7 @@ class ExportActionsTest {
                 items.add(i.getText());
             }
         }
-        assertEquals(List.of("JSON...", "CSV...", "Copy summary", "Import JSON..."), items);
+        assertEquals(List.of("JSON...", "CSV...", "JSON Lines...", "Targets...", "Copy summary", "Import JSON..."), items);
     }
 
     @Test
@@ -85,6 +86,166 @@ class ExportActionsTest {
         assertTrue(json.contains("\"host\": \"b.example.com\""), json);
         assertTrue(json.contains("\"report_url\": \"https://scan.hirdman.pro/?domain=example.com\""), json);
         assertEquals(List.of("Hirdman Radar: exported 2 hosts to " + out), log.infos);
+    }
+
+    @Test
+    void jsonLinesWritesOneLinePerShownHostAndNeverTheNote(@TempDir Path dir) throws Exception {
+        checked("a.example.com", "high");
+        checked("b.example.com", null);
+        store.triage(List.of("a.example.com"),
+                t -> new pro.hirdman.radar.model.Triage(pro.hirdman.radar.model.Triage.Status.REPORTED, "Secret remark"));
+        model.setDomain("example.com");
+        model.setFilter(ResultsFilter.WITH_LEAKS);
+        Path out = dir.resolve("r.jsonl");
+        List<String> asked = new ArrayList<>();
+        actions.saveDialog = name -> {
+            asked.add(name);
+            return Optional.of(out);
+        };
+        item("JSON Lines...").doClick(0);
+        assertEquals(List.of("hirdman-radar-example.com.jsonl"), asked);
+        String text = Files.readString(out);
+        assertEquals(1, text.lines().count(), text);
+        assertTrue(text.contains("\"host.name\":\"a.example.com\""), text);
+        assertTrue(text.contains("\"tool.version\":\"" + pro.hirdman.radar.Version.current() + "\""), text);
+        assertFalse(text.contains("Secret"), text);
+        assertEquals(List.of("Hirdman Radar: exported 1 host to " + out), log.infos);
+        assertEquals(List.of("r.jsonl"), names(dir));
+    }
+
+    @Test
+    void targetsWriteThreeFilesFromTheShownRows(@TempDir Path dir) throws Exception {
+        checked("a.example.com", "high");
+        checked("b.example.com", null);
+        store.noteLogin("a.example.com", new pro.hirdman.radar.model.LoginPage(pro.hirdman.radar.model.LoginPage.Kind.KNOWN_PATH,
+                "FortiGate SSL VPN", "/remote/login"));
+        model.setDomain("example.com");
+        model.setFilter(ResultsFilter.WITH_LEAKS);
+        Files.writeString(dir.resolve("hosts.txt"), "old");
+        actions.folderDialog = () -> Optional.of(dir);
+        item("Targets...").doClick(0);
+        assertEquals("a.example.com\n", Files.readString(dir.resolve("hosts.txt")));
+        assertEquals("https://a.example.com/\n", Files.readString(dir.resolve("urls.txt")));
+        assertEquals("https://a.example.com/remote/login\n", Files.readString(dir.resolve("login-pages.txt")));
+        assertEquals(List.of("hosts.txt", "login-pages.txt", "urls.txt"), names(dir));
+        assertEquals(1, log.infos.size());
+        assertTrue(log.infos.get(0).startsWith("Hirdman Radar: wrote target lists of 1 host to " + dir), log.infos.get(0));
+    }
+
+    @Test
+    void aCancelledTargetsExportWritesNothingAndAFailedOneIsSaid(@TempDir Path dir) throws Exception {
+        checked("a.example.com", "high");
+        model.setDomain("example.com");
+        actions.folderDialog = Optional::empty;
+        item("Targets...").doClick(0);
+        assertEquals(List.of(), log.infos);
+        actions.folderDialog = () -> Optional.of(dir.resolve("missing"));
+        item("Targets...").doClick(0);
+        SwingUtilities.invokeAndWait(() -> { });
+        assertEquals(List.of(ExportActions.EXPORT_FAILED), said);
+        assertEquals(1, log.errors.size());
+    }
+
+    @Test
+    void theNewExportsAreOffInTheOverview() {
+        checked("a.example.com", "high");
+        DomainsOverviewModel overview = new DomainsOverviewModel(store);
+        overview.refresh();
+        actions.offerBurpReport((hosts, path) -> 1);
+        actions.overview = () -> overview;
+        actions.syncItems();
+        for (String name : List.of("JSON Lines...", "Targets...", "Burp report (HTML)...")) {
+            assertFalse(item(name).isEnabled(), name);
+        }
+        actions.overview = () -> null;
+        actions.syncItems();
+        for (String name : List.of("JSON Lines...", "Targets...", "Burp report (HTML)...")) {
+            assertTrue(item(name).isEnabled(), name);
+        }
+    }
+
+    @Test
+    void theBurpReportItemIsThereOnlyWhereBurpHasIssues() {
+        assertThrows(AssertionError.class, () -> item("Burp report (HTML)..."));
+    }
+
+    @Test
+    void theBurpReportIsWrittenForTheHostsOfTheDomainOnScreenWhateverTheFilter(@TempDir Path dir) throws Exception {
+        checked("a.example.com", "high");
+        checked("b.example.com", null);
+        model.setDomain("example.com");
+        model.setFilter(ResultsFilter.WITH_LEAKS);
+        List<List<String>> asked = new ArrayList<>();
+        List<Path> paths = new ArrayList<>();
+        actions.offerBurpReport((hosts, path) -> {
+            asked.add(hosts);
+            paths.add(path);
+            return 3;
+        });
+        Path out = dir.resolve("r.html");
+        List<String> names = new ArrayList<>();
+        actions.saveDialog = name -> {
+            names.add(name);
+            return Optional.of(out);
+        };
+        item("Burp report (HTML)...").doClick(0);
+        assertEquals(List.of("hirdman-radar-example.com.html"), names);
+        assertEquals(List.of(List.of("a.example.com", "b.example.com")), asked);
+        assertEquals(List.of(out), paths);
+        assertEquals(List.of("Hirdman Radar: wrote the Burp report of 3 issues to " + out), log.infos);
+    }
+
+    @Test
+    void theBurpReportRunsOffTheEventThread(@TempDir Path dir) throws Exception {
+        checked("a.example.com", "high");
+        model.setDomain("example.com");
+        List<Boolean> onEdt = new ArrayList<>();
+        java.util.concurrent.ExecutorService other = java.util.concurrent.Executors.newSingleThreadExecutor();
+        try {
+            ExportActions off = new ExportActions(model, store, Options::defaults, scope::contains, other, log, said::add,
+                    copied::add, JPanel::new, c -> { });
+            off.offerBurpReport((hosts, path) -> {
+                onEdt.add(SwingUtilities.isEventDispatchThread());
+                return 1;
+            });
+            off.saveDialog = name -> Optional.of(dir.resolve("r.html"));
+            for (Component c : off.menu.getComponents()) {
+                if (c instanceof JMenuItem i && i.getText().equals("Burp report (HTML)...")) {
+                    SwingUtilities.invokeAndWait(() -> i.doClick(0));
+                }
+            }
+            other.shutdown();
+            assertTrue(other.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS));
+        } finally {
+            other.shutdownNow();
+        }
+        assertEquals(List.of(false), onEdt);
+    }
+
+    @Test
+    void aBurpReportWithoutIssuesSaysSoAndWritesNothing(@TempDir Path dir) throws Exception {
+        checked("a.example.com", "high");
+        model.setDomain("example.com");
+        actions.offerBurpReport((hosts, path) -> 0);
+        actions.saveDialog = name -> Optional.of(dir.resolve("r.html"));
+        item("Burp report (HTML)...").doClick(0);
+        SwingUtilities.invokeAndWait(() -> { });
+        assertEquals(List.of(ExportActions.NO_BURP_ISSUES), said);
+        assertEquals(List.of(), names(dir));
+    }
+
+    @Test
+    void aBurpReportThatFailsIsLoggedAndSaid(@TempDir Path dir) throws Exception {
+        checked("a.example.com", "high");
+        model.setDomain("example.com");
+        actions.offerBurpReport((hosts, path) -> {
+            throw new IllegalStateException("Burp refused");
+        });
+        actions.saveDialog = name -> Optional.of(dir.resolve("r.html"));
+        item("Burp report (HTML)...").doClick(0);
+        SwingUtilities.invokeAndWait(() -> { });
+        assertEquals(List.of(ExportActions.EXPORT_FAILED), said);
+        assertEquals(1, log.errors.size());
     }
 
     @Test

@@ -187,6 +187,29 @@ All notable changes to this project are documented here. The format follows
   sources of the domain with their dates, how many hosts name each and the sum of
   their records, with the note that one record may count for several hosts. It is
   worked out from the rows and not stored.
+- *Copy for report* in the row menu copies one plain Markdown block per selected
+  host, with no HTML: the counts, the risk and findings, the breach sources with
+  dates, the login page seen in traffic, the check date in UTC (marked when the
+  server gave a saved result), the line "Counts only, records not verified" and
+  the link to the latest scan of the domain. Text from the server is escaped so
+  it cannot make links or tags in a report tool. The triage note and status are
+  never part of the block.
+- *Export > Targets...* writes `hosts.txt`, `urls.txt` (`https://host/`) and
+  `login-pages.txt` (`https://host` and the path of the login page seen) from the
+  rows shown after the filter and search, for your own tools such as nuclei or
+  httpx; the files are written whole or not at all. *Copy as URLs* in the row
+  menu copies the same URLs of the selected hosts. The plugin sends nothing to
+  these hosts. *Export > JSON Lines...* writes one flat JSON object per shown
+  host (`host.name`, `domain`, `event.created`, `radar.risk`, `radar.stealer`,
+  `radar.work`, `radar.host_logins`, `radar.db_records`, `radar.latest_breach`,
+  `radar.checked_at`, `radar.in_scope`, `tool.version` and a notice that these are
+  counts only) for a log store. These items are off while *All domains* is
+  shown, the JSON and CSV exports and the import are unchanged, and an import
+  does not read the new files.
+- *Export > Burp report (HTML)...* (Professional only) writes Burp's own HTML
+  report of the issues named "Hirdman Radar: ..." that Burp holds for the hosts
+  of the domain on screen, matched on the same https://host/ base URL the plugin
+  creates them on. It runs in the background and says so when Burp holds none.
 
 ### Changed
 

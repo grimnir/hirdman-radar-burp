@@ -166,4 +166,43 @@ class ResultsExportTest {
         assertTrue(hosts.get(1).getAsJsonObject().getAsJsonObject("previous").get("checked_at").isJsonNull());
         assertTrue(hosts.get(2).getAsJsonObject().get("previous").isJsonNull());
     }
+
+    @Test
+    void jsonLinesHasOneFlatObjectPerHostWithTheTableFieldsOnly() {
+        Instant now = Instant.parse("2026-11-20T12:00:00Z");
+        HostResult marked = leaky.withTriage(new pro.hirdman.radar.model.Triage(pro.hirdman.radar.model.Triage.Status.REPORTED,
+                "Secret remark"));
+        String text = ResultsExport.jsonLines(List.of(marked, unknown), h -> h.startsWith("vpn."), "0.3.0", now);
+        List<String> lines = text.lines().toList();
+        assertEquals(2, lines.size());
+        assertTrue(text.endsWith("}\n"), text);
+        assertFalse(text.contains("Secret"), text);
+        assertFalse(text.contains("triage"), text);
+        JsonObject vpn = JsonParser.parseString(lines.get(0)).getAsJsonObject();
+        assertEquals(java.util.Set.of("host.name", "domain", "event.created", "radar.risk", "radar.stealer", "radar.work",
+                "radar.host_logins", "radar.db_records", "radar.latest_breach", "radar.checked_at", "radar.in_scope", "tool.version",
+                "radar.notice"), vpn.keySet());
+        assertEquals("vpn.example.com", vpn.get("host.name").getAsString());
+        assertEquals("example.com", vpn.get("domain").getAsString());
+        assertEquals("2026-11-20T12:00:00Z", vpn.get("event.created").getAsString());
+        assertEquals("high", vpn.get("radar.risk").getAsString());
+        assertEquals(12, vpn.get("radar.stealer").getAsInt());
+        assertEquals(3, vpn.get("radar.work").getAsInt());
+        assertEquals(1, vpn.get("radar.host_logins").getAsInt());
+        assertEquals(40, vpn.get("radar.db_records").getAsLong());
+        assertEquals("2024-03", vpn.get("radar.latest_breach").getAsString());
+        assertEquals("2026-11-17T20:00:00Z", vpn.get("radar.checked_at").getAsString());
+        assertTrue(vpn.get("radar.in_scope").getAsBoolean());
+        assertEquals("0.3.0", vpn.get("tool.version").getAsString());
+        assertEquals("Counts only, records not verified", vpn.get("radar.notice").getAsString());
+        JsonObject old = JsonParser.parseString(lines.get(1)).getAsJsonObject();
+        assertTrue(old.get("radar.stealer").isJsonNull());
+        assertTrue(old.get("radar.risk").isJsonNull());
+        assertFalse(old.get("radar.in_scope").getAsBoolean());
+    }
+
+    @Test
+    void noRowsGiveNoJsonLines() {
+        assertEquals("", ResultsExport.jsonLines(List.of(), h -> true, "0.3.0", AT));
+    }
 }

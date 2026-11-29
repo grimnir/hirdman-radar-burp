@@ -32,6 +32,10 @@ public final class ResultsExport {
             + "checked_at,breach_sources,findings,login_page,change";
     private static final Gson PRETTY = new GsonBuilder().setPrettyPrinting().serializeNulls().disableHtmlEscaping().create();
 
+    /** What each JSON Lines record says about its counts. */
+    static final String LINE_NOTICE = "Counts only, records not verified";
+    private static final Gson LINES = new GsonBuilder().serializeNulls().disableHtmlEscaping().create();
+
     private ResultsExport() {
     }
 
@@ -145,6 +149,33 @@ public final class ResultsExport {
         }
         o.addProperty("checked_at", p.checkedAt() == null ? null : p.checkedAt().toString());
         return o;
+    }
+
+    /**
+     * One flat JSON object per line, a host each, for a log store: the table's columns and nothing more. A count a check did not
+     * produce is null. The reviewer's triage never goes in.
+     */
+    public static String jsonLines(List<HostResult> rows, Predicate<String> inScope, String version, Instant now) {
+        StringBuilder b = new StringBuilder();
+        for (HostResult r : rows) {
+            boolean counted = r.checked();
+            JsonObject o = new JsonObject();
+            o.addProperty("host.name", r.host());
+            o.addProperty("domain", r.domain());
+            o.addProperty("event.created", now.toString());
+            o.addProperty("radar.risk", r.risk() == Risk.NONE ? null : r.risk().code());
+            o.addProperty("radar.stealer", counted ? Integer.valueOf(r.stealer()) : null);
+            o.addProperty("radar.work", counted ? Integer.valueOf(r.work()) : null);
+            o.addProperty("radar.host_logins", counted ? Integer.valueOf(r.personal()) : null);
+            o.addProperty("radar.db_records", counted ? Long.valueOf(r.dbRecords()) : null);
+            o.addProperty("radar.latest_breach", r.latestBreach());
+            o.addProperty("radar.checked_at", r.checkedAt() == null ? null : r.checkedAt().toString());
+            o.addProperty("radar.in_scope", inScope.test(r.host()));
+            o.addProperty("tool.version", version);
+            o.addProperty("radar.notice", LINE_NOTICE);
+            b.append(LINES.toJson(o)).append('\n');
+        }
+        return b.toString();
     }
 
     public static String csv(List<HostResult> rows, Predicate<String> inScope) {

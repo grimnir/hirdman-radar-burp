@@ -108,7 +108,7 @@ public final class ResultsSummary {
         if (!trend.isEmpty()) {
             b.append(trend).append("\n\n");
         }
-        String sources = SourceStats.line(SourceStats.top(rows));
+        String sources = SourceStats.line(SourceStats.top(rows), Markdown::escape);
         if (!sources.isEmpty()) {
             b.append(sources).append("\n\n");
         }

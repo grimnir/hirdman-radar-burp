@@ -663,9 +663,68 @@ class RadarTabTest {
         selectAll();
         assertEquals(List.of("Check selected hosts", "Check the most important", "Check again", "Re-check failed", "Add selected to scope", "Add selected to site map",
                 "Send login page to Organizer", "Send login page to Repeater", "Create issues for selected hosts", "Copy hosts", "Copy as CSV",
-                "Triage and note...", "Set triage status", "Remove from results"), menuItems());
+                "Copy for report", "Copy as URLs", "Triage and note...", "Set triage status", "Remove from results"), menuItems());
         options.set(new Options(Options.DEFAULT_SERVER, false, false, Risk.LOW, true, false, true, 5, false));
         assertTrue(menuItems().contains("Create issues for selected hosts"));
+    }
+
+    @Test
+    void copyForReportCopiesOneMarkdownBlockPerSelectedHostWithoutTheNote() {
+        checked("a.example.com", "high");
+        checked("b.example.com", null);
+        store.triage(List.of("a.example.com"), t -> new pro.hirdman.radar.model.Triage(pro.hirdman.radar.model.Triage.Status.REPORTED,
+                "Secret remark"));
+        List<String> copied = new ArrayList<>();
+        tab().clipboard = copied::add;
+        selectAll();
+        menuItem("Copy for report").doClick(0);
+        assertEquals(1, copied.size());
+        String text = copied.get(0);
+        assertTrue(text.contains("### a.example.com\n"), text);
+        assertTrue(text.contains("### b.example.com\n"), text);
+        assertTrue(text.contains("- Counts only, records not verified\n"), text);
+        assertFalse(text.contains("Secret"), text);
+        assertFalse(text.contains("<"), text);
+    }
+
+    @Test
+    void copyAsUrlsCopiesTheHttpsRootOfEachSelectedHost() {
+        checked("a.example.com", "high");
+        checked("b.example.com", null);
+        List<String> copied = new ArrayList<>();
+        tab().clipboard = copied::add;
+        selectAll();
+        menuItem("Copy as URLs").doClick(0);
+        assertEquals(List.of("https://a.example.com/\nhttps://b.example.com/"), copied);
+    }
+
+    @Test
+    void theReportCopiesNeedASelection() {
+        checked("a.example.com", null);
+        tab().flush();
+        assertFalse(menuItem("Copy for report").isEnabled());
+        assertFalse(menuItem("Copy as URLs").isEnabled());
+        tab().table.selectAll();
+        assertTrue(menuItem("Copy for report").isEnabled());
+        assertTrue(menuItem("Copy as URLs").isEnabled());
+    }
+
+    @Test
+    void theBurpReportIsInTheExportMenuOnlyWhereBurpHasIssues() {
+        assertTrue(exportItems().contains("Burp report (HTML)..."), exportItems().toString());
+        tab = new RadarTab(api, store, queue, gate, options::get, projectSwitch, () -> radar, null, hosts -> "", rows -> "", rows -> "", this::walk,
+                () -> true, () -> suiteFrame, Runnable::run);
+        assertFalse(exportItems().contains("Burp report (HTML)..."), exportItems().toString());
+    }
+
+    List<String> exportItems() {
+        List<String> items = new ArrayList<>();
+        for (Component c : tab().export.menu.getComponents()) {
+            if (c instanceof JMenuItem i) {
+                items.add(i.getText());
+            }
+        }
+        return items;
     }
 
     @Test

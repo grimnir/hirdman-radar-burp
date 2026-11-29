@@ -60,8 +60,10 @@ import org.jspecify.annotations.Nullable;
 import pro.hirdman.radar.Version;
 import pro.hirdman.radar.api.Meta;
 import pro.hirdman.radar.api.Radar;
+import pro.hirdman.radar.burp.BurpReport;
 import pro.hirdman.radar.config.Options;
 import pro.hirdman.radar.config.ProjectSwitch;
+import pro.hirdman.radar.export.ReportBlock;
 import pro.hirdman.radar.issues.IssuePlanner;
 import pro.hirdman.radar.jobs.Job;
 import pro.hirdman.radar.jobs.JobKind;
@@ -220,6 +222,8 @@ public final class RadarTab extends JPanel {
     private final JMenuItem issuesItem = new JMenuItem("Create issues for selected hosts");
     private final JMenuItem copyHostsItem = new JMenuItem("Copy hosts");
     private final JMenuItem copyCsvItem = new JMenuItem("Copy as CSV");
+    private final JMenuItem copyReportItem = new JMenuItem("Copy for report");
+    private final JMenuItem copyUrlsItem = new JMenuItem("Copy as URLs");
     private final JMenuItem removeItem = new JMenuItem("Remove from results");
     private final TriageActions triage;
     private final LoginView loginView;
@@ -359,6 +363,9 @@ public final class RadarTab extends JPanel {
         this.export = new ExportActions(model, store, options, inScope, background, log, tell, t -> clipboard.accept(t),
                 dialogParent, api.userInterface()::applyThemeToComponent);
         export.overview = () -> allDomains ? overview.model : null;
+        if (this.report != null) {
+            export.offerBurpReport(new BurpReport(api)::write);
+        }
         this.scopeCheck = new ScopeCheckButton(options, store, queue, walk, server::limitsNow, background, background::closed,
                 log, tell, ask);
 
@@ -814,6 +821,10 @@ public final class RadarTab extends JPanel {
         copyHostsItem.addActionListener(e -> copyHosts());
         copyHostsItem.setAccelerator(copyKey);
         copyCsvItem.addActionListener(e -> clipboard.accept(model.csv(table.selectedModelRows())));
+        copyReportItem.addActionListener(e -> copyForReport());
+        copyReportItem.setToolTipText("One Markdown block per selected host for a report: counts, sources, login page and check date."
+                + " The triage note is not included.");
+        copyUrlsItem.addActionListener(e -> copyUrls());
         removeItem.addActionListener(e -> removeSelected());
         removeItem.setAccelerator(deleteKey);
         // The table's own Ctrl+C would copy every cell; this one copies host names like the menu.
@@ -834,6 +845,8 @@ public final class RadarTab extends JPanel {
         rowMenu.addSeparator();
         rowMenu.add(copyHostsItem);
         rowMenu.add(copyCsvItem);
+        rowMenu.add(copyReportItem);
+        rowMenu.add(copyUrlsItem);
         rowMenu.addSeparator();
         rowMenu.add(triage.editItem);
         rowMenu.add(triage.statusMenu);
@@ -869,7 +882,8 @@ public final class RadarTab extends JPanel {
 
     void prepareRowMenu() {
         boolean any = table.getSelectedRowCount() > 0;
-        for (JMenuItem i : List.of(checkSelectedItem, checkAgainItem, scopeItem, siteMapItem, issuesItem, copyHostsItem, copyCsvItem, removeItem)) {
+        for (JMenuItem i : List.of(checkSelectedItem, checkAgainItem, scopeItem, siteMapItem, issuesItem, copyHostsItem, copyCsvItem, copyReportItem, copyUrlsItem,
+                removeItem)) {
             i.setEnabled(any);
         }
         recheckItem.setEnabled(!model.failed().isEmpty());
@@ -1017,6 +1031,21 @@ public final class RadarTab extends JPanel {
         List<String> hosts = table.selectedHosts();
         if (!hosts.isEmpty()) {
             clipboard.accept(String.join("\n", hosts));
+        }
+    }
+
+    /** The selected hosts as report blocks, in table order; the triage note is not part of them. */
+    private void copyForReport() {
+        List<HostResult> rows = table.selected();
+        if (!rows.isEmpty()) {
+            clipboard.accept(ReportBlock.of(rows, options.get().issueOptions().site()));
+        }
+    }
+
+    private void copyUrls() {
+        List<String> hosts = table.selectedHosts();
+        if (!hosts.isEmpty()) {
+            clipboard.accept(hosts.stream().map(IssuePlanner::baseUrl).collect(Collectors.joining("\n")));
         }
     }
 

@@ -71,6 +71,14 @@ class ResultsSummaryTest {
     }
 
     @Test
+    void sourceNamesFromTheServerAreEscapedForMarkdown() {
+        HostResult odd = new HostResult("a.example.com", "example.com", HostStatus.CHECKED, 1, 0, 0, 0, List.of(f("low")), NOW,
+                List.of(new BreachSource("<b>X</b> [l](http://evil.example.net)", null, 1)));
+        String md = ResultsSummary.markdown("example.com", List.of(odd), null, NOW);
+        assertTrue(md.contains("Top sources: \\<b\\>X\\</b\\> \\[l\\]\\(http://evil.example.net\\): 1 host, 1 record."), md);
+    }
+
+    @Test
     void noSourcesGiveNoTopSourcesLine() {
         assertFalse(ResultsSummary.markdown("example.com", List.of(checked("a.example.com", "low", 1, 0, 0, 0, null)), null, NOW)
                 .contains("Top sources"));

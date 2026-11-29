@@ -33,18 +33,21 @@ import pro.hirdman.radar.config.Options;
 import pro.hirdman.radar.export.ResultsExport;
 import pro.hirdman.radar.export.ResultsImport;
 import pro.hirdman.radar.export.ResultsSummary;
+import pro.hirdman.radar.export.TargetLists;
 import pro.hirdman.radar.jobs.StatusText;
 import pro.hirdman.radar.model.DomainCard;
 import pro.hirdman.radar.model.HostResult;
 import pro.hirdman.radar.model.ResultStore;
 
 /**
- * The Export button and its menu: the rows shown as JSON or CSV, the whole domain as a Markdown summary, and an import of a
+ * The Export button and its menu: the rows shown as JSON, CSV, JSON Lines or target lists, the whole domain as a Markdown summary, and an import of a
  * JSON export (offline review, sharing in a team) that sends nothing anywhere.
  */
 final class ExportActions {
 
     static final String EXPORT_FAILED = "Could not save the export. Details are in the extension's Errors tab.";
+    static final String NO_BURP_ISSUES = "Burp holds no Hirdman Radar issues for this domain yet, so there is no report to write."
+            + " A check adds them, and Create issues for selected hosts adds them by hand.";
     static final String IMPORT_ONLY = " Only a JSON export of Hirdman Radar can be imported.";
 
     /** The arrow says the button opens a menu. */
@@ -59,10 +62,22 @@ final class ExportActions {
     interface Writer {
         void write(Path path, String text) throws IOException;
     }
+    /** Writes Burp's HTML report of the issues of the hosts to the file and returns how many issues it holds; 0 writes nothing. */
+    @FunctionalInterface
+    interface BurpReportWriter {
+        int write(List<String> hosts, Path path) throws IOException;
+    }
+
     /** The overview of all domains while it is on screen, else null; the tab sets it. The row exports are off then. */
     Supplier<@Nullable DomainsOverviewModel> overview = () -> null;
     private final JMenuItem jsonItem = new JMenuItem("JSON...");
     private final JMenuItem csvItem = new JMenuItem("CSV...");
+    private final JMenuItem linesItem = new JMenuItem("JSON Lines...");
+    private final JMenuItem targetsItem = new JMenuItem("Targets...");
+    private @Nullable JMenuItem burpReportItem;
+    private @Nullable BurpReportWriter burpReport;
+    /** Asks where to write the target lists; tests replace it. */
+    Supplier<Optional<Path>> folderDialog = this::chooseFolder;
     /** Asks which export to import; tests replace it. */
     Supplier<Optional<Path>> openDialog = this::chooseImport;
     /** A larger file is not read; tests lower it. */
@@ -102,10 +117,15 @@ final class ExportActions {
     private void buildMenu() {
         jsonItem.addActionListener(e -> export("json"));
         csvItem.addActionListener(e -> export("csv"));
+        linesItem.addActionListener(e -> export("jsonl"));
+        targetsItem.addActionListener(e -> exportTargets());
+        targetsItem.setToolTipText("Writes hosts.txt, urls.txt and login-pages.txt for your own tools. Nothing is sent to the hosts.");
         JMenuItem summary = new JMenuItem("Copy summary");
         summary.addActionListener(e -> copySummary());
         menu.add(jsonItem);
         menu.add(csvItem);
+        menu.add(linesItem);
+        menu.add(targetsItem);
         menu.addSeparator();
         menu.add(summary);
         JMenuItem importJson = new JMenuItem("Import JSON...");
@@ -121,6 +141,22 @@ final class ExportActions {
         boolean rows = overview.get() == null;
         jsonItem.setEnabled(rows);
         csvItem.setEnabled(rows);
+        linesItem.setEnabled(rows);
+        targetsItem.setEnabled(rows);
+        if (burpReportItem != null) {
+            burpReportItem.setEnabled(rows);
+        }
+    }
+
+    /** Adds "Burp report (HTML)..." under the other exports; only where Burp has issues (Professional). */
+    void offerBurpReport(BurpReportWriter writer) {
+        burpReport = writer;
+        JMenuItem item = new JMenuItem("Burp report (HTML)...");
+        item.setToolTipText("Burp's own report of the Hirdman Radar issues of this domain, with their counts and source names.");
+        item.addActionListener(e -> exportBurpReport());
+        burpReportItem = item;
+        menu.insert(item, menu.getComponentIndex(targetsItem) + 1);
+        syncItems();
     }
 
     /** The rows shown (domain and filter), written in the background. */
@@ -142,9 +178,11 @@ final class ExportActions {
     private void write(Path path, String ext, @Nullable String domain, List<HostResult> rows, @Nullable String site,
             @Nullable DomainCard card) {
         try {
-            String text = ext.equals("json")
-                    ? ResultsExport.json(domain, rows, inScope, site, Version.current(), Instant.now(), card)
-                    : ResultsExport.csv(rows, inScope);
+            String text = switch (ext) {
+                case "json" -> ResultsExport.json(domain, rows, inScope, site, Version.current(), Instant.now(), card);
+                case "jsonl" -> ResultsExport.jsonLines(rows, inScope, Version.current(), Instant.now());
+                default -> ResultsExport.csv(rows, inScope);
+            };
             replace(path, text);
             log.info("Hirdman Radar: exported " + StatusText.count(rows.size(), "host") + " to " + path);
         } catch (IOException e) {
@@ -154,6 +192,64 @@ final class ExportActions {
             log.error("Hirdman Radar: export to " + path + " failed", e);
             SwingUtilities.invokeLater(() -> message.accept(EXPORT_FAILED));
         }
+    }
+
+    /** hosts.txt, urls.txt and login-pages.txt of the rows shown, written in the background to the folder chosen. */
+    private void exportTargets() {
+        if (overview.get() != null) {
+            return;
+        }
+        List<HostResult> rows = IntStream.range(0, model.getRowCount()).mapToObj(model::rowAt).toList();
+        Optional<Path> dir = folderDialog.get();
+        if (dir.isEmpty()) {
+            return;
+        }
+        background.execute(() -> writeTargets(dir.get(), rows));
+    }
+
+    private void writeTargets(Path dir, List<HostResult> rows) {
+        try {
+            replace(dir.resolve(TargetLists.HOSTS_FILE), TargetLists.hosts(rows));
+            replace(dir.resolve(TargetLists.URLS_FILE), TargetLists.urls(rows));
+            replace(dir.resolve(TargetLists.LOGIN_PAGES_FILE), TargetLists.loginPages(rows));
+            log.info("Hirdman Radar: wrote target lists of " + StatusText.count(rows.size(), "host") + " to " + dir);
+        } catch (IOException e) {
+            log.error("Hirdman Radar: target lists in " + dir + " failed: " + e);
+            SwingUtilities.invokeLater(() -> message.accept(EXPORT_FAILED));
+        } catch (RuntimeException e) {
+            log.error("Hirdman Radar: target lists in " + dir + " failed", e);
+            SwingUtilities.invokeLater(() -> message.accept(EXPORT_FAILED));
+        }
+    }
+
+    /** Burp's HTML report of the radar issues of every host of the domain on screen, made in the background. */
+    private void exportBurpReport() {
+        BurpReportWriter writer = burpReport;
+        String domain = model.domain();
+        if (writer == null || domain == null || overview.get() != null) {
+            return;
+        }
+        List<String> hosts = store.domain(domain).stream().map(HostResult::host).toList();
+        Optional<Path> path = saveDialog.apply(ResultsExport.fileName(domain, "html"));
+        if (path.isEmpty()) {
+            return;
+        }
+        background.execute(() -> {
+            try {
+                int issues = writer.write(hosts, path.get());
+                if (issues == 0) {
+                    SwingUtilities.invokeLater(() -> message.accept(NO_BURP_ISSUES));
+                } else {
+                    log.info("Hirdman Radar: wrote the Burp report of " + StatusText.count(issues, "issue") + " to " + path.get());
+                }
+            } catch (IOException e) {
+                log.error("Hirdman Radar: Burp report to " + path.get() + " failed: " + e);
+                SwingUtilities.invokeLater(() -> message.accept(EXPORT_FAILED));
+            } catch (RuntimeException e) {
+                log.error("Hirdman Radar: Burp report to " + path.get() + " failed", e);
+                SwingUtilities.invokeLater(() -> message.accept(EXPORT_FAILED));
+            }
+        });
     }
 
     /**
@@ -267,6 +363,28 @@ final class ExportActions {
         chooser.setFileFilter(new FileNameExtensionFilter("Hirdman Radar JSON export", "json"));
         theme.accept(chooser);
         return chooser.showOpenDialog(parent.get()) == JFileChooser.APPROVE_OPTION ? Optional.of(chooser.getSelectedFile().toPath())
+                : Optional.empty();
+    }
+
+    /** A folder dialog that asks before replacing a target list already in it. */
+    private Optional<Path> chooseFolder() {
+        List<String> names = List.of(TargetLists.HOSTS_FILE, TargetLists.URLS_FILE, TargetLists.LOGIN_PAGES_FILE);
+        JFileChooser chooser = new JFileChooser() {
+            @Override
+            public void approveSelection() {
+                File dir = getSelectedFile();
+                boolean exists = dir != null && names.stream().anyMatch(n -> new File(dir, n).exists());
+                if (exists && JOptionPane.showConfirmDialog(this, "A target list already exists in " + dir.getName() + ". Replace it?",
+                        "Export", JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) {
+                    return;
+                }
+                super.approveSelection();
+            }
+        };
+        chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
+        chooser.setDialogTitle("Folder for hosts.txt, urls.txt and login-pages.txt");
+        theme.accept(chooser);
+        return chooser.showSaveDialog(parent.get()) == JFileChooser.APPROVE_OPTION ? Optional.of(chooser.getSelectedFile().toPath())
                 : Optional.empty();
     }
 

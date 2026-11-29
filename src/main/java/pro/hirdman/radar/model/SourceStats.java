@@ -5,6 +5,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import org.jspecify.annotations.Nullable;
 import pro.hirdman.radar.api.ServerEvent.BreachSource;
@@ -48,14 +49,19 @@ public final class SourceStats {
 
     /** "Top sources: Stealer Logs (2024-03): 2 hosts, 17 records; ... One record may count for several hosts."; "" for none. */
     public static String line(List<Top> top) {
+        return line(top, UnaryOperator.identity());
+    }
+
+    /** As {@link #line(List)}, with each source name and date passed through {@code text}, as for a Markdown report. */
+    public static String line(List<Top> top, UnaryOperator<String> text) {
         if (top.isEmpty()) {
             return "";
         }
-        return "Top sources: " + top.stream().map(SourceStats::part).collect(Collectors.joining("; ")) + ". " + CAVEAT;
+        return "Top sources: " + top.stream().map(t -> part(t, text)).collect(Collectors.joining("; ")) + ". " + CAVEAT;
     }
 
-    private static String part(Top t) {
-        return t.name() + (t.date() == null ? "" : " (" + t.date() + ")") + ": " + t.hosts() + (t.hosts() == 1 ? " host, " : " hosts, ")
+    private static String part(Top t, UnaryOperator<String> text) {
+        return text.apply(t.name()) + (t.date() == null ? "" : " (" + text.apply(t.date()) + ")") + ": " + t.hosts() + (t.hosts() == 1 ? " host, " : " hosts, ")
                 + t.records() + (t.records() == 1 ? " record" : " records");
     }
 }
