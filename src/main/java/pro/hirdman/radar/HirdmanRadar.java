@@ -33,6 +33,7 @@ import pro.hirdman.radar.burp.Diagnostics;
 import pro.hirdman.radar.burp.HistoryMarks;
 import pro.hirdman.radar.burp.HostHarvest;
 import pro.hirdman.radar.burp.HostTraffic;
+import pro.hirdman.radar.burp.LoginViewer;
 import pro.hirdman.radar.burp.LoginWatch;
 import pro.hirdman.radar.burp.OwnRequests;
 import pro.hirdman.radar.burp.ProjectStore;
@@ -195,7 +196,8 @@ public final class HirdmanRadar implements BurpExtension {
                     siteMap::addSelected, new BurpOrganizer(api)::send, new BurpRepeater(api)::send,
                     inScope -> BurpSiteMap.inScopeHosts(api.siteMap(), inScope), settings::verifyTls, suiteFrame,
                     new Shortcuts(api.extension().isBapp(), api.userInterface()::openSettingsWindow,
-                            (o, tls, rows, jobs) -> Diagnostics.text(burpFacts, Version.current(), o, tls, rows, jobs)));
+                            (o, tls, rows, jobs) -> Diagnostics.text(burpFacts, Version.current(), o, tls, rows, jobs)),
+                    new LoginViewer(api));
             t.setHostMarks(new BurpMarks(findings, hostTraffic));
             t.showLoad(true, false);
             if (otherCopy != null) {

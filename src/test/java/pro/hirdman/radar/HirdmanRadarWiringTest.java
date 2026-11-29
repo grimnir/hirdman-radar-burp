@@ -234,6 +234,14 @@ class HirdmanRadarWiringTest {
     }
 
     @Test
+    void theLoginPageViewerMakesBurpsReadOnlyEditorsOnceInEveryEdition() {
+        start(BurpSuiteEdition.COMMUNITY_EDITION);
+        assertEquals(1, calls.stream().filter("UserInterface.createHttpRequestEditor"::equals).count());
+        assertEquals(1, calls.stream().filter("UserInterface.createHttpResponseEditor"::equals).count());
+        assertEquals(List.of(), errors);
+    }
+
+    @Test
     void unloadStopsWhatInitializeStarted() {
         start(BurpSuiteEdition.PROFESSIONAL);
         unload.extensionUnloaded();
