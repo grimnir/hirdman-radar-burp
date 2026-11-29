@@ -125,10 +125,10 @@ tasks.jacocoTestReport {
 }
 
 // Software bill of materials of what goes into the jar: ./gradlew cyclonedxDirectBom
-// (build/reports/cyclonedx-direct/bom.json). Runtime classpath only, JSON only, nothing that changes per run.
+// (build/reports/cyclonedx-direct/bom.json). Runtime classpath only, JSON only. It keeps its serial number:
+// the release's SBOM attestation takes no CycloneDX file without one.
 tasks.cyclonedxDirectBom {
     includeConfigs = listOf("runtimeClasspath")
-    includeBomSerialNumber = false
     includeBuildSystem = false
     xmlOutput.convention(null as RegularFile?)
 }
