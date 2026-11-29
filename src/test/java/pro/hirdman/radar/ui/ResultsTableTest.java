@@ -517,12 +517,49 @@ class ResultsTableTest {
     }
 
     @Test
+    void hostKeepsItsFittedWidthInANarrowViewport() {
+        String longest = "very-long-internal-service-name.dev.example.com";
+        checked("a.example.com", 0, 0, 0, 0, null);
+        checked(longest, 0, 0, 0, 0, null);
+        show();
+        java.awt.FontMetrics fm = table.getFontMetrics(table.getFont());
+        javax.swing.JScrollPane scroll = new javax.swing.JScrollPane(table);
+        for (int w : new int[] {1280, 1000}) {
+            scroll.setSize(w, 400);
+            scroll.doLayout();
+            scroll.getViewport().doLayout();
+            table.doLayout();
+            int visible = scroll.getViewport().getWidth();
+            int need = Math.min(fm.stringWidth(longest), visible / 2);
+            int actual = table.getColumnModel().getColumn(table.convertColumnIndexToView(ResultsTableModel.HOST)).getWidth();
+            assertTrue(actual >= need, "viewport " + visible + ": Host is " + actual + " px, needs " + need);
+        }
+    }
+
+    @Test
     void anExtremeNameIsCappedAtHalfTheTable() {
         checked("x".repeat(400) + ".example.com", 0, 0, 0, 0, null);
         show();
         table.setSize(1000, 300);
         table.doLayout();
         assertTrue(hostWidth() <= 500, hostWidth() + "");
+    }
+
+    @Test
+    void overviewKeepsItsDomainWidthInANarrowViewport() {
+        String name = "a-rather-long-domain-name-for-the-overview.example.com";
+        store.apply(name, new Check(false, "x." + name, 0, 0, 0, 0, 0, true, List.of()), Instant.EPOCH);
+        OverviewPane pane = new OverviewPane(store, d -> { });
+        pane.refresh();
+        javax.swing.JScrollPane scroll = (javax.swing.JScrollPane) pane.component();
+        scroll.setSize(300, 300);
+        scroll.doLayout();
+        scroll.getViewport().doLayout();
+        pane.table.doLayout();
+        java.awt.FontMetrics fm = pane.table.getFontMetrics(pane.table.getFont());
+        int need = Math.min(fm.stringWidth(name), scroll.getViewport().getWidth() / 2);
+        int actual = pane.table.getColumnModel().getColumn(DomainsOverviewModel.DOMAIN).getWidth();
+        assertTrue(actual >= need, "Domain is " + actual + " px, needs " + need);
     }
 
     @Test

@@ -56,7 +56,7 @@ final class NameColumn {
             public void columnSelectionChanged(ListSelectionEvent e) {
             }
         });
-        // The cap follows the visible width.
+        // The table tracks its viewport's width, so a viewport resize reaches this listener too; the cap follows it.
         table.addComponentListener(new ComponentAdapter() {
             @Override
             public void componentResized(ComponentEvent e) {
@@ -111,8 +111,9 @@ final class NameColumn {
         if (visible > 0) {
             width = Math.min(width, Math.max(visible / 2, head + extra));
         }
-        col.setMinWidth(Math.min(col.getMinWidth(), width));
+        // The fit is also the floor, so a crowded table squeezes the other columns first.
         col.setMaxWidth(Integer.MAX_VALUE);
+        col.setMinWidth(width);
         col.setPreferredWidth(width);
     }
 }
