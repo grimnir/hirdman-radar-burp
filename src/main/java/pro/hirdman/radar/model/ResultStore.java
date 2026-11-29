@@ -42,6 +42,7 @@ public final class ResultStore {
     private final List<Consumer<List<String>>> foundListeners = new CopyOnWriteArrayList<>();
     private final List<Consumer<HostResult>> loginListeners = new CopyOnWriteArrayList<>();
     private final List<Consumer<Set<String>>> domainListeners = new CopyOnWriteArrayList<>();
+    private final List<Consumer<Set<String>>> triageListeners = new CopyOnWriteArrayList<>();
 
     public void addListener(Runnable onChange) {
         listeners.add(onChange);
@@ -60,6 +61,11 @@ public final class ResultStore {
     /** Gets the hosts a search adds; hosts already in the store are left out. */
     public void addFoundListener(Consumer<List<String>> onFound) {
         foundListeners.add(onFound);
+    }
+
+    /** Gets the domains of the rows a triage change touched, after the change listeners. */
+    public void addTriageListener(Consumer<Set<String>> onTriage) {
+        triageListeners.add(onTriage);
     }
 
     /** Gets a row whose login page was just noted. */
@@ -428,7 +434,9 @@ public final class ResultStore {
             }
         }
         if (changed > 0) {
-            fire(Set.copyOf(domains));
+            Set<String> touched = Set.copyOf(domains);
+            fire(touched);
+            triageListeners.forEach(l -> l.accept(touched));
         }
         return changed;
     }

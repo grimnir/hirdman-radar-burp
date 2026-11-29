@@ -60,6 +60,8 @@ public final class ProjectStore {
     private final Map<String, Integer> changes = new ConcurrentHashMap<>();
     /** When each domain was last written, by {@link #nanoTime}. */
     private final Map<String, Long> writtenAt = new ConcurrentHashMap<>();
+    /** Domains with a triage change: written on the next save even while a job runs. */
+    private final Set<String> urgent = ConcurrentHashMap.newKeySet();
     private final LongSupplier nanoTime;
     private volatile BooleanSupplier busy = () -> false;
     private @Nullable ResultStore store;
@@ -177,6 +179,11 @@ public final class ProjectStore {
                 changes.merge(d, 1, Integer::sum);
                 dirty.add(d);
             }
+        });
+        // A triage is the user's own work, typed in by hand: it does not wait for the job's pace.
+        live.addTriageListener(domains -> {
+            urgent.addAll(domains);
+            soon(this::tick);
         });
     }
 
@@ -346,6 +353,11 @@ public final class ProjectStore {
 
     /** Saves what changed without waiting for the timer, as when a job finishes; on the timer's thread once it runs. */
     public void saveNow() {
+        soon(this::saveAll);
+    }
+
+    /** Runs {@code save} now: on the timer's thread once it runs, in place before. */
+    private void soon(Runnable save) {
         synchronized (this) {
             if (stopped) {
                 // Unload saves what is left itself.
@@ -353,14 +365,14 @@ public final class ProjectStore {
             }
             if (ticks != null) {
                 try {
-                    timer.execute(this::saveAll);
+                    timer.execute(save);
                 } catch (RejectedExecutionException e) {
                     // Unloading: the shared timer is shut down, and unload saves.
                 }
                 return;
             }
         }
-        saveAll();
+        save.run();
     }
 
     /**
@@ -427,9 +439,10 @@ public final class ProjectStore {
         RuntimeException failure = null;
         long now = nanoTime.getAsLong();
         for (String domain : List.copyOf(dirty)) {
-            if (throttled && !due(domain, now)) {
+            if (throttled && !due(domain, now) && !urgent.contains(domain)) {
                 continue;
             }
+            urgent.remove(domain);
             dirty.remove(domain);
             changes.remove(domain);
             writtenAt.put(domain, now);

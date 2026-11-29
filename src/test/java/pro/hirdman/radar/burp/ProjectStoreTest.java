@@ -600,6 +600,27 @@ class ProjectStoreTest {
     }
 
     @Test
+    void aTriageChangeIsWrittenAtOnceWhileAJobRunsAndOtherDomainsStillWait() {
+        project.throttleWhile(() -> true);
+        ResultStore s = project.load();
+        check(s, "example.com", "a.example.com");
+        check(s, "other.org", "a.other.org");
+        project.tick();
+        check(s, "example.com", "b.example.com");
+        check(s, "other.org", "b.other.org");
+        project.tick();
+        assertEquals(Set.of(EXAMPLE, OTHER), Set.copyOf(written));
+        assertEquals(2, written.size(), "both wait during the job");
+        s.triage(List.of("a.example.com"), t -> new pro.hirdman.radar.model.Triage(
+                pro.hirdman.radar.model.Triage.Status.DONE, "Checked by hand."));
+        assertEquals(3, written.size(), "the triage does not wait five minutes");
+        assertEquals(EXAMPLE, written.get(2));
+        assertTrue(strings.get(EXAMPLE).contains("\"triage\":\"DONE\""), strings.get(EXAMPLE));
+        project.tick();
+        assertEquals(3, written.size(), "the job's other domain keeps its pace");
+    }
+
+    @Test
     void theLimitsDuringAJobAreFiveMinutesAndTwoHundredRows() {
         assertEquals(5, ProjectStore.BUSY_EVERY.toMinutes());
         assertEquals(200, ProjectStore.BUSY_ROWS);

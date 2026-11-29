@@ -152,11 +152,11 @@ All notable changes to this project are documented here. The format follows
   row menu, to change both. *Set triage status* in the row menu sets one status
   on every selected row and keeps their notes; a note is edited for one row at
   a time. The *Not triaged* filter keeps the hosts that are still *New*. The
-  status and the note are saved in the project with the host's row, are in the
-  JSON export, and survive a new check of the host; *Remove from results*
-  removes them with the row. They are never sent to the server and never put in
-  issues, Organizer, Repeater or the Proxy note. An import does not take the
-  triage of a file in.
+  status and the note are saved in the project with the host's row at once,
+  also while a job runs, are in the JSON export, and survive a new check of the
+  host; *Remove from results* removes them with the row. They are never sent to
+  the server and never put in issues, Organizer, Repeater or the Proxy note. An
+  import does not take the triage of a file in.
 - *All domains*, the first entry of the domain list, opens a table with one row
   per domain: hosts, hosts with leaks, hosts at High risk, Infostealer records,
   hosts not checked, the date of the last check and the domain risk from the
