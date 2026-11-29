@@ -202,6 +202,15 @@ class ResultsTableTest {
     }
 
     @Test
+    void theStartHereCellTipListsTheReasons() {
+        checked("a.example.com", 5, 0, 0, 0, "high");
+        show();
+        java.awt.Rectangle start = table.getCellRect(0, ResultsTableModel.START, true);
+        assertEquals("P3: 5 infostealer records", table.getToolTipText(move(start)));
+        assertEquals("P3", cell(0, ResultsTableModel.START).getText());
+    }
+
+    @Test
     void theLatestBreachCellTipListsTheSources() {
         store.apply(D, new Check(false, "a.example.com", 1, 0, 0, 0, 0, true,
                 List.of(new Finding("k", "high", "tentative", "Leak", "", "", "")),
@@ -285,6 +294,9 @@ class ResultsTableTest {
                     r.x + r.width / 2, r.y + 2, 0, false)));
         }
         assertEquals(java.util.Arrays.asList(null,
+                "Where to start, P1 first: a score from the login page seen in Burp, Infostealer, Work and Host logins counts, a"
+                        + " breach in the last 12 months and the server's importance of the host. Worked out here, not saved or"
+                        + " sent. Hover a cell for the reasons. The table starts in this order, hosts in scope first.",
                 "Highest severity among the host's findings.",
                 "In or out of Burp's target scope.",
                 "How important the server finds the subdomain: remote access and mail first, then business systems, APIs and"
@@ -337,16 +349,16 @@ class ResultsTableTest {
 
     @Test
     void communityHidesTheBurpIssuesColumnOnly() {
-        assertEquals(14, table.getColumnCount());
+        assertEquals(15, table.getColumnCount());
         table.hideBurpIssues();
-        assertEquals(13, table.getColumnCount());
+        assertEquals(14, table.getColumnCount());
         List<String> names = new ArrayList<>();
         for (int c = 0; c < table.getColumnCount(); c++) {
             names.add(table.getColumnName(c));
         }
         assertTrue(names.contains("Traffic") && !names.contains("Burp issues"), names.toString());
         assertEquals("Status", names.get(names.size() - 1));
-        assertEquals(14, model.getColumnCount());
+        assertEquals(15, model.getColumnCount());
         checked("a.example.com", 0, 0, 0, 0, null);
         show();
         assertEquals("a.example.com", table.getValueAt(0, ResultsTableModel.HOST));

@@ -1,5 +1,7 @@
 package pro.hirdman.radar.ui;
 
+import java.time.Clock;
+import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -17,6 +19,7 @@ import org.jspecify.annotations.Nullable;
 import pro.hirdman.radar.api.ServerEvent.BreachSource;
 import pro.hirdman.radar.export.ResultsExport;
 import pro.hirdman.radar.jobs.StatusText;
+import pro.hirdman.radar.model.AttackOrder;
 import pro.hirdman.radar.model.HostResult;
 import pro.hirdman.radar.model.HostStatus;
 import pro.hirdman.radar.model.ResultStore;
@@ -26,38 +29,57 @@ import pro.hirdman.radar.model.Risk;
 public final class ResultsTableModel extends AbstractTableModel {
 
     static final int HOST = 0;
-    static final int RISK = 1;
-    static final int SCOPE = 2;
-    static final int TYPE = 3;
-    static final int STEALER = 4;
-    static final int WORK = 5;
-    static final int PERSONAL = 6;
-    static final int DB = 7;
-    static final int CHANGE = 8;
-    static final int LATEST = 9;
-    static final int LOGIN = 10;
-    static final int BURP = 11;
-    static final int TRAFFIC = 12;
-    static final int STATUS = 13;
-    /** The columns of the copied CSV: those of earlier versions, without the two that come from Burp. */
+    static final int START = 1;
+    static final int RISK = 2;
+    static final int SCOPE = 3;
+    static final int TYPE = 4;
+    static final int STEALER = 5;
+    static final int WORK = 6;
+    static final int PERSONAL = 7;
+    static final int DB = 8;
+    static final int CHANGE = 9;
+    static final int LATEST = 10;
+    static final int LOGIN = 11;
+    static final int BURP = 12;
+    static final int TRAFFIC = 13;
+    static final int STATUS = 14;
+    /** The columns of the copied CSV: those of earlier versions, without the ones that are worked out here or come from Burp. */
     private static final List<Integer> COPIED = List.of(HOST, RISK, SCOPE, TYPE, STEALER, WORK, PERSONAL, DB, CHANGE, LATEST, LOGIN,
             STATUS);
     private static final DateTimeFormatter AT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneOffset.UTC);
-    private static final List<String> COLUMNS = List.of("Host", "Risk", "Scope", "Type", "Infostealer", "Work", "Host logins", "DB records",
+    private static final List<String> COLUMNS = List.of("Host", "Start here", "Risk", "Scope", "Type", "Infostealer", "Work", "Host logins", "DB records",
             "Change", "Latest breach", "Login page", "Burp issues", "Traffic", "Status");
-    private static final Comparator<Row> ORDER = Comparator.comparing(Row::risk).reversed().thenComparing(r -> r.result().host());
+    /** Hosts in scope first, then the start here band (P1 first), the highest risk and the host name. */
+    private static final Comparator<Row> ORDER = (a, b) -> {
+        int c = Boolean.compare(b.inScope(), a.inScope());
+        if (c == 0) {
+            c = Integer.compare(AttackOrder.rank(a.points()), AttackOrder.rank(b.points()));
+        }
+        if (c == 0) {
+            c = b.risk().compareTo(a.risk());
+        }
+        return c != 0 ? c : a.result().host().compareTo(b.result().host());
+    };
 
-    /** A host's row; risk, change and latest breach are worked out once, when the row is made. */
+    /**
+     * A host's row; risk, change, latest breach and the start here score are worked out once, when the row is made. The
+     * score also depends on the day, so a row is made again when the breach turns old.
+     */
     private record Row(HostResult result, boolean inScope, boolean seen, int burpIssues, @Nullable Boolean traffic, Risk risk,
-            String change, String latest) {
+            String change, String latest, long breachDay, int points, boolean recent) {
 
-        static Row of(HostResult h, boolean inScope, boolean seen, int burpIssues, @Nullable Boolean traffic) {
-            return new Row(h, inScope, seen, burpIssues, traffic, h.risk(), h.changeText(), Objects.toString(h.latestBreach(), ""));
+        static Row of(HostResult h, boolean inScope, boolean seen, int burpIssues, @Nullable Boolean traffic, long cutoff) {
+            String latest = Objects.toString(h.latestBreach(), "");
+            long day = AttackOrder.breachDay(latest);
+            boolean recent = AttackOrder.recent(day, cutoff);
+            return new Row(h, inScope, seen, burpIssues, traffic, h.risk(), h.changeText(), latest, day,
+                    AttackOrder.points(h, recent), recent);
         }
     }
 
     private final ResultStore store;
     private final Predicate<String> inScope;
+    private final Clock clock;
     private volatile @Nullable String domain;
     private ResultsFilter filter = ResultsFilter.ALL;
     private List<Row> rows = List.of();
@@ -90,8 +112,14 @@ public final class ResultsTableModel extends AbstractTableModel {
 
     /** {@code inScope} takes a host name. */
     public ResultsTableModel(ResultStore store, Predicate<String> inScope) {
+        this(store, inScope, Clock.systemUTC());
+    }
+
+    /** {@code clock} tells which breaches are recent. */
+    public ResultsTableModel(ResultStore store, Predicate<String> inScope, Clock clock) {
         this.store = store;
         this.inScope = inScope;
+        this.clock = clock;
     }
 
     public @Nullable String domain() {
@@ -182,6 +210,7 @@ public final class ResultsTableModel extends AbstractTableModel {
     @SuppressWarnings("ReferenceEquality") // A store row is replaced, never changed: the same object is the same values.
     private List<Row> rowsOf(List<HostResult> all, List<String> unknown) {
         List<Row> out = new ArrayList<>(all.size());
+        long cutoff = AttackOrder.cutoffDay(LocalDate.now(clock), AttackOrder.RECENT_MONTHS);
         for (int i = 0; i < all.size(); i++) {
             HostResult r = all.get(i);
             String host = r.host();
@@ -195,7 +224,8 @@ public final class ResultsTableModel extends AbstractTableModel {
             Boolean traffic = marks.traffic(host);
             Row old = i < built.size() ? built.get(i) : null;
             out.add(old != null && old.result() == r && old.inScope() == in && old.seen() == seen && old.burpIssues() == burp
-                    && Objects.equals(old.traffic(), traffic) ? old : Row.of(r, in, seen, burp, traffic));
+                    && Objects.equals(old.traffic(), traffic) && old.recent() == AttackOrder.recent(old.breachDay(), cutoff) ? old
+                    : Row.of(r, in, seen, burp, traffic, cutoff));
         }
         return out;
     }
@@ -340,7 +370,7 @@ public final class ResultsTableModel extends AbstractTableModel {
     public Class<?> getColumnClass(int column) {
         return switch (column) {
             case RISK -> Risk.class;
-            case HOST, SCOPE, TYPE, CHANGE, LATEST, LOGIN, STATUS, TRAFFIC -> String.class;
+            case HOST, START, SCOPE, TYPE, CHANGE, LATEST, LOGIN, STATUS, TRAFFIC -> String.class;
             default -> Object.class;
         };
     }
@@ -353,6 +383,7 @@ public final class ResultsTableModel extends AbstractTableModel {
         boolean counted = h.checked();
         return switch (column) {
             case HOST -> h.host();
+            case START -> AttackOrder.band(r.points());
             case RISK -> r.risk();
             case SCOPE -> r.inScope() ? "in" : "out";
             case TYPE -> h.typeLabel();
@@ -386,6 +417,14 @@ public final class ResultsTableModel extends AbstractTableModel {
             b.append('\n');
         }
         return b.toString();
+    }
+
+    /** "P1: login page seen: FortiGate SSL VPN, 12 infostealer records" for the Start here cell's tooltip. */
+    public String startText(int row) {
+        Row r = rows.get(row);
+        String reasons = AttackOrder.reasons(r.result(), r.recent());
+        return AttackOrder.band(r.points()) + ": " + (reasons.isEmpty() ? "nothing in the results points here yet" : reasons)
+                + (r.inScope() ? "" : ". Out of Burp's scope, so listed after the hosts in scope.");
     }
 
     /** "Checked 2026-11-18 11:05 UTC" ("Last tried" after a failed check) for the Status cell's tooltip; null if never checked. */

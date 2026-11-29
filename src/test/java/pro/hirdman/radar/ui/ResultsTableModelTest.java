@@ -67,7 +67,7 @@ class ResultsTableModelTest {
         for (int i = 0; i < m.getColumnCount(); i++) {
             names.add(m.getColumnName(i));
         }
-        assertEquals(List.of("Host", "Risk", "Scope", "Type", "Infostealer", "Work", "Host logins", "DB records", "Change", "Latest breach", "Login page",
+        assertEquals(List.of("Host", "Start here", "Risk", "Scope", "Type", "Infostealer", "Work", "Host logins", "DB records", "Change", "Latest breach", "Login page",
                 "Burp issues", "Traffic", "Status"), names);
     }
 
@@ -112,7 +112,8 @@ class ResultsTableModelTest {
         assertEquals(ResultsFilter.ALL, m.filter());
         assertEquals(3, m.getRowCount());
         assertEquals("in", m.getValueAt(0, ResultsTableModel.SCOPE));
-        assertEquals("out", m.getValueAt(1, ResultsTableModel.SCOPE));
+        // Hosts out of scope come after those in scope.
+        assertEquals("out", m.getValueAt(2, ResultsTableModel.SCOPE));
         m.setFilter(ResultsFilter.WITH_LEAKS);
         assertEquals(List.of("a.example.com"), hosts(m));
         m.setFilter(ResultsFilter.FAILED);

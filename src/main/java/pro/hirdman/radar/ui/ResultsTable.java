@@ -36,7 +36,7 @@ public final class ResultsTable extends JTable {
     private static final List<String> TYPES = List.of("", "Other", "API/dev", "Business", "Remote access");
     private static final Comparator<Object> IMPORTANCE = Comparator.comparingInt(v -> TYPES.indexOf(String.valueOf(v)));
     private static final Comparator<Object> TEXT = (a, b) -> ((String) a).compareTo((String) b);
-    private static final List<Integer> STRING_COLUMNS = List.of(ResultsTableModel.HOST, ResultsTableModel.SCOPE,
+    private static final List<Integer> STRING_COLUMNS = List.of(ResultsTableModel.HOST, ResultsTableModel.START, ResultsTableModel.SCOPE,
             ResultsTableModel.CHANGE, ResultsTableModel.LATEST, ResultsTableModel.LOGIN, ResultsTableModel.STATUS,
             ResultsTableModel.TRAFFIC);
     /** Model columns that hold counts. */
@@ -45,6 +45,9 @@ public final class ResultsTable extends JTable {
 
     /** Header tips by model column; Host needs none. */
     private static final List<String> HEADER_TIPS = Arrays.asList(null,
+            "Where to start, P1 first: a score from the login page seen in Burp, Infostealer, Work and Host logins counts, a"
+                    + " breach in the last 12 months and the server's importance of the host. Worked out here, not saved or"
+                    + " sent. Hover a cell for the reasons. The table starts in this order, hosts in scope first.",
             "Highest severity among the host's findings.",
             "In or out of Burp's target scope.",
             "How important the server finds the subdomain: remote access and mail first, then business systems, APIs and"
@@ -65,7 +68,7 @@ public final class ResultsTable extends JTable {
                     + " it holds none, blank until Burp was asked. Worked out here, not saved.",
             "Hover a cell for the time of the last check.");
     /** The widest usual value of each model column; Host is measured on its rows. */
-    private static final List<String> SAMPLES = List.of("", "Medium", "out", "Remote access", "000,000", "000,000",
+    private static final List<String> SAMPLES = List.of("", "P1", "Medium", "out", "Remote access", "000,000", "000,000",
             "000,000", "0,000,000", "Infostealer +000", "2024-03-21", "FortiGate SSL VPN", "000", "no", "Checked (nothing found)");
 
     /** Room for the sort arrow and the cell insets. */
@@ -198,7 +201,7 @@ public final class ResultsTable extends JTable {
         };
     }
 
-    /** Change shows the previous counts, Latest breach the breach sources, Status the time of the check. */
+    /** Start here lists its reasons, Change shows the previous counts, Latest breach the breach sources, Status the time of the check. */
     @Override
     public @Nullable String getToolTipText(MouseEvent e) {
         int row = rowAtPoint(e.getPoint());
@@ -208,6 +211,7 @@ public final class ResultsTable extends JTable {
         }
         int modelRow = convertRowIndexToModel(row);
         return switch (convertColumnIndexToModel(column)) {
+            case ResultsTableModel.START -> model.startText(modelRow);
             case ResultsTableModel.DB -> model.dbText(modelRow);
             case ResultsTableModel.CHANGE -> model.previousText(modelRow);
             case ResultsTableModel.LATEST -> model.sourcesText(modelRow);

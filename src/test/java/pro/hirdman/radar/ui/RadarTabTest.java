@@ -1533,7 +1533,7 @@ class RadarTabTest {
     @Test
     void professionalShowsTheBurpIssuesColumnAndFilter() {
         tab().setHostMarks(new ResultsTableModelTest.Marks());
-        assertEquals(14, tab().table.getColumnCount());
+        assertEquals(15, tab().table.getColumnCount());
         assertTrue(filterNames().contains("Leaks + Burp findings"));
         assertTrue(filterNames().contains("Leaks, no traffic yet"));
     }
@@ -1541,7 +1541,7 @@ class RadarTabTest {
     @Test
     void communityHidesTheBurpIssuesColumnAndFilterButKeepsTraffic() {
         tab().setHostMarks(HostMarks.NONE);
-        assertEquals(13, tab().table.getColumnCount());
+        assertEquals(14, tab().table.getColumnCount());
         assertFalse(filterNames().contains("Leaks + Burp findings"));
         assertTrue(filterNames().contains("Leaks, no traffic yet"));
     }

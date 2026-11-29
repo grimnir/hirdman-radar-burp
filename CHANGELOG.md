@@ -8,6 +8,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- A *Start here* column ranks the hosts P1 to P4 from what the row already
+  holds: a login page seen in Burp (a known VPN or sign-in product or a
+  single sign-on redirect 3 points, HTTP auth 2, a password form 1),
+  Infostealer records 3, Work 2, Host logins 1, a breach in the last 12 months
+  1 and the server's top importance (remote access) 2. P1 is 7 points or more,
+  P2 4 to 6, P3 1 to 3. The table starts in this order, hosts in scope first,
+  then by risk and name. Hover a cell for the reasons. The score is worked out
+  in the table only: it is not saved, exported or sent.
 - *Show saved scan (free)* next to *Find and check* shows the server's last
   saved scan of the domain, up to 7 days old, in seconds. Nothing is checked
   and no hosts of the hourly limit are used. The line above the Jobs strip
