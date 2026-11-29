@@ -137,14 +137,14 @@ public record HostResult(String host, String domain, HostStatus status, int stea
                 previous, wholeDomain, priority, t);
     }
 
-    /** What the Type column says: "Remote access", "Business", "API/dev" or "Other"; empty when the server sent no priority. */
+    /** What the Type column says: "Remote access", "Business systems", "API/dev" or "Other"; empty when the server sent no priority. */
     public String typeLabel() {
         if (priority == null) {
             return "";
         }
         return switch (priority) {
             case 3 -> "Remote access";
-            case 2 -> "Business";
+            case 2 -> "Business systems";
             case 1 -> "API/dev";
             default -> "Other";
         };

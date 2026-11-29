@@ -78,7 +78,7 @@ public final class ResultsExport {
             h.addProperty("domain", r.domain());
             h.addProperty("status", r.status().code());
             if (r.priority() != null) {
-                // The server's word on the subdomain: 3 mail and remote access, 2 business, 1 API and dev, 0 the rest.
+                // The server's word on the subdomain: 3 mail and remote access, 2 business systems, 1 API and dev, 0 the rest.
                 h.addProperty("priority", r.priority());
             }
             h.addProperty("risk", r.risk() == Risk.NONE ? null : r.risk().code());

@@ -439,7 +439,7 @@ class ResultsTableModelTest {
         for (int i = 0; i < m.getRowCount(); i++) {
             types.put((String) m.getValueAt(i, ResultsTableModel.HOST), m.text(i, ResultsTableModel.TYPE));
         }
-        assertEquals(Map.of("vpn." + D, "Remote access", "crm." + D, "Business", "dev." + D, "API/dev", "blog." + D, "Other",
+        assertEquals(Map.of("vpn." + D, "Remote access", "crm." + D, "Business systems", "dev." + D, "API/dev", "blog." + D, "Other",
                 "x." + D, ""), types);
         assertEquals("Type", m.getColumnName(ResultsTableModel.TYPE));
     }

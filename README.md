@@ -77,7 +77,7 @@ The search runs on the HIRDMAN server, and Burp gets the finished list.
 | Column | What it shows |
 |---|---|
 | *Start here* | Where to start, P1 first, then P2 to P4. The score comes from what the row already holds: a login page seen in Burp (a VPN, sign-on or remote access page or a single sign-on redirect 3 points, another known product such as WordPress, GitLab, Jira, Confluence, Jenkins or Zimbra 2, HTTP auth 2, a password form 1), Infostealer 3, Work 2, Host logins 1, a breach in the last 12 months 1 and the server's top importance (remote access) 2. P1 is 7 points or more, P2 4 to 6, P3 1 to 3. The table opens in this order, hosts in scope first, then by risk and name. The reasons are in the tooltip. The score is worked out in the table and the CSV export only, never saved or sent |
-| *Type* | How important the server finds the subdomain: Remote access, Business, API/dev or Other. Empty when the server does not say |
+| *Type* | How important the server finds the subdomain: Remote access, Business systems, API/dev or Other. Empty when the server does not say |
 | *Risk* | The highest level among the host's findings |
 | *Scope* | Whether the host is in Burp's target scope |
 | *Infostealer* | Infostealer log records that mention the host: malware took saved logins, cookies or an email address at the host from an infected device |

@@ -52,7 +52,7 @@ All notable changes to this project are documented here. The format follows
   subdomains were found and checked. Parts the server does not send are left
   out. The card is saved in the project and in the JSON export.
 - A Type column shows how important the server finds a subdomain: Remote
-  access, Business, API/dev or Other. It is empty when the server does not say.
+  access, Business systems, API/dev or Other. It is empty when the server does not say.
   The priority is saved in the project and in the JSON export.
 - *Check the N most important* next to *Check them* (and in the row menu) sends
   the subdomains that are not checked yet in the server's order, VPN, single

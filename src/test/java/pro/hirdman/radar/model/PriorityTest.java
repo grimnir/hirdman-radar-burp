@@ -33,7 +33,7 @@ class PriorityTest {
     @Test
     void theLabelsAreTheFourTypes() {
         HostResult r = new HostResult("a.example.com", "example.com", HostStatus.FOUND, 0, 0, 0, 0, List.of(), null);
-        assertEquals(List.of("Other", "API/dev", "Business", "Remote access"),
+        assertEquals(List.of("Other", "API/dev", "Business systems", "Remote access"),
                 List.of(0, 1, 2, 3).stream().map(p -> r.withPriority(p).typeLabel()).toList());
         assertNull(r.withPriority(7).priority(), "a priority the contract does not have is none");
         assertNull(r.withPriority(-1).priority());

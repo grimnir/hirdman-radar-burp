@@ -34,7 +34,7 @@ public final class ResultsTable extends JTable {
     /** Blank (unknown) counts sort below zero. */
     private static final Comparator<Object> COUNTS = Comparator.comparingLong(v -> v instanceof Number n ? n.longValue() : -1);
     /** Type sorts by importance, not by letters; an empty cell is the least. */
-    private static final List<String> TYPES = List.of("", "Other", "API/dev", "Business", "Remote access");
+    private static final List<String> TYPES = List.of("", "Other", "API/dev", "Business systems", "Remote access");
     private static final Comparator<Object> IMPORTANCE = Comparator.comparingInt(v -> TYPES.indexOf(String.valueOf(v)));
     private static final Comparator<Object> TEXT = (a, b) -> ((String) a).compareTo((String) b);
     private static final List<Integer> STRING_COLUMNS = List.of(ResultsTableModel.HOST, ResultsTableModel.START, ResultsTableModel.SCOPE,
@@ -54,8 +54,10 @@ public final class ResultsTable extends JTable {
                     + " reasons. The table starts in this order, hosts in scope first.",
             "Highest severity among the host's findings.",
             "In or out of Burp's target scope.",
-            "How important the server finds the subdomain: remote access and mail first, then business systems, APIs and"
-                    + " dev hosts, then the rest. Empty when the server did not say.",
+            "How important the server finds the subdomain. Remote access: mail, owa, vpn, sso, auth, login, adfs, citrix,"
+                    + " rdp. Business systems: admin, git, jira, confluence, wiki, crm, erp, portal, jenkins, grafana, intranet."
+                    + " API/dev: api, dev, test, stage, uat, beta, demo. Other: the rest. The server reads every part of the"
+                    + " name and takes the highest, so wiki-dev is Business systems. Empty when the server did not say.",
             "Infostealer log records that mention the host.",
             "Breach records with work email addresses.",
             "Breach records with credentials for a site on this host, whoever they belong to. For a public service these are"
@@ -75,7 +77,7 @@ public final class ResultsTable extends JTable {
                     + " in the project and in the JSON export, never sent to the server.",
             "Hover a cell for the time of the last check.");
     /** The widest usual value of each model column; Host is measured on its rows. */
-    private static final List<String> SAMPLES = List.of("", "P1", "Medium", "out", "Remote access", "000,000", "000,000",
+    private static final List<String> SAMPLES = List.of("", "P1", "Medium", "out", "Business systems", "000,000", "000,000",
             "000,000", "0,000,000", "Infostealer +000", "2024-03-21", "FortiGate SSL VPN", "000", "no", "In progress", "Checked (nothing found)");
 
     /** Room for the sort arrow and the cell insets. */

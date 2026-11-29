@@ -327,8 +327,10 @@ class ResultsTableTest {
                         + " reasons. The table starts in this order, hosts in scope first.",
                 "Highest severity among the host's findings.",
                 "In or out of Burp's target scope.",
-                "How important the server finds the subdomain: remote access and mail first, then business systems, APIs and"
-                        + " dev hosts, then the rest. Empty when the server did not say.",
+                "How important the server finds the subdomain. Remote access: mail, owa, vpn, sso, auth, login, adfs, citrix,"
+                        + " rdp. Business systems: admin, git, jira, confluence, wiki, crm, erp, portal, jenkins, grafana, intranet."
+                        + " API/dev: api, dev, test, stage, uat, beta, demo. Other: the rest. The server reads every part of the"
+                        + " name and takes the highest, so wiki-dev is Business systems. Empty when the server did not say.",
                 "Infostealer log records that mention the host.",
                 "Breach records with work email addresses.",
                 "Breach records with credentials for a site on this host, whoever they belong to. For a public service these"
