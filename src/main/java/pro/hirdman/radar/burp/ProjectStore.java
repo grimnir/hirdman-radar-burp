@@ -212,7 +212,7 @@ public final class ProjectStore {
                     live.restore(loaded.all());
                     live.restoreCards(loaded.cards());
                     live.restoreHistories(loaded.histories());
-                } catch (RuntimeException e) {
+                } catch (RuntimeException | Error e) {
                     // A listener failed: the rows may be in only in part, so treat it as a failed load.
                     failures.accept("Hirdman Radar: saved results could not be loaded", e);
                     failed = true;

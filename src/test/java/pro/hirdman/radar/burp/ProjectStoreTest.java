@@ -759,6 +759,27 @@ class ProjectStoreTest {
     }
 
     @Test
+    void aStoreListenerThatThrowsAnErrorOnTheLoadedRowsDoesNotLeaveThePluginLoading() throws Exception {
+        strings.put(EXAMPLE, ResultsJson.write(saved().domain("example.com")));
+        String kept = strings.get(EXAMPLE);
+        ResultStore live = new ResultStore();
+        AtomicBoolean thrown = new AtomicBoolean();
+        live.addListener(() -> {
+            if (!thrown.getAndSet(true)) {
+                throw new StackOverflowError("table broke");
+            }
+        });
+        CountDownLatch loaded = new CountDownLatch(1);
+        project.loadInBackground(live, loaded::countDown);
+        assertTrue(loaded.await(5, TimeUnit.SECONDS), "jobs and traffic are unblocked");
+        assertFalse(project.loading());
+        assertTrue(project.loadFailed());
+        assertEquals("Hirdman Radar: saved results could not be loaded", errors.get(0));
+        project.tick();
+        assertEquals(kept, strings.get(EXAMPLE));
+    }
+
+    @Test
     void aLoadThatFinishesOnceUnloadHasBegunStartsNothing() throws Exception {
         strings.put(EXAMPLE, ResultsJson.write(saved().domain("example.com")));
         ResultStore live = new ResultStore();
