@@ -185,13 +185,19 @@ final class ExportActions {
             };
             replace(path, text);
             log.info("Hirdman Radar: exported " + StatusText.count(rows.size(), "host") + " to " + path);
-        } catch (IOException e) {
-            log.error("Hirdman Radar: export to " + path + " failed: " + e);
-            SwingUtilities.invokeLater(() -> message.accept(EXPORT_FAILED));
-        } catch (RuntimeException e) {
-            log.error("Hirdman Radar: export to " + path + " failed", e);
-            SwingUtilities.invokeLater(() -> message.accept(EXPORT_FAILED));
+        } catch (IOException | RuntimeException e) {
+            exportFailed("export to " + path + " failed", e);
         }
+    }
+
+    /** Logs the failure (the stack only for a bug, not for a file error) and tells the user. */
+    private void exportFailed(String what, Exception e) {
+        if (e instanceof IOException) {
+            log.error("Hirdman Radar: " + what + ": " + e);
+        } else {
+            log.error("Hirdman Radar: " + what, e);
+        }
+        SwingUtilities.invokeLater(() -> message.accept(EXPORT_FAILED));
     }
 
     /** hosts.txt, urls.txt and login-pages.txt of the rows shown, written in the background to the folder chosen. */
@@ -213,12 +219,8 @@ final class ExportActions {
             replace(dir.resolve(TargetLists.URLS_FILE), TargetLists.urls(rows));
             replace(dir.resolve(TargetLists.LOGIN_PAGES_FILE), TargetLists.loginPages(rows));
             log.info("Hirdman Radar: wrote target lists of " + StatusText.count(rows.size(), "host") + " to " + dir);
-        } catch (IOException e) {
-            log.error("Hirdman Radar: target lists in " + dir + " failed: " + e);
-            SwingUtilities.invokeLater(() -> message.accept(EXPORT_FAILED));
-        } catch (RuntimeException e) {
-            log.error("Hirdman Radar: target lists in " + dir + " failed", e);
-            SwingUtilities.invokeLater(() -> message.accept(EXPORT_FAILED));
+        } catch (IOException | RuntimeException e) {
+            exportFailed("target lists in " + dir + " failed", e);
         }
     }
 
@@ -242,12 +244,8 @@ final class ExportActions {
                 } else {
                     log.info("Hirdman Radar: wrote the Burp report of " + StatusText.count(issues, "issue") + " to " + path.get());
                 }
-            } catch (IOException e) {
-                log.error("Hirdman Radar: Burp report to " + path.get() + " failed: " + e);
-                SwingUtilities.invokeLater(() -> message.accept(EXPORT_FAILED));
-            } catch (RuntimeException e) {
-                log.error("Hirdman Radar: Burp report to " + path.get() + " failed", e);
-                SwingUtilities.invokeLater(() -> message.accept(EXPORT_FAILED));
+            } catch (IOException | RuntimeException e) {
+                exportFailed("Burp report to " + path.get() + " failed", e);
             }
         });
     }

@@ -19,6 +19,7 @@ import pro.hirdman.radar.model.Risk;
  */
 public final class ReportBlock {
 
+    /** Also the notice of each JSON Lines record. */
     static final String COUNTS_ONLY = "Counts only, records not verified";
     private static final DateTimeFormatter AT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneOffset.UTC);
 
