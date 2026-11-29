@@ -24,7 +24,11 @@ All notable changes to this project are documented here. The format follows
   empty date does not mean an old leak.
 - A *Show* filter, *Checked more than 7 days ago*, keeps the hosts whose last
   successful check is older than a week, so the numbers of a long project can
-  be seen at a glance.
+  be seen at a glance. *Check again* appears beside it and sends those hosts
+  again, with the same question as the other large checks (hosts left this
+  hour) and the same refusal in a Private project.
+- The Markdown summary names the dates of the checks it covers and how many
+  hosts were last checked more than 7 days ago.
 - *Show saved scan (free)* next to *Find and check* shows the server's last
   saved scan of the domain, up to 7 days old, in seconds. Nothing is checked
   and no hosts of the hourly limit are used. The line above the Jobs strip

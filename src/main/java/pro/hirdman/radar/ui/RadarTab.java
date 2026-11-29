@@ -96,6 +96,8 @@ public final class RadarTab extends JPanel {
     static final String RESCAN_TIP = "Scan the domain again instead of sending only its new subdomains and failed checks. "
             + "A domain is rescanned at most once an hour; until then the saved scan is shown. Hosts checked in the last 24 h "
             + "are not checked again. Unticks itself once the job is queued.";
+    static final String STALE_TIP = "Check the hosts listed again: their last check is more than 7 days old. Sends their names to the "
+            + "radar server and uses hosts of your hourly limit.";
     static final String NOT_A_DOMAIN = "Enter a domain name like example.com. IP addresses cannot be checked.";
     static final String PRIVATE_HINT = "This project is private: nothing is sent to the radar server. Untick \"Private project\" "
             + "at the bottom of this tab to check a domain.";
@@ -163,6 +165,8 @@ public final class RadarTab extends JPanel {
     final JButton importantButton = new JButton(RestCheck.importantText(0));
     final JComboBox<ResultsFilter> filterBox = new JComboBox<>(ResultsFilter.values());
     final JLabel showLabel = new JLabel("Show");
+    /** Checks again the hosts the "Checked more than 7 days ago" filter shows; visible only then. */
+    final JButton staleButton = new JButton("Check again");
     final ResultsTableModel model;
     final ResultsTable table;
     final JPanel emptyCard = new JPanel(new BorderLayout(0, 8));
@@ -432,9 +436,16 @@ public final class RadarTab extends JPanel {
                 model.setDomain(d);
             }
         });
-        filterBox.addActionListener(e -> model.setFilter((ResultsFilter) filterBox.getSelectedItem()));
+        filterBox.addActionListener(e -> {
+            model.setFilter((ResultsFilter) filterBox.getSelectedItem());
+            showStale();
+        });
+        staleButton.setToolTipText(STALE_TIP);
+        staleButton.setVisible(false);
+        staleButton.addActionListener(e -> checkStale());
         model.addTableModelListener(e -> {
             summaryLabel.setText(model.summary());
+            showStale();
             showCard();
             showScopeHint();
             showRest();
@@ -448,6 +459,7 @@ public final class RadarTab extends JPanel {
         showLabel.setDisplayedMnemonic(KeyEvent.VK_S);
         header.add(showLabel);
         header.add(filterBox);
+        header.add(staleButton);
         header.add(export.button);
         cards.add(new JScrollPane(table), TABLE_CARD);
         showAllButton.addActionListener(e -> filterBox.setSelectedItem(ResultsFilter.ALL));
@@ -568,6 +580,33 @@ public final class RadarTab extends JPanel {
                 restButton.setEnabled(true);
                 if (confirm.ask(r.question(limits))) {
                     queue.submit(JobKind.CHECK_HOSTS, null, r.hosts(), false);
+                }
+            });
+        });
+    }
+
+    private void showStale() {
+        staleButton.setVisible(model.filter() == ResultsFilter.STALE && model.getRowCount() > 0);
+    }
+
+    /** The hosts the stale filter shows go at once when there are a few; more wait for a question with this hour's allowance. */
+    private void checkStale() {
+        List<String> hosts = model.hosts();
+        if (hosts.isEmpty() || sayIfPrivate()) {
+            return;
+        }
+        if (hosts.size() <= SendConfirm.QUIET_HOSTS) {
+            queue.checkAgain(hosts);
+            return;
+        }
+        Options o = options.get();
+        staleButton.setEnabled(false);
+        background.execute(() -> {
+            Meta.Limits limits = server.limitsNow(o);
+            SwingUtilities.invokeLater(() -> {
+                staleButton.setEnabled(true);
+                if (confirm.ask(LimitsText.again(hosts.size(), limits))) {
+                    queue.checkAgain(hosts);
                 }
             });
         });

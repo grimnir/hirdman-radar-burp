@@ -1633,4 +1633,87 @@ class RadarTabTest {
         }
         return names;
     }
+
+    void oldChecks(int n) {
+        for (int i = 0; i < n; i++) {
+            store.apply("example.com", new Check(false, "o" + i + ".example.com", 0, 0, 0, 0, 1, true, List.of()), Instant.EPOCH);
+        }
+        store.apply("example.com", new Check(false, "new.example.com", 0, 0, 0, 0, 1, true, List.of()), Instant.now());
+    }
+
+    @Test
+    void checkAgainIsOfferedOnlyWhileTheStaleFilterShowsRows() throws Exception {
+        oldChecks(2);
+        tab().flush();
+        assertFalse(tab().staleButton.isVisible());
+        tab().filterBox.setSelectedItem(ResultsFilter.STALE);
+        assertTrue(tab().staleButton.isVisible());
+        assertEquals("Check again", tab().staleButton.getText());
+        tab().filterBox.setSelectedItem(ResultsFilter.ALL);
+        assertFalse(tab().staleButton.isVisible());
+    }
+
+    @Test
+    void checkAgainHidesWhenTheFilterChangesButTheRowsDoNot() throws Exception {
+        store.apply("example.com", new Check(false, "o.example.com", 0, 0, 0, 0, 1, true, List.of()), Instant.EPOCH);
+        tab().flush();
+        tab().filterBox.setSelectedItem(ResultsFilter.STALE);
+        assertTrue(tab().staleButton.isVisible());
+        tab().filterBox.setSelectedItem(ResultsFilter.ALL);
+        assertFalse(tab().staleButton.isVisible());
+    }
+
+    @Test
+    void checkAgainSendsAFewOldHostsAtOnceAndNotTheFreshOnes() throws Exception {
+        tab().confirm = q -> {
+            throw new AssertionError("no question for a few hosts: " + q);
+        };
+        oldChecks(2);
+        tab().flush();
+        tab().filterBox.setSelectedItem(ResultsFilter.STALE);
+        tab().staleButton.doClick(0);
+        drainEdt();
+        assertEquals(List.of(JobKind.CHECK_HOSTS), queue.jobs().stream().map(Job::kind).toList());
+        assertEquals(List.of("o0.example.com", "o1.example.com"), queue.jobs().get(0).hosts().stream().sorted().toList());
+        assertEquals(0, radar.metaCalls.get());
+    }
+
+    @Test
+    void checkAgainOfManyHostsAsksWithTheHostsLeftThisHour() throws Exception {
+        oldChecks(60);
+        tab().flush();
+        tab().filterBox.setSelectedItem(ResultsFilter.STALE);
+        radar.answer.set(new Meta(1, "0.1.0", "anonymous", new Meta.Limits(50, 1.5, 300, 120), META.notes()));
+        List<String> asked = new ArrayList<>();
+        tab().confirm = q -> {
+            asked.add(q);
+            return false;
+        };
+        tab().staleButton.doClick(0);
+        drainEdt();
+        assertEquals(List.of("Check 60 hosts again? Their last check is more than 7 days old. Your address can check 120 more"
+                + " hosts this hour."), asked);
+        assertTrue(queue.jobs().isEmpty());
+        assertTrue(tab().staleButton.isEnabled());
+        tab().confirm = q -> true;
+        tab().staleButton.doClick(0);
+        drainEdt();
+        assertEquals(60, queue.jobs().get(0).hosts().size());
+    }
+
+    @Test
+    void checkAgainSendsNothingInAPrivateProject() throws Exception {
+        oldChecks(2);
+        tab().flush();
+        tab().filterBox.setSelectedItem(ResultsFilter.STALE);
+        Options d = Options.defaults();
+        options.set(new Options(d.serverUrl(), true, true, Risk.LOW, true, false, true, 5, false, true));
+        List<String> said = new ArrayList<>();
+        tab().message = said::add;
+        tab().staleButton.doClick(0);
+        drainEdt();
+        assertEquals(List.of(ServerLine.OFF_FOR_PROJECT.text()), said);
+        assertTrue(queue.jobs().isEmpty());
+        assertEquals(0, radar.metaCalls.get());
+    }
 }

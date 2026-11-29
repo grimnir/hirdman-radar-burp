@@ -37,7 +37,7 @@ class ResultsSummaryTest {
         assertEquals("""
                 ## Hirdman Radar: example.com
 
-                4 hosts, 2 with leaks, 1 failed. Hirdman Radar summary, 2026-11-17 (UTC).
+                4 hosts, 2 with leaks, 1 failed. Hirdman Radar summary, 2026-11-17 (UTC). Checks run 2026-11-17 (UTC).
 
                 | Host | Risk | Infostealer | Work | Host logins | DB records | Latest breach |
                 |---|---|---|---|---|---|---|
@@ -79,7 +79,7 @@ class ResultsSummaryTest {
         assertEquals("""
                 ## Hirdman Radar: example.com
 
-                1 host, 0 with leaks. Hirdman Radar summary, 2026-11-17 (UTC).
+                1 host, 0 with leaks. Hirdman Radar summary, 2026-11-17 (UTC). Checks run 2026-11-17 (UTC).
 
                 No leaks were counted for the checked hosts.
 
@@ -87,6 +87,26 @@ class ResultsSummaryTest {
                 HIRDMAN review. A full review shows which accounts and devices are affected and whether the passwords still \
                 work.
                 """, ResultsSummary.markdown("example.com", clean, null, NOW));
+    }
+
+    @Test
+    void theSummaryNamesTheRangeOfTheCheckDatesAndHowManyAreOverAWeekOld() {
+        HostResult recent = new HostResult("a.example.com", "example.com", HostStatus.CLEAN, 0, 0, 0, 0, List.of(), NOW);
+        HostResult old = new HostResult("b.example.com", "example.com", HostStatus.CLEAN, 0, 0, 0, 0, List.of(),
+                Instant.parse("2026-11-03T08:00:00Z"));
+        HostResult older = new HostResult("c.example.com", "example.com", HostStatus.CLEAN, 0, 0, 0, 0, List.of(),
+                Instant.parse("2026-10-30T08:00:00Z"));
+        HostResult failed = new HostResult("d.example.com", "example.com", HostStatus.NOT_CHECKED, 0, 0, 0, 0, List.of(),
+                Instant.parse("2026-01-01T00:00:00Z"));
+        HostResult found = new HostResult("e.example.com", "example.com", HostStatus.FOUND, 0, 0, 0, 0, List.of(), null);
+        String md = ResultsSummary.markdown("example.com", List.of(recent, old, older, failed, found), null, NOW);
+        assertTrue(md.contains("Checks run 2026-10-30 to 2026-11-17 (UTC). 2 hosts were last checked more than 7 days ago.\n"), md);
+        // A failed try and a host never checked are not part of the range.
+        assertFalse(md.contains("2026-01-01"), md);
+        String one = ResultsSummary.markdown("example.com", List.of(recent, old), null, NOW);
+        assertTrue(one.contains("Checks run 2026-11-03 to 2026-11-17 (UTC). 1 host was last checked more than 7 days ago.\n"), one);
+        String none = ResultsSummary.markdown("example.com", List.of(found, failed), null, NOW);
+        assertFalse(none.contains("Checks run"), none);
     }
 
     @Test

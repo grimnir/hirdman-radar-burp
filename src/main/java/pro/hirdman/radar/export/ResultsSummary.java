@@ -50,6 +50,27 @@ public final class ResultsSummary {
         b.append('\n');
     }
 
+    /** " Checks run 2026-11-01 to 2026-11-17 (UTC). 2 hosts were last checked more than 7 days ago.", or "" without a check. */
+    private static String checkDates(List<HostResult> rows, Instant now) {
+        Instant first = null;
+        Instant last = null;
+        for (HostResult r : rows) {
+            Instant at = r.checkedAt();
+            if (r.checked() && at != null) {
+                first = first == null || at.isBefore(first) ? at : first;
+                last = last == null || at.isAfter(last) ? at : last;
+            }
+        }
+        if (first == null) {
+            return "";
+        }
+        String days = DAY.format(first).equals(DAY.format(last)) ? DAY.format(first) : DAY.format(first) + " to " + DAY.format(last);
+        Instant cutoff = now.minus(HostResult.STALE_AFTER);
+        long stale = rows.stream().filter(r -> r.checkedBefore(cutoff)).count();
+        return " Checks run " + days + " (UTC)." + (stale == 0 ? ""
+                : " " + StatusText.count(stale, "host") + (stale == 1 ? " was" : " were") + " last checked more than 7 days ago.");
+    }
+
     /** Host names are checked names and the cells are numbers and dates, so nothing needs Markdown escaping. */
     public static String markdown(String domain, List<HostResult> rows, @Nullable String site, Instant now) {
         long notCheckedYet = rows.stream().filter(r -> r.status() == HostStatus.FOUND).count();
@@ -58,7 +79,8 @@ public final class ResultsSummary {
                 .sorted(Comparator.comparing(HostResult::risk).reversed().thenComparing(HostResult::host)).toList();
         StringBuilder b = new StringBuilder("## Hirdman Radar: ").append(domain).append("\n\n")
                 .append(StatusText.summary(rows.size(), leaks.size(), notCheckedYet, failed))
-                .append(". Hirdman Radar summary, ").append(DAY.format(now)).append(" (UTC).\n\n");
+                .append(". Hirdman Radar summary, ").append(DAY.format(now)).append(" (UTC).").append(checkDates(rows, now))
+                .append("\n\n");
         if (leaks.isEmpty()) {
             b.append("No leaks were counted for the checked hosts.\n\n");
         } else {

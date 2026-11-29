@@ -71,18 +71,7 @@ record RestCheck(String domain, List<String> hosts) {
 
     /** {@code limits} from a fresh /meta, or null when unknown; the hourly limit tells how long the check takes. */
     String question(Meta.@Nullable Limits limits) {
-        String q = "Check " + subdomains() + " that " + verb() + " not checked yet?";
-        if (limits == null || limits.hostsPerHour() <= 0 || limits.hostsLeft() == null) {
-            return q;
-        }
-        int left = limits.hostsLeft();
-        q += " Your address can check " + count(left, "more host") + " this hour";
-        if (hosts.size() <= left) {
-            return q + ".";
-        }
-        int perHour = limits.hostsPerHour();
-        int hours = Math.ceilDiv(hosts.size() - left, perHour);
-        return q + " and " + perHour + " an hour after that, so this takes about " + hours + " h; keep Burp open.";
+        return "Check " + subdomains() + " that " + verb() + " not checked yet?" + LimitsText.allowance(hosts.size(), limits);
     }
 
     private String subdomains() {

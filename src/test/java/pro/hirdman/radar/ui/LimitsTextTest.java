@@ -42,4 +42,17 @@ class LimitsTextTest {
         assertEquals(Optional.empty(), LimitsText.estimate(10, new Limits(400, 1.5, 0, 5)));
         assertEquals(Optional.empty(), LimitsText.estimate(10, null));
     }
+
+    @Test
+    void theQuestionForAnOldCheckSaysHowManyHostsTheHourAllows() {
+        assertEquals("Check 60 hosts again? Their last check is more than 7 days old.",
+                LimitsText.again(60, null));
+        assertEquals("Check 60 hosts again? Their last check is more than 7 days old. Your address can check 120 more hosts this"
+                + " hour.", LimitsText.again(60, new Limits(50, 1.5, 300, 120)));
+        assertEquals("Check 700 hosts again? Their last check is more than 7 days old. Your address can check 120 more hosts this"
+                + " hour and 300 an hour after that, so this takes about 2 h; keep Burp open.",
+                LimitsText.again(700, new Limits(50, 1.5, 300, 120)));
+        assertEquals("Check 60 hosts again? Their last check is more than 7 days old.", LimitsText.again(60, new Limits(50, 1.5, 300)));
+        assertEquals("Check 1 host again? Their last check is more than 7 days old.", LimitsText.again(1, null));
+    }
 }
