@@ -46,8 +46,8 @@ jobs:
         run: >
           ./gradlew test jar jacocoTestReport --warning-mode=fail
           -PtestJava=${{ matrix.java }}
-          -Porg.gradle.java.installations.fromEnv=JAVA_HOME_21_X64,JAVA_HOME_25_X64
-          -Porg.gradle.java.installations.auto-download=false
+          -Dorg.gradle.java.installations.fromEnv=JAVA_HOME_21_X64,JAVA_HOME_25_X64
+          -Dorg.gradle.java.installations.auto-download=false
 
       - name: SHA-256 of the jar
         if: matrix.java == 21
@@ -93,5 +93,5 @@ jobs:
           # The action's own graph plugin is not in gradle/verification-metadata.xml; this job builds nothing.
           additional-arguments: >
             --dependency-verification=lenient
-            -Porg.gradle.java.installations.fromEnv=JAVA_HOME_21_X64
-            -Porg.gradle.java.installations.auto-download=false
+            -Dorg.gradle.java.installations.fromEnv=JAVA_HOME_21_X64
+            -Dorg.gradle.java.installations.auto-download=false

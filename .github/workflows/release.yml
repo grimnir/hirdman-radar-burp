@@ -61,8 +61,8 @@ jobs:
       - name: Test and build the jar and its SBOM
         run: >
           ./gradlew test jar cyclonedxDirectBom --no-daemon --warning-mode=fail
-          -Porg.gradle.java.installations.fromEnv=JAVA_HOME_21_X64
-          -Porg.gradle.java.installations.auto-download=false
+          -Dorg.gradle.java.installations.fromEnv=JAVA_HOME_21_X64
+          -Dorg.gradle.java.installations.auto-download=false
 
       - name: Checksum
         working-directory: build/libs

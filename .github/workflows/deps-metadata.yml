@@ -56,8 +56,8 @@ jobs:
           ./gradlew -Pmutation --no-daemon --no-configuration-cache
           --write-verification-metadata sha256
           test jar jacocoTestReport pitest cyclonedxDirectBom dependencies buildEnvironment
-          -Porg.gradle.java.installations.fromEnv=JAVA_HOME_21_X64
-          -Porg.gradle.java.installations.auto-download=false
+          -Dorg.gradle.java.installations.fromEnv=JAVA_HOME_21_X64
+          -Dorg.gradle.java.installations.auto-download=false
 
       - name: Show the diff
         id: diff
