@@ -163,10 +163,10 @@ class ResultsTableScopeTest {
         ResultsTableModel m = model();
         until(() -> scopeOf(m, "b.example.com").equals("out"));
         askedHosts.clear();
-        scope.add("c.example.com");
+        // Out of scope: a host not asked yet shows "in", so "out" is Burp's answer.
         checked("c.example.com");
         refresh(m);
-        until(() -> scopeOf(m, "c.example.com").equals("in"));
+        until(() -> scopeOf(m, "c.example.com").equals("out"));
         assertEquals(List.of("c.example.com"), askedHosts);
         assertEquals("out", scopeOf(m, "a.example.com"));
     }
@@ -221,6 +221,8 @@ class ResultsTableScopeTest {
             m.setDomain("other.org");
             return null;
         });
+        // A host not asked yet shows "in" too, so wait for the ask itself.
+        until(() -> askedHosts.contains("x.other.org"));
         until(() -> scopeOf(m, "x.other.org").equals("in"));
         assertFalse(askedOnEdt.get());
     }
