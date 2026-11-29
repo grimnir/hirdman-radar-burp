@@ -210,6 +210,14 @@ All notable changes to this project are documented here. The format follows
   report of the issues named "Hirdman Radar: ..." that Burp holds for the hosts
   of the domain on screen, matched on the same https://host/ base URL the plugin
   creates them on. It runs in the background and says so when Burp holds none.
+- The line under a finished domain check offers up to three next steps as links,
+  without pop-ups: "N with login pages: show" (the *Login page + leaks* filter),
+  "N not checked: check the N most important" (only when all of them fit what is
+  left this hour, with the same question as *Check the most important* for more
+  than 50 hosts) and "N sources didn't answer: find again" (the same check as
+  *Fresh check*, counted from the sources the server said did not answer). A link
+  sends nothing that its button elsewhere would not, and a Private project still
+  blocks sending.
 
 ### Changed
 

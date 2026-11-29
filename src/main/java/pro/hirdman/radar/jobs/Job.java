@@ -35,6 +35,8 @@ public final class Job {
     private volatile CancelToken token = newToken();
     /** A waiting job the worker does not take yet: a re-check before its delay is up. */
     private volatile boolean held;
+    /** How many sources of a finished domain check did not answer; 0 until the run ends. */
+    private volatile int silentSources;
     /** Queued by the plugin itself (traffic, re-check), so jobs the user asks for go first. */
     private volatile boolean automatic;
     private boolean wakeRequested;
@@ -120,6 +122,15 @@ public final class Job {
 
     public JobState state() {
         return state;
+    }
+
+    /** How many sources the server said did not answer during a finished domain check, each counted once. */
+    public int silentSources() {
+        return silentSources;
+    }
+
+    void silentSources(int n) {
+        silentSources = Math.max(0, n);
     }
 
     public String status() {

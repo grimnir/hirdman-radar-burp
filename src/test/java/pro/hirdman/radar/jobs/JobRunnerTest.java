@@ -1172,6 +1172,23 @@ class JobRunnerTest {
         Job j = domainJob();
         run(j);
         assertEquals("Done: 1 host, 0 with leaks", j.status());
+        assertEquals(1, j.silentSources());
+    }
+
+    @Test
+    void eachServiceThatDidNotAnswerCountsOnceAndTheHourlyLimitIsNotOne() {
+        radar.polls.add(page(5, true, rootCheck("example.com"),
+                ev("service_warning", "{\"service\":\"crtsh\",\"message\":\"crt.sh did not answer\"}"),
+                ev("service_warning", "{\"service\":\"crtsh\",\"message\":\"again\"}"),
+                ev("service_warning", "{\"service\":\"hourly_limit\",\"message\":\"Hourly host limit\"}"),
+                ev("service_warning", "{\"service\":\"hc\",\"message\":\"slow\"}"), done(1, 0)));
+        Job j = domainJob();
+        run(j);
+        assertEquals(2, j.silentSources());
+        Job quiet = domainJob();
+        radar.polls.add(page(2, true, rootCheck("example.com"), done(1, 0)));
+        run(quiet);
+        assertEquals(0, quiet.silentSources());
     }
 
     @Test

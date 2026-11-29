@@ -256,6 +256,8 @@ public final class JobRunner {
         String runningStatus;
         @Nullable String lastError;
         boolean savedScan;
+        /** Services the server said did not answer, other than the hourly limit. */
+        final Set<String> silent = new HashSet<>();
         /** Set when the server stopped checking at the hourly host limit. */
         boolean hourlyCut;
         /** Hosts the server skipped after the hourly limit warning. */
@@ -711,7 +713,12 @@ public final class JobRunner {
                         c.lastError = err.message();
                     }
                     case ServerEvent.SubdomainLimit l -> c.limit = l;
-                    case ServerEvent.ServiceWarning w -> c.hourlyCut |= w.hourlyLimit();
+                    case ServerEvent.ServiceWarning w -> {
+                        c.hourlyCut |= w.hourlyLimit();
+                        if (!w.hourlyLimit()) {
+                            c.silent.add(w.service());
+                        }
+                    }
                     case ServerEvent.DbStats d -> {
                         if (request.domain() != null) {
                             c.dbStats = d;
@@ -997,6 +1004,7 @@ public final class JobRunner {
         if (done.endsWith(".") && tail.startsWith(".")) {
             tail = tail.substring(1);
         }
+        c.job.silentSources(c.silent.size());
         c.job.update(JobState.DONE, done + tail);
         if (c.job.kind() == JobKind.FIND_AND_CHECK && c.job.domain() != null) {
             // A finished domain check, not a check of single hosts from traffic: one more point of the domain's trend.

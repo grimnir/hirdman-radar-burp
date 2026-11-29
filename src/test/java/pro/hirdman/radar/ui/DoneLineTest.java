@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Instant;
 import java.util.List;
+import javax.swing.JButton;
 import org.junit.jupiter.api.Test;
 import pro.hirdman.radar.api.ServerEvent.Check;
 import pro.hirdman.radar.api.ServerEvent.Finding;
@@ -13,6 +14,9 @@ import pro.hirdman.radar.jobs.Job;
 import pro.hirdman.radar.jobs.JobKind;
 import pro.hirdman.radar.jobs.JobState;
 import pro.hirdman.radar.jobs.TestJobs;
+import pro.hirdman.radar.model.HostResult;
+import pro.hirdman.radar.model.HostStatus;
+import pro.hirdman.radar.model.LoginPage;
 import pro.hirdman.radar.model.ResultStore;
 
 class DoneLineTest {
@@ -98,5 +102,104 @@ class DoneLineTest {
     void aFailedSavedScanShowsNothing() {
         line.show(List.of(TestJobs.job(JobKind.SAVED_SCAN, "example.com", List.of(), JobState.FAILED, "Failed")), store::domain);
         assertFalse(line.panel.isVisible());
+    }
+
+    static HostResult row(String host, HostStatus status, boolean leaks, boolean login) {
+        List<Finding> f = leaks ? List.of(new Finding("k", "high", "tentative", "Leak", "", "", "")) : List.of();
+        HostResult r = new HostResult(host, "example.com", status, 0, 0, 0, 0, f, status == HostStatus.FOUND ? null : Instant.EPOCH);
+        return login ? r.withLogin(new LoginPage(LoginPage.Kind.PASSWORD_FORM, "Password form", "/login")) : r;
+    }
+
+    final List<String> acted = new java.util.ArrayList<>();
+
+    Job done(String status) {
+        return TestJobs.job(JobKind.FIND_AND_CHECK, "example.com", List.of(), JobState.DONE, status);
+    }
+
+    List<String> links() {
+        List<String> out = new java.util.ArrayList<>();
+        for (java.awt.Component c : line.actions.getComponents()) {
+            if (c instanceof JButton b && b.isVisible()) {
+                out.add(b.getText());
+            }
+        }
+        return out;
+    }
+
+    void wire() {
+        line.onShowLogins = d -> acted.add("login " + d);
+        line.onCheckImportant = d -> acted.add("important " + d);
+        line.onRetry = d -> acted.add("retry " + d);
+    }
+
+    @Test
+    void aFinishedCheckOffersUpToThreeActionsWhereTheDataCallsForThem() {
+        wire();
+        line.allowed = n -> n;
+        List<HostResult> rows = List.of(row("a.example.com", HostStatus.CHECKED, true, true), row("b.example.com", HostStatus.CHECKED, true, true),
+                row("c.example.com", HostStatus.CLEAN, false, true), row("d.example.com", HostStatus.FOUND, false, false),
+                row("e.example.com", HostStatus.FOUND, false, false), row("f.example.com", HostStatus.FOUND, false, false));
+        Job job = done("Done");
+        TestJobs.silent(job, 1);
+        line.show(List.of(job), d -> rows);
+        assertEquals(List.of("2 with login pages: show", "3 not checked: check the 3 most important",
+                "1 source didn't answer: find again"), links());
+        for (java.awt.Component c : line.actions.getComponents()) {
+            if (c instanceof JButton b) {
+                b.doClick(0);
+            }
+        }
+        assertEquals(List.of("login example.com", "important example.com", "retry example.com"), acted);
+    }
+
+    @Test
+    void anActionThatHasNothingToDoIsNotOffered() {
+        wire();
+        line.allowed = n -> n;
+        line.show(List.of(done("Done")), d -> List.of(row("a.example.com", HostStatus.CHECKED, true, false)));
+        assertEquals(List.of(), links());
+        assertFalse(line.actions.isVisible());
+    }
+
+    @Test
+    void theCheckActionIsOnlyOfferedWhenAllTheHostsFitWhatIsLeft() {
+        wire();
+        List<HostResult> rows = List.of(row("d.example.com", HostStatus.FOUND, false, false), row("e.example.com", HostStatus.FOUND, false, false));
+        line.allowed = n -> 0;
+        line.show(List.of(done("Done")), d -> rows);
+        assertEquals(List.of(), links());
+        Job again = TestJobs.job(JobKind.FIND_AND_CHECK, "example.com", List.of(), JobState.DONE, "Done");
+        line.allowed = n -> 1;
+        line.show(List.of(again), d -> rows);
+        assertEquals(List.of(), links());
+        Job third = TestJobs.job(JobKind.FIND_AND_CHECK, "example.com", List.of(), JobState.DONE, "Done");
+        line.allowed = n -> n;
+        line.show(List.of(third), d -> rows);
+        assertEquals(List.of("2 not checked: check the 2 most important"), links());
+    }
+
+    @Test
+    void singularWordsAndANewJobReplaceTheActions() {
+        wire();
+        line.allowed = n -> n;
+        Job one = done("Done");
+        TestJobs.silent(one, 2);
+        line.show(List.of(one), d -> List.of(row("a.example.com", HostStatus.CHECKED, true, true), row("d.example.com", HostStatus.FOUND, false, false)));
+        assertEquals(List.of("1 with a login page: show", "1 not checked: check the most important", "2 sources didn't answer: find again"),
+                links());
+        line.show(List.of(one, done("Done")), d -> List.of(row("a.example.com", HostStatus.CLEAN, false, false)));
+        assertEquals(List.of(), links());
+    }
+
+    @Test
+    void aClickedActionGoesAndAClosedLineKeepsNone() {
+        wire();
+        line.allowed = n -> n;
+        line.show(List.of(done("Done")), d -> List.of(row("a.example.com", HostStatus.CHECKED, true, true)));
+        line.closeButton.doClick(0);
+        assertFalse(line.panel.isVisible());
+        Job saved = TestJobs.job(JobKind.SAVED_SCAN, "example.com", List.of(), JobState.DONE, "Saved scan.");
+        line.show(List.of(saved), d -> List.of());
+        assertEquals(List.of(), links());
     }
 }

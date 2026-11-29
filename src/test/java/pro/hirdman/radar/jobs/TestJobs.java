@@ -25,6 +25,11 @@ public final class TestJobs {
         return j;
     }
 
+    /** Sets how many sources did not answer, as a finished run would. */
+    public static void silent(Job j, int sources) {
+        j.silentSources(sources);
+    }
+
     public static void update(Job j, JobState state, String status) {
         j.update(state, status);
     }

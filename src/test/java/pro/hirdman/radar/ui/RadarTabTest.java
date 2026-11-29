@@ -1857,6 +1857,67 @@ class RadarTabTest {
     }
 
     @Test
+    void theDoneLineShowsLoginPagesWithLeaksOnTheDomainAndTheFilter() {
+        checked("a.example.com", "high");
+        store.noteLogin("a.example.com", new pro.hirdman.radar.model.LoginPage(pro.hirdman.radar.model.LoginPage.Kind.PASSWORD_FORM,
+                "Password form", "/login"));
+        tab().doneLine.onShowLogins.accept("example.com");
+        assertEquals(ResultsFilter.LOGIN_WITH_LEAKS, tab().filterBox.getSelectedItem());
+        assertEquals(ResultsFilter.LOGIN_WITH_LEAKS, tab().model.filter());
+        assertEquals("example.com", tab().model.domain());
+    }
+
+    @Test
+    void theDoneLineChecksTheMostImportantAskedAfreshAndOnlyWhenAllFit() throws Exception {
+        restWithPriorities(20);
+        tab().flush();
+        assertEquals(0, tab().doneLine.allowed.applyAsInt(20), "the limits are not known yet");
+        knownLimits(40);
+        assertEquals(20, tab().doneLine.allowed.applyAsInt(20));
+        assertEquals(40, tab().doneLine.allowed.applyAsInt(60), "only 40 of 60 fit: the link is not offered");
+        radar.answer.set(new Meta(1, "0.1.0", "anonymous", new Meta.Limits(50, 1.5, 300, 40), META.notes()));
+        tab().doneLine.onCheckImportant.accept("example.com");
+        drainEdt();
+        Job j = queue.jobs().get(0);
+        assertEquals(JobKind.CHECK_HOSTS, j.kind());
+        assertEquals(20, j.hosts().size());
+        assertEquals(List.of("r7.example.com", "r9.example.com", "r8.example.com"), j.hosts().subList(0, 3));
+    }
+
+    @Test
+    void theDoneLineChecksNothingInAPrivateProjectAndAsksBeforeManyHosts() throws Exception {
+        restWithPriorities(60);
+        tab().flush();
+        knownLimits(60);
+        radar.answer.set(new Meta(1, "0.1.0", "anonymous", new Meta.Limits(100, 1.5, 300, 60), META.notes()));
+        List<String> asked = new ArrayList<>();
+        tab().confirm = q -> {
+            asked.add(q);
+            return false;
+        };
+        tab().doneLine.onCheckImportant.accept("example.com");
+        drainEdt();
+        assertEquals(1, asked.size(), "more than 50 hosts wait for the question");
+        assertTrue(queue.jobs().isEmpty());
+        Options d = Options.defaults();
+        options.set(new Options(d.serverUrl(), true, true, Risk.LOW, true, false, true, 5, false, true));
+        List<String> said = new ArrayList<>();
+        tab().message = said::add;
+        tab().doneLine.onCheckImportant.accept("example.com");
+        drainEdt();
+        assertEquals(List.of(ServerLine.OFF_FOR_PROJECT.text()), said);
+        assertEquals(1, asked.size());
+    }
+
+    @Test
+    void theDoneLineFindsAgainThroughTheFreshCheck() {
+        tab().doneLine.onRetry.accept("example.com");
+        Job j = queue.jobs().get(0);
+        assertEquals(JobKind.FIND_AND_CHECK, j.kind());
+        assertFalse(j.rescan());
+    }
+
+    @Test
     void theFreshCheckIsRefusedInAPrivateProject() {
         Options d = Options.defaults();
         options.set(new Options(d.serverUrl(), true, true, Risk.LOW, true, false, true, 5, false, true));

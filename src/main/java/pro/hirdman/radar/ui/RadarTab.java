@@ -381,6 +381,10 @@ public final class RadarTab extends JPanel {
         buildDiagnostics(shortcuts.diagnose(), verifyTls);
 
         doneLine.onFresh = this::freshCheck;
+        doneLine.onRetry = this::freshCheck;
+        doneLine.allowed = this::importantCount;
+        doneLine.onShowLogins = this::showLoginsWithLeaks;
+        doneLine.onCheckImportant = d -> checkMostImportant(RestCheck.ordered(store.domain(d), model::inScope), doneLine.actions);
         // Only a change to the shown domain, a new or gone domain, or one the list lacks redraws the table.
         store.addDomainListener(domains -> {
             if (touchesShownRows(domains)) {
@@ -949,6 +953,12 @@ public final class RadarTab extends JPanel {
         }
         showDomain(domain);
         jobUpdates.mark();
+    }
+
+    /** The domain's hosts with leaks and a login page seen, from the done line. */
+    private void showLoginsWithLeaks(String domain) {
+        showDomain(domain);
+        filterBox.setSelectedItem(ResultsFilter.LOGIN_WITH_LEAKS);
     }
 
     /** The "Fresh check" after a saved scan: the normal check of the domain, which the user asks for. */
