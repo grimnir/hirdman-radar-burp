@@ -22,8 +22,8 @@ import pro.hirdman.radar.menu.ParentDomains;
 
 /**
  * Named hotkeys that work where Burp offers them, at least in the message editor, and that Burp also lists in its
- * command palette (Ctrl+K). They take the menu's
- * path: the same hosts, the question before many of them, the Private project rule; nothing is sent while reading them.
+ * command palette (Ctrl+K). They take the menu's path: the same hosts, the question before many of them, the Private
+ * project rule; nothing is sent while reading them.
  */
 public final class RadarHotKeys {
 
