@@ -352,6 +352,11 @@ public final class ResultStore {
                 if (here != null) {
                     if (!here.domain().equals(row.domain())) {
                         stale.add(row.domain());
+                    } else if (here.triage().isDefault() && !row.triage().isDefault()) {
+                        // A check landed during the load: the saved triage still belongs to the host.
+                        store(here.withTriage(row.triage()));
+                        stale.add(row.domain());
+                        changed = true;
                     }
                 } else if (rows.size() < maxRows) {
                     store(row);

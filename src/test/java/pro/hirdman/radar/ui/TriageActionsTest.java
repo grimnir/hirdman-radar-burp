@@ -134,7 +134,11 @@ class TriageActionsTest {
         assertEquals("500 of 500", form.counter.getText());
         form.statusBox.setSelectedItem(Status.DONE);
         assertEquals(Status.DONE, form.triage().status());
-        TriageDialog.Form several = new TriageDialog.Form(Triage.NONE, false);
+        TriageDialog.Form several = new TriageDialog.Form(new Triage(Status.DONE, "note of the first"), false);
         assertFalse(several.noteArea.isEnabled());
+        assertEquals("", several.noteArea.getText());
+        assertEquals(Status.DONE, several.triage().status());
+        assertTrue(java.util.Arrays.stream(((javax.swing.JPanel) several.getComponent(1)).getComponents())
+                .anyMatch(c -> c instanceof javax.swing.JLabel l && l.getText().equals("Each host keeps its own note.")));
     }
 }

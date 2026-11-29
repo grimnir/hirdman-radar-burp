@@ -229,7 +229,7 @@ public final class ResultsImport {
         known(o, HOST, at);
         // The reviewer's triage is read for its shape only: a project keeps its own, and an import never replaces it.
         String triage = text(o, "triage", at);
-        if (triage != null && java.util.Arrays.stream(Triage.Status.values()).noneMatch(t -> t.code().equals(triage))) {
+        if (triage != null && Triage.Status.byCode(triage).isEmpty() && !tolerant) {
             throw new Refused(at + "triage is not a status");
         }
         text(o, "note", at);

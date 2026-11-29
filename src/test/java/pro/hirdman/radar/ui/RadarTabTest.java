@@ -250,6 +250,7 @@ class RadarTabTest {
     static final class SpyLogin implements LoginView {
         final List<String> shown = new ArrayList<>();
         int closed;
+        int focused;
         final javax.swing.JLabel label = new javax.swing.JLabel("login");
 
         @Override
@@ -265,6 +266,11 @@ class RadarTabTest {
         @Override
         public void close() {
             closed++;
+        }
+
+        @Override
+        public void focus() {
+            focused++;
         }
     }
 
@@ -339,6 +345,19 @@ class RadarTabTest {
         assertEquals("b.example.com", spy.shown.get(spy.shown.size() - 1));
         tab().details.tabs.setSelectedIndex(0);
         assertEquals("none", spy.shown.get(spy.shown.size() - 1));
+    }
+
+    @Test
+    void enterOnTheLoginTabFocusesTheViewerAndEscapeGoesBackFromBothTabs() {
+        SpyLogin spy = new SpyLogin();
+        tabWith(spy);
+        tab().details.tabs.setSelectedIndex(1);
+        tab().table.getActionMap().get("radar.details").actionPerformed(new java.awt.event.ActionEvent(tab().table, 0, ""));
+        assertEquals(1, spy.focused);
+        javax.swing.KeyStroke esc = javax.swing.KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0);
+        assertEquals("radar.toTable", tab().details.tabs
+                .getInputMap(javax.swing.JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).get(esc));
+        assertEquals("radar.toTable", tab().details.text.getInputMap(javax.swing.JComponent.WHEN_FOCUSED).get(esc));
     }
 
     @Test

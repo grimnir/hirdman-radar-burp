@@ -62,10 +62,10 @@ final class TriageDialog {
             noteArea.setDocument(doc);
             noteArea.setLineWrap(true);
             noteArea.setWrapStyleWord(true);
-            noteArea.setText(current.note());
+            noteArea.setText(withNote ? current.note() : "");
             noteArea.setEnabled(withNote);
             noteArea.putClientProperty("html.disable", Boolean.TRUE);
-            JLabel noteLabel = new JLabel("Note, kept in this project only");
+            JLabel noteLabel = new JLabel(withNote ? "Note, kept in this project only" : "Each host keeps its own note.");
             noteLabel.setLabelFor(noteArea);
             noteLabel.setDisplayedMnemonic('N');
             JPanel note = new JPanel(new BorderLayout(0, 4));

@@ -105,4 +105,24 @@ class TriageTest {
         assertEquals(new Triage(Status.IN_PROGRESS, "call them"), s.host("a.example.com").orElseThrow().triage());
         assertNull(newer.login());
     }
+
+    @Test
+    void aSavedTriageSurvivesACheckThatLandedWhileTheProjectLoaded() {
+        ResultStore s = new ResultStore();
+        s.apply("example.com", ResultStoreTest.check("a.example.com", true, 1), T2);
+        s.apply("example.com", ResultStoreTest.check("b.example.com", true, 1), T2);
+        s.triage(List.of("b.example.com"), t -> new Triage(Status.IGNORED, "set during the load"));
+        HostResult a = new HostResult("a.example.com", "example.com", HostStatus.CLEAN, 0, 0, 0, 0, List.of(), T1)
+                .withTriage(new Triage(Status.DONE, "saved"));
+        HostResult b = new HostResult("b.example.com", "example.com", HostStatus.CLEAN, 0, 0, 0, 0, List.of(), T1)
+                .withTriage(new Triage(Status.REPORTED, "saved too"));
+        List<Object> heard = new ArrayList<>();
+        s.addDomainListener(heard::add);
+        s.restore(List.of(a, b));
+        HostResult live = s.host("a.example.com").orElseThrow();
+        assertEquals(new Triage(Status.DONE, "saved"), live.triage());
+        assertEquals(T2, live.checkedAt(), "the newer live check stays");
+        assertEquals(new Triage(Status.IGNORED, "set during the load"), s.host("b.example.com").orElseThrow().triage());
+        assertEquals(1, heard.size());
+    }
 }

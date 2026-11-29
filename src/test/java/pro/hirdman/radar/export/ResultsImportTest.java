@@ -313,6 +313,15 @@ class ResultsImportTest {
     }
 
     @Test
+    void aNewerSchemaWithAnUnknownTriageStatusStillImports() throws Exception {
+        String json = edited(root -> {
+            root.addProperty("schema", 3);
+            host(root, 0).addProperty("triage", "postponed");
+        });
+        assertEquals(4, ResultsImport.parse(json, NOW).rows().size());
+    }
+
+    @Test
     void aFileOfANewerSchemaSkipsUnknownFieldsAndListsThem() throws Exception {
         String json = edited(root -> {
             root.addProperty("schema", 3);

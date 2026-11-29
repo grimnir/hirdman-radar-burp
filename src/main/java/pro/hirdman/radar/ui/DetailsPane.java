@@ -25,21 +25,28 @@ final class DetailsPane {
     /** How often the panel was asked to take the keyboard focus; tests read it. */
     int focusRequests;
     private String host = "";
+    private final LoginView login;
 
     /** {@code toTable} gives the focus back to the table; Escape in the text does that. */
     DetailsPane(LoginView login, Runnable toTable) {
+        this.login = login;
         text.setEditable(false);
         text.setLineWrap(true);
         text.setWrapStyleWord(true);
         text.setFont(new Font(Font.MONOSPACED, Font.PLAIN, text.getFont().getSize()));
         text.setText(NONE);
         text.getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "radar.toTable");
-        text.getActionMap().put("radar.toTable", new AbstractAction() {
+        AbstractAction back = new AbstractAction() {
             @Override
             public void actionPerformed(ActionEvent e) {
                 toTable.run();
             }
-        });
+        };
+        text.getActionMap().put("radar.toTable", back);
+        // From the login page tab too.
+        tabs.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0),
+                "radar.toTable");
+        tabs.getActionMap().put("radar.toTable", back);
         tabs.addTab(DETAILS, new JScrollPane(text));
         tabs.addTab(LOGIN, login.component());
     }
@@ -72,7 +79,11 @@ final class DetailsPane {
     /** Enter in the table: the keyboard goes to the tab on show. */
     void focus() {
         focusRequests++;
-        (tabs.getSelectedComponent() instanceof JScrollPane ? text : tabs.getSelectedComponent()).requestFocusInWindow();
+        if (loginTabShown()) {
+            login.focus();
+        } else {
+            text.requestFocusInWindow();
+        }
     }
 
     boolean loginTabShown() {

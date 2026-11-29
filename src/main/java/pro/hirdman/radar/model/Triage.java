@@ -42,6 +42,16 @@ public record Triage(Status status, String note) {
             return NEW;
         }
 
+        /** The status of an export's lower-case code, or empty when it is none. */
+        public static java.util.Optional<Status> byCode(@Nullable String code) {
+            for (Status s : values()) {
+                if (s.code().equals(code)) {
+                    return java.util.Optional.of(s);
+                }
+            }
+            return java.util.Optional.empty();
+        }
+
         @Override
         public String toString() {
             return label;

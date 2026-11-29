@@ -98,7 +98,7 @@ public final class LoginViewer implements LoginView {
     private final Function<Collection<HostResult>, Map<String, HttpRequestResponse>> find;
     private final Debounce debounce;
     private final Executor edt;
-    /** Only the EDT touches these. Answers are kept by host and login path; a null value is none found. */
+    /** Only the EDT touches these. Answers are kept by host and login path; an empty Optional is none found. */
     private final Map<String, Optional<HttpRequestResponse>> cache;
     private @Nullable String key;
     private @Nullable HostResult row;
@@ -107,7 +107,7 @@ public final class LoginViewer implements LoginView {
     private @Nullable String shownMessage = PICK;
     /** Counts the selections; an answer for an older one is dropped. */
     private int generation;
-    private boolean closed;
+    private volatile boolean closed;
 
     /** Makes the editors, so call it on the EDT. */
     public LoginViewer(MontoyaApi api) {
@@ -212,7 +212,7 @@ public final class LoginViewer implements LoginView {
         } catch (RuntimeException e) {
             edt.execute(() -> {
                 if (!closed && mine == generation) {
-                    key = null;
+                    // The key stays, so a refresh of the table does not ask again; Look again does.
                     showMessage(FAILED);
                 }
             });
@@ -261,9 +261,18 @@ public final class LoginViewer implements LoginView {
     public void close() {
         closed = true;
         debounce.stop();
-        generation++;
-        cache.clear();
-        shown = null;
+        // The state is the EDT's; unload does not wait for it.
+        edt.execute(() -> {
+            generation++;
+            cache.clear();
+            shown = null;
+        });
+    }
+
+    /** Enter in the table: the keyboard goes to the button, the one control of this tab that is not an editor. */
+    @Override
+    public void focus() {
+        lookAgain.requestFocusInWindow();
     }
 
     /** The stored item on show, or null. */

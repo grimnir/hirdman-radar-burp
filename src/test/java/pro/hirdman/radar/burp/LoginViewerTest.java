@@ -263,6 +263,24 @@ class LoginViewerTest {
     }
 
     @Test
+    void closingFromAnotherThreadLeavesTheCacheToTheEdt() {
+        List<Runnable> later = new ArrayList<>();
+        LoginViewer v = new LoginViewer(editors, rows -> find(rows), clock, later::add, 200);
+        v.show(row("a.example.com"), clock);
+        clock.fire();
+        clock.work();
+        later.forEach(Runnable::run);
+        later.clear();
+        assertEquals(1, v.cached());
+        v.close();
+        assertEquals(1, v.cached(), "cleared on the EDT, not on the closing thread");
+        v.show(row("b.example.com"), clock);
+        assertNull(clock.pending, "closed at once");
+        later.forEach(Runnable::run);
+        assertEquals(0, v.cached());
+    }
+
+    @Test
     void aFailingLookupSaysSoAndIsNotCached() {
         LoginViewer v = new LoginViewer(editors, rows -> {
             throw new IllegalStateException("Burp is closing");
@@ -272,6 +290,17 @@ class LoginViewerTest {
         clock.work();
         assertEquals(LoginViewer.FAILED, v.message());
         assertEquals(0, v.cached());
+        // A refresh of the table shows the same row again: no new walk of Burp's history.
+        v.show(row("a.example.com"), clock);
+        assertNull(clock.pending);
+        assertTrue(clock.queue.isEmpty());
+        // Look again tries once more, and so does coming back from another host.
+        v.lookAgain.doClick(0);
+        assertTrue(clock.pending != null);
+        clock.fire();
+        v.show(row("b.example.com"), clock);
+        v.show(row("a.example.com"), clock);
+        assertTrue(clock.pending != null);
     }
 
     @Test

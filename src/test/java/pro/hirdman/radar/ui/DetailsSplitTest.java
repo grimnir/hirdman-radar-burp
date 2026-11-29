@@ -68,11 +68,26 @@ class DetailsSplitTest {
         List<Integer> kept = new ArrayList<>();
         DetailsSplit s = split(null, kept);
         assertEquals(List.of(), kept, "applying the saved place saves nothing");
+        Component divider = ((BasicSplitPaneUI) s.getUI()).getDivider();
+        divider.dispatchEvent(new MouseEvent(divider, MouseEvent.MOUSE_PRESSED, 0, 0, 1, 1, 1, false));
         s.setDividerLocation(300);
-        assertEquals(List.of(), kept, "nothing is written while the divider moves");
+        assertEquals(List.of(), kept, "nothing is written while the divider is dragged");
         release(s);
         assertEquals(1, kept.size());
         assertTrue(Math.abs(kept.get(0) - 1000 * 300 / (601 - s.getDividerSize())) <= 2, kept.toString());
+    }
+
+    @Test
+    void aKeyboardMoveOrAFoldWithoutTheMouseIsKeptToo() {
+        List<Integer> kept = new ArrayList<>();
+        DetailsSplit s = split(null, kept);
+        s.setDividerLocation(200);
+        assertEquals(1, kept.size());
+        s.setDividerLocation(s.getMaximumDividerLocation());
+        assertEquals(2, kept.size());
+        s.setSize(800, 400);
+        s.doLayout();
+        assertEquals(2, kept.size(), "a move the layout makes is not kept");
     }
 
     @Test

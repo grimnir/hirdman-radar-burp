@@ -22,6 +22,11 @@ public interface LoginView {
      */
     void show(@Nullable HostResult row, Executor background);
 
+    /** Moves the keyboard into the tab. */
+    default void focus() {
+        component().requestFocusInWindow();
+    }
+
     /** Unload: forgets what it found and ignores any answer still on its way. */
     void close();
 

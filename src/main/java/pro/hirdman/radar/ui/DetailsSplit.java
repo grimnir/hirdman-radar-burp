@@ -25,6 +25,8 @@ final class DetailsSplit extends JSplitPane {
     private final IntConsumer save;
     private final int wanted;
     private boolean placed;
+    private boolean dragging;
+    private boolean laidOut;
 
     /** {@code load} gives the saved place, {@code save} keeps a new one; both may fail without the split minding. */
     DetailsSplit(Component top, Component bottom, Supplier<@Nullable Integer> load, IntConsumer save) {
@@ -35,6 +37,11 @@ final class DetailsSplit extends JSplitPane {
         setOneTouchExpandable(true);
         setContinuousLayout(true);
         hookDivider();
+        addPropertyChangeListener(DIVIDER_LOCATION_PROPERTY, e -> {
+            if (!dragging && !laidOut) {
+                keep();
+            }
+        });
     }
 
     private static int restored(Supplier<@Nullable Integer> load) {
@@ -54,12 +61,21 @@ final class DetailsSplit extends JSplitPane {
         }
     }
 
-    /** A drag or a one-touch click ends with the mouse released on the divider: that is when the place is kept. */
+    /**
+     * The place is kept when the divider has moved and no drag is on: after a drag or a one-touch click (mouse released on the
+     * divider) and after a keyboard move. Moves the layout makes itself are not kept.
+     */
     private void hookDivider() {
         if (getUI() instanceof BasicSplitPaneUI ui) {
             ui.getDivider().addMouseListener(new MouseAdapter() {
                 @Override
+                public void mousePressed(MouseEvent e) {
+                    dragging = true;
+                }
+
+                @Override
                 public void mouseReleased(MouseEvent e) {
+                    dragging = false;
                     keep();
                 }
             });
@@ -82,10 +98,17 @@ final class DetailsSplit extends JSplitPane {
     @Override
     public void doLayout() {
         if (!placed && getHeight() > getDividerSize()) {
+            laidOut = true;
             placed = true;
             setDividerLocation(Math.round((getHeight() - getDividerSize()) * (wanted / 1000f)));
+            laidOut = false;
         }
-        super.doLayout();
+        laidOut = true;
+        try {
+            super.doLayout();
+        } finally {
+            laidOut = false;
+        }
     }
 
     /** The divider as thousandths of the room, for tests. */
