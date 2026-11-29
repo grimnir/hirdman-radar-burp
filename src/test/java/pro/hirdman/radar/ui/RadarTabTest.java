@@ -1848,7 +1848,7 @@ class RadarTabTest {
         assertEquals("example.com", j.domain());
         assertFalse(j.rescan());
         assertEquals("example.com", tab().model.domain());
-        assertEquals("Show saved scan (free)", tab().savedButton.getText());
+        assertEquals("Show saved scan", tab().savedButton.getText());
         assertTrue(tab().savedButton.getToolTipText().contains("no hosts from your hourly limit"));
         assertTrue(tab().rescanBox.isSelected(), "Rescan is for a check, not for a saved scan");
     }

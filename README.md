@@ -40,7 +40,7 @@ account or API key. In Burp's extension list it is called
    *Rescan*; it sends nothing, and you start the search with the usual button. A
    Private project still blocks sending.
 
-If the domain was scanned in the last 7 days, *Show saved scan (free)* next to
+If the domain was scanned in the last 7 days, *Show saved scan* next to
 *Find and check* shows the server's last saved scan in seconds. Nothing is
 checked and no hosts of the hourly limit are used. The line above the Jobs strip
 says "Saved scan from <date>, nothing was checked now" and offers *Fresh
@@ -120,7 +120,7 @@ domain of the project and is never saved.
 
 | Where | What it does |
 |---|---|
-| *Hirdman Radar* tab | A field for the domain (a URL works too) and the *Find subdomains*, *Find and check* and *Show saved scan (free)* buttons. Jobs run in the background; checks you start yourself go ahead of checks of new hosts seen in traffic, and finding subdomains does not wait behind a long check. A waiting job says which job it waits for. While Burp's task execution is paused on the Dashboard, automatic checks of hosts seen in traffic wait and the tab says so; checks you start yourself are not affected. Text columns sort by plain character order, so upper case sorts before lower case |
+| *Hirdman Radar* tab | A field for the domain (a URL works too) and the *Find subdomains*, *Find and check* and *Show saved scan* buttons. Jobs run in the background; checks you start yourself go ahead of checks of new hosts seen in traffic, and finding subdomains does not wait behind a long check. A waiting job says which job it waits for. While Burp's task execution is paused on the Dashboard, automatic checks of hosts seen in traffic wait and the tab says so; checks you start yourself are not affected. Text columns sort by plain character order, so upper case sorts before lower case |
 | *Show* filters | *With leaks*, *Login page + leaks*, *New since last check*, *Not checked yet*, *Check failed*, *In scope*, *Leaks, no traffic yet*, *Leaks + Burp findings* (Professional), *Not triaged*, *Breach in last 6 / 12 / 24 months* and *Checked more than 7 days ago*. *Check again* beside the last one sends those hosts for a fresh check, with the same question as the other large checks |
 | Search | The *Search* field above the table (Ctrl+F, Cmd+F on macOS, on this tab only) narrows the rows together with *Show*. Plain text matches part of the host name; words separated by spaces must all match: `host:vpn`, `stealer>0`, `work>=10` (also `>`, `<`, `<=`, `=`), `scope:in`, `scope:out`, `login:any`, `status:failed`, `type:remote`, `breach>=2025`. Case does not matter. A text that does not parse turns the field red, the tooltip says why, and no rows are narrowed |
 | Checks | *Check the N most important* next to *Check them* (and in the row menu) sends the subdomains not checked yet in the server's order, VPN, single sign-on and mail before blog and CDN hosts, as many as your address can check this hour |

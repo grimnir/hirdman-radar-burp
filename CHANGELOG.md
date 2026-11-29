@@ -40,7 +40,7 @@ All notable changes to this project are documented here. The format follows
   login pages: show" link clears the search before it sets its filter.
 - The Markdown summary names the dates of the checks it covers and how many
   hosts were last checked more than 7 days ago.
-- *Show saved scan (free)* next to *Find and check* shows the server's last
+- *Show saved scan* next to *Find and check* shows the server's last
   saved scan of the domain, up to 7 days old, in seconds. Nothing is checked
   and no hosts of the hourly limit are used. The line above the Jobs strip
   says "Saved scan from <date>, nothing was checked now" and offers *Fresh

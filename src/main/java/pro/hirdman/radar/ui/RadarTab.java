@@ -95,7 +95,7 @@ public final class RadarTab extends JPanel {
     static final String CHECK_TIP = "Find the subdomains of the domain and check them for leaks. Sends the domain name to the "
             + "radar server; a repeat check also sends the subdomains that are new or not checked in the last 24 h.";
     static final String SAVED_TIP = "Show the server's last saved scan of the domain, up to 7 days old, without checking anything"
-            + " now. Free: it takes no hosts from your hourly limit. Sends only the domain name to the radar server.";
+            + " now. It takes no hosts from your hourly limit. Sends only the domain name to the radar server.";
     static final String RESCAN_TIP = "Scan the domain again instead of sending only its new subdomains and failed checks. "
             + "A domain is rescanned at most once an hour; until then the saved scan is shown. Hosts checked in the last 24 h "
             + "are not checked again. Unticks itself once the job is queued.";
@@ -149,7 +149,7 @@ public final class RadarTab extends JPanel {
     final JTextField domainField = new JTextField(24);
     final JButton findButton = new JButton("Find subdomains");
     final JButton checkButton = new JButton("Find and check");
-    final JButton savedButton = new JButton("Show saved scan (free)");
+    final JButton savedButton = new JButton("Show saved scan");
     final JCheckBox rescanBox = new JCheckBox("Rescan");
     final JLabel domainLabel = new JLabel("Domain");
     final WrapText domainHint = new WrapText("");
