@@ -6,6 +6,25 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-17
+
+### Changed
+
+- Burp no longer waits for the plugin on its response path. The login page
+  check, and in Community Edition the subdomain search, read responses on the
+  plugin's own background thread; Burp's thread only queues a response after a
+  few map lookups. When Burp sends responses faster than they are read, the
+  rest are skipped and the extension's output says so once.
+- In Professional, *Find subdomains in responses* runs as a passive scan check,
+  *Hirdman Radar: subdomains in responses*, once per request, so Burp's scanner
+  schedules and throttles it. It looks at the responses that Burp's audit tasks
+  in the Dashboard cover and reports no issues.
+- Proxy history marks: a host checked again with the same note and colour gets
+  no new walk of the history, since its newer items were marked as they came.
+  After *Highlight hosts with leaks in Proxy history* was off, the next check
+  walks again.
+- Unloading also stops the response thread.
+
 ## [0.3.0] - 2026-11-29
 
 ### Added
@@ -494,7 +513,8 @@ All notable changes to this project are documented here. The format follows
 
 First public release.
 
-[Unreleased]: https://github.com/grimnir/hirdman-radar-burp/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/grimnir/hirdman-radar-burp/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/grimnir/hirdman-radar-burp/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/grimnir/hirdman-radar-burp/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/grimnir/hirdman-radar-burp/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/grimnir/hirdman-radar-burp/releases/tag/v0.1.0

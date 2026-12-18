@@ -18,7 +18,6 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
-import java.util.function.Consumer;
 import org.jspecify.annotations.Nullable;
 import pro.hirdman.radar.api.BodyReader;
 import pro.hirdman.radar.model.HostNames;
@@ -26,10 +25,12 @@ import pro.hirdman.radar.model.ResultStore;
 
 /**
  * Finds names under the domains of the results table in responses Burp already has: headers and the start of text bodies.
- * New names become Found rows marked "seen in responses". Runs on Burp's threads, so it is one pass of chars over the bytes
- * and a few lookups per name; it sends nothing, never touches scope and never asks a target for anything.
+ * New names become Found rows marked "seen in responses". In Professional Burp's passive scanning hands the responses in
+ * ({@link HarvestScanCheck}), in Community the plugin's response thread ({@link ResponseChecks}); Burp's proxy path never
+ * waits for it. One pass of chars over the bytes and a few lookups per name; it sends nothing, never touches scope and
+ * never asks a target for anything.
  */
-public final class HostHarvest implements Consumer<HttpResponseReceived> {
+public final class HostHarvest implements ResponseReader {
 
     /** New names taken from one response; the rest come with the next ones. */
     static final int PER_RESPONSE = 50;
@@ -54,8 +55,22 @@ public final class HostHarvest implements Consumer<HttpResponseReceived> {
     }
 
     @Override
+    public boolean wants(HttpResponseReceived response) {
+        return wanted(response);
+    }
+
+    private boolean wanted(HttpResponse response) {
+        return enabled.get() && store.hasDomains() && !tooBig(response);
+    }
+
+    @Override
     public void accept(HttpResponseReceived response) {
-        if (!enabled.get() || !store.hasDomains() || tooBig(response)) {
+        read(response);
+    }
+
+    /** One response, from the response thread in Community or from the passive scan check in Professional. */
+    public void read(HttpResponse response) {
+        if (!wanted(response)) {
             return;
         }
         ByteArray message = response.toByteArray();

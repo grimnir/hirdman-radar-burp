@@ -1,7 +1,9 @@
 package pro.hirdman.radar.burp;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static pro.hirdman.radar.burp.Fakes.fake;
 
 import burp.api.montoya.core.ByteArray;
@@ -310,5 +312,25 @@ class LoginWatchTest {
         length = null;
         watch.accept(response("a.example.com", "/login", 200, null, MimeType.HTML, "<input type=password>"));
         assertEquals("Password form", login("a.example.com").label());
+    }
+
+    @Test
+    void wantsOnlyResponsesOfHostsWithARowAndNoKnownProductPathYet() {
+        store.found("example.com", List.of("a.example.com", "ci.example.com"));
+        assertTrue(watch.wants(response("a.example.com", "/", 200, null, MimeType.HTML, "x")));
+        assertFalse(watch.wants(response("other.org", "/", 200, null, MimeType.HTML, "x")), "no row");
+        store.noteLogin("ci.example.com", new LoginPage(LoginPage.Kind.KNOWN_PATH, "Jenkins", "/login"));
+        assertFalse(watch.wants(response("ci.example.com", "/", 200, null, MimeType.HTML, "x")), "nothing better to find");
+        store.noteLogin("a.example.com", new LoginPage(LoginPage.Kind.PASSWORD_FORM, "Password form", "/"));
+        assertTrue(watch.wants(response("a.example.com", "/", 200, null, MimeType.HTML, "x")), "a known path may still come");
+        assertEquals(0, bodyReads.get(), "wants never reads the body");
+    }
+
+    @Test
+    void wantsNoResponseThatSaysItIsTooBig() {
+        store.found("example.com", List.of("a.example.com"));
+        assertFalse(watch.wants(response("a.example.com", "/", 200, null, MimeType.HTML, "HTTP/1.1 200 X\r\n\r\n", "x",
+                String.valueOf(LoginWatch.MAX_BODY + 1))));
+        assertEquals(0, bodyReads.get());
     }
 }

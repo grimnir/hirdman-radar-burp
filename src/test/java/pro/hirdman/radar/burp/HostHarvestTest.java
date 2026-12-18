@@ -246,4 +246,26 @@ class HostHarvestTest {
         harvest.accept(html("a.b.c.d.js this.state.value.org x.example.net"));
         assertEquals(List.of("www.example.com"), hosts());
     }
+
+    @Test
+    void wantsResponsesOnlyWhenOnWithTableDomainsAndNotTooBig() {
+        HttpResponseReceived page = html("x");
+        assertTrue(harvest.wants(page));
+        on.set(false);
+        HostHarvest off = new HostHarvest(store, on::get);
+        assertFalse(off.wants(page), "setting off");
+        assertFalse(new HostHarvest(new ResultStore(), () -> true).wants(page), "no domains in the table");
+        HttpResponseReceived tooBig = fake(HttpResponseReceived.class, (m, a) -> switch (m) {
+            case "headerValue" -> "Content-Length".equalsIgnoreCase((String) a[0]) ? String.valueOf(LoginWatch.MAX_BODY + 1) : null;
+            default -> Fakes.DEFAULT;
+        });
+        assertFalse(harvest.wants(tooBig));
+        assertEquals(0, copies.get(), "wants never reads the body");
+    }
+
+    @Test
+    void readsAPlainResponseAsThePassiveCheckHandsIt() {
+        harvest.read(html("<a href='https://sso.example.com/x'>x</a>"));
+        assertEquals(List.of("www.example.com", "sso.example.com"), hosts());
+    }
 }

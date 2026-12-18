@@ -64,7 +64,8 @@ public final class RadarSettings {
             + "A domain is still scanned at most once an hour.";
     private static final String HARVEST_INFO = "Look in the headers and the start of text responses Burp already has for new names under "
             + "the domains in the results table, and add them as Not checked yet, marked seen in responses. Nothing is sent, "
-            + "no host is contacted; check the rows with the usual button.";
+            + "no host is contacted; check the rows with the usual button. In Professional it runs as a passive scan check, "
+            + "so the responses are the ones Burp's audit tasks in the Dashboard look at.";
     /** How Burp names a panel value in its user settings; Java keeps such keys to 80 characters. */
     static final String STORED_PREFIX = "__managedSettings__";
     private static final List<Risk> LEVELS = List.of(Risk.HIGH, Risk.MEDIUM, Risk.LOW);

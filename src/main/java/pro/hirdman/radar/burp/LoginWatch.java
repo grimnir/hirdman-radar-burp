@@ -11,7 +11,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.Consumer;
 import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 import pro.hirdman.radar.api.BodyReader;
@@ -20,10 +19,11 @@ import pro.hirdman.radar.model.LoginPage;
 import pro.hirdman.radar.model.ResultStore;
 
 /**
- * Notes login pages of hosts the plugin has a row for, from responses Burp already has. Runs on Burp's threads, so a body is
- * read only for a host without any login page yet, only for HTML and only its start (inflated first when it is gzip or deflate). Nothing is sent anywhere.
+ * Notes login pages of hosts the plugin has a row for, from responses Burp already has. {@link #wants} runs on Burp's thread,
+ * the rest on the plugin's response thread ({@link ResponseChecks}). A body is read only for a host without any login page
+ * yet, only for HTML and only its start (inflated first when it is gzip or deflate). Nothing is sent anywhere.
  */
-public final class LoginWatch implements Consumer<HttpResponseReceived> {
+public final class LoginWatch implements ResponseReader {
 
     static final int BODY_LIMIT = 512 * 1024;
     /** No login page is this big; a bigger response is not touched at all. */
@@ -38,6 +38,21 @@ public final class LoginWatch implements Consumer<HttpResponseReceived> {
 
     public LoginWatch(ResultStore store) {
         this.store = store;
+    }
+
+    /** A host with a row and no known product path yet: a better login page may still come. */
+    @Override
+    public boolean wants(HttpResponseReceived response) {
+        HttpRequest request = response.initiatingRequest();
+        if (request == null || request.httpService() == null || tooBig(response.headerValue("Content-Length"))) {
+            return false;
+        }
+        Optional<HostResult> row = store.peek(request.httpService().host());
+        if (row.isEmpty()) {
+            return false;
+        }
+        LoginPage known = row.get().login();
+        return known == null || known.kind() != LoginPage.Kind.KNOWN_PATH;
     }
 
     @Override

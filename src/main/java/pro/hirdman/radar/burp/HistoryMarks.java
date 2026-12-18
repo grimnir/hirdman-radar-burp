@@ -3,9 +3,10 @@ package pro.hirdman.radar.burp;
 import burp.api.montoya.MontoyaApi;
 import burp.api.montoya.proxy.ProxyHistoryFilter;
 import java.time.Duration;
-import java.util.HashSet;
-import java.util.LinkedHashSet;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.Executor;
@@ -43,8 +44,13 @@ public final class HistoryMarks {
     private final ScheduledExecutorService timer;
     private final BiConsumer<String, Throwable> error;
     private final AtomicBoolean logged = new AtomicBoolean();
-    /** Guarded by this: lower-case hosts waiting for the next walk. */
-    private final Set<String> pending = new LinkedHashSet<>();
+    /** Guarded by this: lower-case hosts waiting for the next walk, with the note their items get. */
+    private final Map<String, String> pending = new LinkedHashMap<>();
+    /**
+     * Guarded by this: the note each host's items got in a walk. Items logged since then got the same mark from the Proxy as
+     * they came, so a re-check that gives the same note needs no walk. Forgotten while the setting is off.
+     */
+    private final Map<String, String> walkedNotes = new HashMap<>();
     private @Nullable ScheduledFuture<?> ticks;
     private volatile boolean closed;
     private final LongSupplier nanoTime;
@@ -75,13 +81,25 @@ public final class HistoryMarks {
         this.error = error;
     }
 
-    /** A checked row: its host waits for the next walk when the setting is on and the risk is High or Medium. */
+    /**
+     * A checked row: its host waits for the next walk when the setting is on, the risk is High or Medium and the note
+     * differs from the one its items got in the last walk.
+     */
     public void offer(HostResult row) {
-        if ((row.risk() == Risk.HIGH || row.risk() == Risk.MEDIUM) && enabled.getAsBoolean()) {
-            synchronized (this) {
-                if (!closed) {
-                    pending.add(row.host().toLowerCase(Locale.ROOT));
-                }
+        String host = row.host().toLowerCase(Locale.ROOT);
+        boolean on = enabled.getAsBoolean();
+        boolean marked = row.risk() == Risk.HIGH || row.risk() == Risk.MEDIUM;
+        String note = marked ? ProxyHighlight.note(row) : "";
+        synchronized (this) {
+            if (!on) {
+                // Items logged while it is off get no mark, so the next check walks again.
+                walkedNotes.clear();
+            } else if (!marked) {
+                // Items logged meanwhile get no mark either, and a walk still waiting would mark nothing.
+                walkedNotes.remove(host);
+                pending.remove(host);
+            } else if (!closed && !note.equals(walkedNotes.get(host))) {
+                pending.put(host, note);
             }
         }
     }
@@ -111,7 +129,11 @@ public final class HistoryMarks {
     }
 
     void tick() {
+        boolean on = enabled.getAsBoolean();
         synchronized (this) {
+            if (!on) {
+                walkedNotes.clear();
+            }
             if (closed || pending.isEmpty() || (walked && nanoTime.getAsLong() - notBefore < 0)) {
                 return;
             }
@@ -120,18 +142,19 @@ public final class HistoryMarks {
     }
 
     private void walk() {
-        Set<String> hosts;
+        Map<String, String> batch;
         synchronized (this) {
-            hosts = new HashSet<>(pending);
+            batch = new HashMap<>(pending);
             pending.clear();
             if (closed) {
                 return;
             }
         }
         // Turned off meanwhile: the batch is dropped, the user wanted no marks.
-        if (hosts.isEmpty() || !enabled.getAsBoolean()) {
+        if (batch.isEmpty() || !enabled.getAsBoolean()) {
             return;
         }
+        Set<String> hosts = batch.keySet();
         long start = nanoTime.getAsLong();
         history.accept(item -> {
             if (closed) {
@@ -158,5 +181,10 @@ public final class HistoryMarks {
         // A second under the period, so the tick that comes one period after this walk's start is not turned away.
         notBefore = start + (took > SLOW_WALK.toNanos() ? SLOW_PERIOD : PERIOD).minusSeconds(1).toNanos();
         walked = true;
+        synchronized (this) {
+            if (!closed) {
+                walkedNotes.putAll(batch);
+            }
+        }
     }
 }

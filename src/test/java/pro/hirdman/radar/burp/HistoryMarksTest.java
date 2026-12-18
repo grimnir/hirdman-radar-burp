@@ -264,4 +264,56 @@ class HistoryMarksTest {
         marks.tick();
         assertEquals(2, walks.size(), "every 30 s, not every 60 s");
     }
+
+    @Test
+    void aRecheckThatGivesTheSameMarkWalksNoMoreButAChangedMarkDoes() {
+        checked("vpn.example.com", "high", 2);
+        marks.tick();
+        assertEquals(1, walks.size());
+        nanos.addAndGet(HistoryMarks.SLOW_PERIOD.toNanos());
+        // Items logged since the walk got their mark from the Proxy as they came.
+        checked("vpn.example.com", "high", 2);
+        marks.tick();
+        assertEquals(1, walks.size(), "the same note and colour: nothing to walk for");
+        checked("vpn.example.com", "high", 5);
+        marks.tick();
+        assertEquals(2, walks.size(), "a new count changes the note");
+    }
+
+    @Test
+    void afterTheSettingWasOffTheNextCheckWalksAgain() {
+        checked("vpn.example.com", "high", 2);
+        marks.tick();
+        nanos.addAndGet(HistoryMarks.SLOW_PERIOD.toNanos());
+        enabled.set(false);
+        marks.tick();
+        enabled.set(true);
+        checked("vpn.example.com", "high", 2);
+        marks.tick();
+        assertEquals(2, walks.size(), "items logged while it was off have no mark yet");
+    }
+
+    @Test
+    void aHostThatDroppedBelowMediumIsWalkedAgainWhenItComesBack() {
+        checked("vpn.example.com", "high", 2);
+        marks.tick();
+        nanos.addAndGet(HistoryMarks.SLOW_PERIOD.toNanos());
+        checked("vpn.example.com", null, 0);
+        checked("vpn.example.com", "high", 2);
+        marks.tick();
+        assertEquals(2, walks.size(), "items logged while it was low have no mark");
+    }
+
+    @Test
+    void aCheckWhileTheSettingIsOffForgetsTheWalks() {
+        checked("vpn.example.com", "high", 2);
+        marks.tick();
+        nanos.addAndGet(HistoryMarks.SLOW_PERIOD.toNanos());
+        enabled.set(false);
+        checked("vpn.example.com", "high", 2);
+        enabled.set(true);
+        checked("vpn.example.com", "high", 2);
+        marks.tick();
+        assertEquals(2, walks.size());
+    }
 }

@@ -15,6 +15,7 @@ import burp.api.montoya.core.ToolType;
 import burp.api.montoya.extension.ExtensionUnloadingHandler;
 import burp.api.montoya.internal.MontoyaObjectFactory;
 import burp.api.montoya.internal.ObjectFactoryLocator;
+import burp.api.montoya.scanner.scancheck.PassiveScanCheck;
 import burp.api.montoya.scanner.scancheck.ScanCheckType;
 import burp.api.montoya.ui.settings.SettingsPanelBuilder;
 import burp.api.montoya.ui.settings.SettingsPanelSetting;
@@ -35,6 +36,7 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.time.Duration;
 import java.util.List;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -225,10 +227,13 @@ class HirdmanRadarWiringTest {
         start(BurpSuiteEdition.PROFESSIONAL);
         assertTrue(registered().containsAll(EVERY_EDITION), registered().toString());
         assertEquals(2, count("Scope.registerScopeChangeHandler"), "the tab's and the automatic issues'");
-        assertEquals(1, count("Scanner.registerPassiveScanCheck"));
         assertEquals(1, count("Scanner.registerAuditIssueHandler"), "the Burp issues column");
-        Object[] check = registrations.stream().filter(r -> r[0].equals("Scanner.registerPassiveScanCheck")).findFirst().orElseThrow();
-        assertEquals(ScanCheckType.PER_HOST, ((Object[]) check[1])[1]);
+        // The issues once per host; the subdomain search once per request, scheduled by Burp's scanner.
+        Map<String, Object> checks = new HashMap<>();
+        registrations.stream().filter(r -> r[0].equals("Scanner.registerPassiveScanCheck"))
+                .forEach(r -> checks.put(((PassiveScanCheck) ((Object[]) r[1])[0]).checkName(), ((Object[]) r[1])[1]));
+        assertEquals(Map.of("Hirdman Radar: leaked records", ScanCheckType.PER_HOST,
+                "Hirdman Radar: subdomains in responses", ScanCheckType.PER_REQUEST), checks);
         assertEquals(3, count("Intruder.registerPayloadGeneratorProvider"));
         assertTrue(settings.contains("Create issues automatically"));
         assertEquals(List.of(), errors);
@@ -462,7 +467,7 @@ class HirdmanRadarWiringTest {
         inProject("/opt/burp/second.jar");
         start(BurpSuiteEdition.PROFESSIONAL);
         assertTrue(System.getProperty(CLAIM, "").endsWith(" /opt/burp/second.jar"));
-        assertEquals(1, count("Scanner.registerPassiveScanCheck"));
+        assertEquals(2, count("Scanner.registerPassiveScanCheck"), "the issues and the subdomain search");
         assertEquals(List.of(), errorEvents);
         unload.extensionUnloaded();
         unload = null;

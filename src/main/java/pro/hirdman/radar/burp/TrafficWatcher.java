@@ -68,7 +68,8 @@ public final class TrafficWatcher implements HttpHandler {
     /**
      * {@code enabled} is read at most once a second on the request path and at every drain. {@code notes} takes log lines
      * without a stack, {@code error} failures with theirs. {@code responses} gets every response except the plugin's own, on
-     * Burp's threads, whatever {@code enabled} says: it only looks and sends nothing. The drain runs on {@code timer}, the
+     * Burp's threads, whatever {@code enabled} says: it only queues them ({@link ResponseChecks}) and sends
+     * nothing. The drain runs on {@code timer}, the
      * plugin's shared one, which this watcher never shuts down. {@code own} finds the plugin's own calls that carry
      * credentials, and they are dropped. {@code paused}: Burp's task execution is paused, so the drain waits;
      * {@code waiting} hears when that wait starts and ends, whatever thread.

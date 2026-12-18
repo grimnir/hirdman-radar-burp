@@ -5,7 +5,7 @@
 <h1 align="center">Hirdman Radar for Burp Suite</h1>
 
 <p align="center">
-  <img alt="Version 0.3.0" src="https://img.shields.io/badge/version-0.3.0-0a7ea4?labelColor=0d1b2a">
+  <img alt="Version 0.4.0" src="https://img.shields.io/badge/version-0.4.0-0a7ea4?labelColor=0d1b2a">
   <img alt="Burp Suite 2026.7+" src="https://img.shields.io/badge/Burp_Suite-2026.7%2B-0a7ea4?labelColor=0d1b2a">
   <img alt="Java 21" src="https://img.shields.io/badge/Java-21-0a7ea4?labelColor=0d1b2a">
   <img alt="API key: not needed" src="https://img.shields.io/badge/API_key-not_needed-0a7ea4?labelColor=0d1b2a">
@@ -297,7 +297,13 @@ in the panel.
   in the results table, such as sso.example.com in a redirect or a
   Content-Security-Policy. They are added as *Not checked yet* and marked "seen in
   responses" until you check them with the usual button. Nothing is sent and no
-  host is contacted. The mark lasts for the session.
+  host is contacted. The mark lasts for the session. In Professional the search
+  runs as a passive scan check, *Hirdman Radar: subdomains in responses*, on the
+  responses that Burp's audit tasks in the Dashboard look at. In Community it
+  reads the responses of every tool except Intruder, Scanner, Sequencer, Burp AI
+  and other extensions.
+  Either way Burp never waits for it: the plugin reads responses on its own
+  background thread, and skips some when Burp sends them faster than it reads.
 
 ## About the data
 

@@ -31,6 +31,7 @@ import pro.hirdman.radar.burp.BurpSiteMap;
 import pro.hirdman.radar.burp.BurpThread;
 import pro.hirdman.radar.burp.BurpTransport;
 import pro.hirdman.radar.burp.Diagnostics;
+import pro.hirdman.radar.burp.HarvestScanCheck;
 import pro.hirdman.radar.burp.HistoryMarks;
 import pro.hirdman.radar.burp.HostHarvest;
 import pro.hirdman.radar.burp.HostTraffic;
@@ -46,6 +47,7 @@ import pro.hirdman.radar.burp.RadarMenuBar;
 import pro.hirdman.radar.burp.RadarPayloads;
 import pro.hirdman.radar.burp.RadarScanCheck;
 import pro.hirdman.radar.burp.RadarSettings;
+import pro.hirdman.radar.burp.ResponseChecks;
 import pro.hirdman.radar.burp.ScopeIssues;
 import pro.hirdman.radar.burp.SharedTimer;
 import pro.hirdman.radar.burp.SingleCopy;
@@ -72,6 +74,8 @@ public final class HirdmanRadar implements BurpExtension {
     /** Unload must not hold Burp up: the job queue takes up to 2 s of this, queued Burp calls the rest. */
     static final Duration UNLOAD_BUDGET = Duration.ofSeconds(4);
     static final Duration BURP_THREAD_WAIT = Duration.ofSeconds(2);
+    /** A response being searched ends within milliseconds; the waiting ones are dropped. */
+    static final Duration RESPONSE_WAIT = Duration.ofMillis(500);
     /** Unload during the load of saved results waits this long for it, then saves nothing. */
     static final Duration LOAD_WAIT = Duration.ofSeconds(2);
     /** The shared timer runs short tasks only, so its end is not waited for long. */
@@ -230,20 +234,22 @@ public final class HirdmanRadar implements BurpExtension {
 
         NewHostBatcher batcher = new NewHostBatcher(Duration.ofSeconds(60), Duration.ofHours(24),
                 store::lastChecked, () -> settings.snapshot().serverHost());
-        // Both only read responses Burp already has; one failing must not stop the other.
+        // Both only read responses Burp already has, never on Burp's proxy path: there a response is only queued for the
+        // plugin's response thread. In Professional Burp's passive scanning hands the subdomain search its responses.
         LoginWatch loginWatch = new LoginWatch(store);
         HostHarvest harvest = new HostHarvest(store, settings::harvestResponses);
+        ResponseChecks responseChecks = new ResponseChecks(pro ? List.of(loginWatch) : List.of(loginWatch, harvest),
+                log::logToError, log::logToOutput);
+        if (pro && otherCopy == null) {
+            api.scanner().registerPassiveScanCheck(new HarvestScanCheck(harvest::read, log::logToError),
+                    ScanCheckType.PER_REQUEST);
+        }
         // A second copy watches nothing; it still drops its own radar calls that Burp gave credentials.
         BooleanSupplier watchTraffic = () -> otherCopy == null && settings.watchTraffic();
         TrafficWatcher traffic = new TrafficWatcher(batcher, watchTraffic, queue, log::logToError, log::logToError,
                 r -> {
-                    if (otherCopy != null) {
-                        return;
-                    }
-                    try {
-                        loginWatch.accept(r);
-                    } finally {
-                        harvest.accept(r);
+                    if (otherCopy == null) {
+                        responseChecks.accept(r);
                     }
                 }, timer, ownRequests, new TaskPause(() -> api.burpSuite().taskExecutionEngine())::paused,
                 waiting -> SwingUtilities.invokeLater(() -> tab.showAutoWait(waiting)));
@@ -281,7 +287,7 @@ public final class HirdmanRadar implements BurpExtension {
             unloading.set(true);
             // First: a load ending during unload must not start a job or the traffic check.
             runAll(log::logToError, project::unloading, menuBar::deregister, () -> hotKeys.forEach(Registration::deregister),
-                    traffic::close, historyMarks::close, () -> {
+                    traffic::close, () -> responseChecks.close(left(end, RESPONSE_WAIT)), historyMarks::close, () -> {
                         if (findingsHandler != null) {
                             findingsHandler.deregister();
                         }

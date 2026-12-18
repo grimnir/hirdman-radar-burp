@@ -5,7 +5,7 @@
 <h1 align="center">Hirdman Radar для Burp Suite</h1>
 
 <p align="center">
-  <img alt="Version 0.3.0" src="https://img.shields.io/badge/version-0.3.0-0a7ea4?labelColor=0d1b2a">
+  <img alt="Version 0.4.0" src="https://img.shields.io/badge/version-0.4.0-0a7ea4?labelColor=0d1b2a">
   <img alt="Burp Suite 2026.7+" src="https://img.shields.io/badge/Burp_Suite-2026.7%2B-0a7ea4?labelColor=0d1b2a">
   <img alt="Java 21" src="https://img.shields.io/badge/Java-21-0a7ea4?labelColor=0d1b2a">
   <img alt="API key: not needed" src="https://img.shields.io/badge/API_key-not_needed-0a7ea4?labelColor=0d1b2a">
@@ -299,7 +299,13 @@ Jar появится в `build/libs/hirdman-radar-<версия>.jar`. Тест�
   таблицы, например sso.example.com в редиректе или Content-Security-Policy.
   Они добавляются как *Not checked yet* с пометкой «seen in responses», пока вы
   не проверите их обычной кнопкой. Ничего не отправляется, к хостам никто не
-  обращается. Пометка живёт до конца сессии.
+  обращается. Пометка живёт до конца сессии. В Professional поиск работает как
+  пассивная проверка сканера, *Hirdman Radar: subdomains in responses*, и видит
+  те ответы, которые смотрят задачи аудита на вкладке Dashboard. В Community он
+  читает ответы всех инструментов, кроме Intruder, Scanner, Sequencer, Burp AI и
+  других расширений. Burp его
+  в любом случае не ждёт: плагин читает ответы в своём фоновом потоке и
+  пропускает часть, если Burp присылает их быстрее, чем он успевает прочитать.
 
 ## О данных
 
