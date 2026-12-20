@@ -40,7 +40,7 @@ dependencies {
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 
     // Checks at compile time only: nothing of them goes into the jar.
-    errorprone("com.google.errorprone:error_prone_core:2.53.0")
+    errorprone("com.google.errorprone:error_prone_core:2.54.0")
     errorprone("com.uber.nullaway:nullaway:0.14.4")
     compileOnly("org.jspecify:jspecify:1.0.1")
     testCompileOnly("org.jspecify:jspecify:1.0.1")
